@@ -1,4 +1,4 @@
-package com.losslesshub.diag.core
+package com.fidelis.diag.core
 
 /** Stereo front-left|front-right as in android.media.AudioFormat.CHANNEL_OUT_STEREO. */
 const val CHANNEL_OUT_STEREO = 0xC

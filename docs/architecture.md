@@ -1,0 +1,162 @@
+# Fidelis: architecture (frozen)
+
+> Your music. Your fidelity. Your library.
+
+A local-first music platform for Android 14+ and Windows.
+
+**Product rule:** the library belongs to the user. Spotify, Soulseek (slskd) and the DAC are all replaceable, and none of them owns identities, history or organization.
+
+## Hard constraints
+- No third-party app can decode Spotify audio. Reverse engineering its DRM is ruled out. The web player and embeds are lossy.
+- So **owned FLAC** plays through our own bit-perfect engine. Tracks you don't own yet play in Spotify, remote-controlled from our app. A separate, user-started acquisition workflow adds FLACs over time.
+- TIDAL and Qobuz aren't properly available in India, which is why Spotify is the one optional subscription.
+
+## Frozen decisions
+1. Local-first and provider-independent. **Only local FLAC enters the audio engine.**
+2. The Windows **hub service owns the authoritative SQLite database**, and nothing else writes to it.
+3. Bit-perfect status comes with **explicit verification levels** and is never assumed.
+4. **Acquisition** is independent and user-initiated, separate from the Spotify provider.
+5. **Rust owns real-time audio** on Windows; Kotlin is only the control plane.
+6. **Content hash** (transfer integrity) is separate from **recording identity**.
+7. **Sync** uses a versioned change log with tombstones. The cursor is a committed version, never a timestamp.
+8. **Spotify and local playback** are mutually exclusive sessions. They never overlap, and a playing track is never swapped mid-play.
+9. **Spotify is optional**. Providers expose `StreamingCapabilities`.
+
+## Topology
+```
+┌ Windows background service (Session 0, runs with no user logged in) ┐   ┌ Interactive session ┐
+│ Ktor Hub API · auth/pairing · Library indexer · Download worker      │◄─►│ Compose Desktop UI  │
+│ SQLite (sole writer) · Music storage · slskd (localhost only)        │pipe│ Rust WASAPI engine │
+└──────────────────────────────▲──────────────────────────────────────┘   └─────────────────────┘
+                               │ HTTPS over LAN/Tailscale, scoped device tokens, SSE
+                        Android 14+ app: bit-perfect USB engine, Spotify App Remote, offline storage
+```
+- **Service ↔ desktop:** an ACL-restricted Named Pipe with `GetHubStatus`, `GetLibrarySnapshot`, `GetDownloadQueue`, `GetPlaybackDeviceStatus` and `RegisterDesktopSession`.
+- The service runs under a dedicated account with explicit storage paths, and never touches audio devices.
+
+## Modules (Kotlin Multiplatform)
+| Module | Responsibility |
+|---|---|
+| `core/domain` | Artist, Recording, MasteringVariant, Release, ReleaseTrack, Playlist, Queue |
+| `core/playback` | Playback state machine, `PlaybackResolver`, `PlaybackPolicy` |
+| `core/identity` | Confidence-based matcher: `IdentityMatch(recordingId, confidence, evidence[], manuallyConfirmed)`, where each piece of evidence records its type, value and source |
+| `core/library` | Indexing, duplicate detection, `AudioVerification` |
+| `provider/spotify` | OAuth PKCE, browsing, App Remote / Connect control behind `StreamingProvider`, with Spotify attribution |
+| `provider/local`, `provider/soulseek` | File provider; slskd REST client (acquisition only) |
+| `data/database` | SQLDelight: artists, recordings, mastering_variants, releases, release_tracks, track_identifiers, audio_files, playlists, playlist_entries, downloads, import_journal, playback_history, library_changes, device_sync |
+| `data/sync` | Change-log client, Range resume, SHA-256 check, verify-then-promote |
+| `audio/api` | `AudioEngine`, `AudioFormatNegotiator`, `AudioOutputStatus{mode, verificationLevel, sourceFormat, outputFormat, device, reason}` |
+| `audio/android`, `audio/windows` | Platform backends |
+| `hub/server`, `ui/compose`, `androidApp`, `desktopApp` | Hub service, shared UI, app shells |
+
+JVM-only libraries stay in platform source sets.
+
+## Data model
+**Recording → MasteringVariant → AudioFile:**
+- A **Recording** is the performance. Live, acoustic and alternate mixes count as different recordings or mixes.
+- A **MasteringVariant** is the original master or a remaster.
+- An **AudioFile** is one encoding of that variant. Rate and bit depth are file properties only.
+
+A ReleaseTrack links to a variant only when the evidence is strong enough; otherwise it stays marked as unresolved.
+
+AudioFile also stores `file_size`, `modified_at`, `scan_state`, `last_verified_at`, `audio_fingerprint` (similarity evidence only) and `metadata_source`.
+
+## Playback resolution
+The resolver returns one of:
+- `Local(recordingId, fileId, DEVICE_STORAGE | HUB_STREAM)`
+- `Streaming(provider, id)`
+- `Unavailable(reason)`
+
+It picks the first that applies:
+1. A valid device copy.
+2. A valid hub copy, if the policy allows it (for example, no hub streaming over cellular).
+3. Spotify, if allowed.
+4. Unavailable.
+
+Notes:
+- Pinning controls how long a file is kept, never which copy is chosen.
+- "Valid" means the file exists, its size matches and its integrity metadata matches.
+- A newly acquired FLAC takes effect on the next play request.
+
+## Audio
+**Android pipeline:** decoder → integer PCM → `AudioFormatNegotiator` → USB output.
+- The negotiator picks an exact `MIXER_BEHAVIOR_BIT_PERFECT` configuration. It compares rate, encoding, channel count and channel mask, and the AudioTrack uses the **same AudioFormat**.
+- It checks that playback is routed to the USB DAC and observes the stream independently.
+- 24-bit audio in a 32-bit container is reported as 24-bit.
+
+**Verification levels:**
+
+| Level | Meaning |
+|---|---|
+| `REQUESTED_ONLY` | Never a pass |
+| `FRAMEWORK_CONFIRMED` | An audio_flinger BIT_PERFECT thread is running |
+| `DEVICE_CONFIRMED` | The DAC side reports the expected rate |
+| `END_TO_END_VERIFIED` | Measured with a loopback; out of MVP scope |
+
+**DSP path:** a separate pipeline: 64-bit float PEQ (AutoEQ, preamp, custom filters) → resampler. It is labelled `DSP`, and the preset is picked per output device.
+
+**Windows:**
+- A Kotlin decoder worker fills bounded native buffers and hands them to a Rust DLL (C ABI, JNA).
+- Rust owns device enumeration, the WASAPI exclusive stream, format negotiation, the event-driven render thread, the ring buffer and underrun detection.
+- The render thread never allocates, blocks or calls into the JVM.
+- **PCM buffer contract:** each buffer carries `{buffer_id, generation_id, sample_format, sample_rate, channels, frame_count, capacity_bytes, state}`. The pool is fixed and aligned, with backpressure.
+- A buffer is never reused until Rust returns it. Seeking, stopping or changing tracks bumps `generation_id`, so stale PCM is dropped. Decoder workers can be cancelled.
+
+## Spotify (policy-gated)
+- **Android:** App Remote SDK. **Windows:** Web API Connect controls the Spotify desktop app.
+- Acquisition never consumes Spotify API data directly. The identity comes from MusicBrainz, using the visible artist and title or a manual search.
+- Batch "get lossless for a whole playlist" is deferred until the policy review is done.
+- Spotify metadata is attributed and linked back to Spotify.
+
+## Acquisition (slskd)
+**State machine:** Searching → CandidatesFound → AwaitingSelection / Downloading → Verifying → MetadataMatching → Importing → Available. Side exits: NotFound, Rejected, Failed → retry with backoff.
+
+**Matching** happens in two stages:
+1. Hard checks: artist, container integrity, duplicates.
+2. Weighted ranking: identity 65, release 15, integrity 10, format 5, availability 5.
+
+Studio tracks allow about ±3 s of duration difference. Live recordings, pregaps and alternate masters go to manual review.
+
+**`AudioVerification`** stores three separate facts: `containerValid` (`flac -t`), `identityConfidence` and `suspiciousTranscode`. `sourceAuthenticity` is `UNKNOWN`, `CLAIMED_LOSSLESS` or `VERIFIED_FROM_TRUSTED_SOURCE`, and the app never says "verified lossless" without provenance.
+
+**Imports:**
+- They use a stable import ID and a deterministic destination.
+- An import journal records each step: downloaded → verified → metadata → promoted → DB committed → complete.
+- Startup reconciles the files and the database.
+
+Only acquire music you have the right to.
+
+## Hub API v1
+- **Library:** `GET /library`, `/tracks/{id}`, `/albums/{id}`, `/audio/{id}` (Range requests).
+- **Downloads:** `POST|GET|DELETE /downloads[/{id}]`, plus `GET /downloads/events` (SSE).
+- **Sync:** `GET /sync/changes?cursor=N` returns `410` when the cursor has expired; the client then falls back to `GET /sync/snapshot`.
+
+**Security:**
+- Pairing codes are short-lived and single-use.
+- Device tokens are random, revocable and scoped: `library:read`, `audio:stream`, `downloads:read|create|cancel`, `sync:read`, `device:manage`.
+- Failed logins are rate-limited, and SSE requires authentication.
+- Paths are canonicalized and symlinks that escape the library are rejected.
+- Quotas are enforced, secrets never appear in logs, and slskd listens on localhost only.
+
+**Operations:**
+- SQLite runs with WAL, foreign keys, migrations, backups, restore tests and `integrity_check`.
+- Retagging writes a temp file, swaps it in atomically, then re-verifies.
+- The service has auto-restart, structured logs, `/health`, graceful shutdown and disk-space monitoring.
+
+## Acceptance criteria
+- **Library independence:** the app stays fully usable with Spotify disconnected, slskd stopped, no internet, or the hub offline when the phone has pinned music.
+- **Data integrity:** after any interruption there is no partial file marked available, no dangling record, no duplicate import, and recovery never needs manual SQLite edits.
+- **Audio honesty:** `BIT-PERFECT` is shown only with evidence and its verification level. Unsupported configurations produce an explicit fallback or refusal.
+
+## Phases
+| Phase | Scope |
+|---|---|
+| 0 | Technical validation; see `reports/phase-0-test-plan.md` |
+| 1 | Android audio engine (replaces Poweramp) |
+| 2 | Library foundation |
+| 3 | Windows hub service |
+| 4 | Acquisition engine (replaces the Soulseek client) |
+| 5 | Windows player |
+| 6 | Spotify, within the policy review's limits |
+| 7 | Unified resolver, sync, offline mode |
+| 8 | DSP/AutoEQ, audiophile Now Playing |

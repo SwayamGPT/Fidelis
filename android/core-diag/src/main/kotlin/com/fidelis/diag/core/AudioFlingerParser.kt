@@ -1,4 +1,4 @@
-package com.losslesshub.diag.core
+package com.fidelis.diag.core
 
 /**
  * Parses `dumpsys media.audio_flinger` output.

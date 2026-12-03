@@ -1,4 +1,4 @@
-package com.losslesshub.diag.core
+package com.fidelis.diag.core
 
 /** Reads the FLAC STREAMINFO block so we know the true source format before playback. */
 data class FlacStreamInfo(val sampleRate: Int, val channels: Int, val bitsPerSample: Int, val totalSamples: Long) {

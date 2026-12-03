@@ -14,7 +14,7 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "lossless-hub-android-phase0"
+rootProject.name = "fidelis-android-phase0"
 
 // Pure-Kotlin verdict/parsing logic, unit-tested on the JVM.
 include(":core-diag")

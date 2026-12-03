@@ -4,7 +4,7 @@
 
     <!-- Development permission: NOT granted on install. Grant once over adb so the app can read
          `dumpsys media.audio_flinger` itself:
-         adb shell pm grant com.losslesshub.diag android.permission.DUMP -->
+         adb shell pm grant com.fidelis.diag android.permission.DUMP -->
     <uses-permission
         android:name="android.permission.DUMP"
         tools:ignore="ProtectedPermissions" />
@@ -16,7 +16,7 @@
 
     <application
         android:allowBackup="false"
-        android:label="LH Audio Diagnostics"
+        android:label="Fidelis Diagnostics"
         android:theme="@android:style/Theme.Material">
 
         <activity
@@ -32,7 +32,7 @@
 
         <provider
             android:name="androidx.core.content.FileProvider"
-            android:authorities="com.losslesshub.diag.files"
+            android:authorities="com.fidelis.diag.files"
             android:exported="false"
             android:grantUriPermissions="true">
             <meta-data

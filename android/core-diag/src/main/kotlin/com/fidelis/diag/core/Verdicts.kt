@@ -1,4 +1,4 @@
-package com.losslesshub.diag.core
+package com.fidelis.diag.core
 
 /**
  * Everything observed during one playback test. Built by the app, judged here.

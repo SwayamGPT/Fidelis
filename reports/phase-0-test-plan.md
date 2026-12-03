@@ -45,7 +45,7 @@ Execution order:
 Each test asks whether the DAC's indicator shows the expected rate. If the DAC has no indicator, answer "no indicator"; the device level then relies on the USB and kernel evidence.
 
 ### Outputs
-- In the app: `Android/data/com.losslesshub.diag/files/phase0/<session>/`. Contains `report.json` (machine-readable: environment, USB IDs, mixer attributes, every observation, the verdict and the reasons for it) and raw `dumpsys_*.txt` and `asound_*.txt` files.
+- In the app: `Android/data/com.fidelis.diag/files/phase0/<session>/`. Contains `report.json` (machine-readable: environment, USB IDs, mixer attributes, every observation, the verdict and the reasons for it) and raw `dumpsys_*.txt` and `asound_*.txt` files.
 - On the PC: the `phase0-capture-*/` folder with timestamped `flinger-*.txt` and `asound-*.txt` snapshots, plus `app-reports/`.
 
 Send both back. If the app couldn't read something itself (for example, SELinux blocks `/proc/asound` for apps), the PC snapshots taken at the same time fill the gap. The final verdict is written into `phase-0-results.md`.

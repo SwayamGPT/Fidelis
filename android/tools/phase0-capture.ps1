@@ -1,4 +1,4 @@
-# Lossless Hub - Phase 0 Android capture helper (Windows PowerShell)
+# Fidelis - Phase 0 Android capture helper (Windows PowerShell)
 #
 # Usage (from this folder, phone connected over USB with USB debugging on):
 #   .\phase0-capture.ps1 -Apk ..\..\dist\audio-diagnostics-debug.apk      # first run: installs the app
@@ -20,7 +20,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$pkg = "com.losslesshub.diag"
+$pkg = "com.fidelis.diag"
 $out = "phase0-capture-" + (Get-Date -Format "yyyyMMdd-HHmmss")
 New-Item -ItemType Directory -Path $out | Out-Null
 
@@ -38,7 +38,7 @@ Write-Host "Granting DUMP permission (lets the app read dumpsys itself) ..."
 & $Adb shell getprop ro.product.model | Out-File "$out\model.txt" -Encoding utf8
 & $Adb shell 'cat /proc/asound/cards' | Out-File "$out\asound-cards.txt" -Encoding utf8
 
-Write-Host "Capturing for $Minutes minutes. Open 'LH Audio Diagnostics' and run tests 1-4 now. Ctrl+C stops early."
+Write-Host "Capturing for $Minutes minutes. Open 'Fidelis Diagnostics' and run tests 1-4 now. Ctrl+C stops early."
 $end = (Get-Date).AddMinutes($Minutes)
 try {
     while ((Get-Date) -lt $end) {

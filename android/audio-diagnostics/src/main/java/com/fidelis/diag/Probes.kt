@@ -1,4 +1,4 @@
-package com.losslesshub.diag
+package com.fidelis.diag
 
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
@@ -13,12 +13,12 @@ import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.media.AudioMixerAttributes
-import com.losslesshub.diag.core.AsoundParser
-import com.losslesshub.diag.core.AsoundStream
-import com.losslesshub.diag.core.MixerCandidate
-import com.losslesshub.diag.core.PcmEncoding
-import com.losslesshub.diag.core.UsbAudioDescriptors
-import com.losslesshub.diag.core.UsbAudioInfo
+import com.fidelis.diag.core.AsoundParser
+import com.fidelis.diag.core.AsoundStream
+import com.fidelis.diag.core.MixerCandidate
+import com.fidelis.diag.core.PcmEncoding
+import com.fidelis.diag.core.UsbAudioDescriptors
+import com.fidelis.diag.core.UsbAudioInfo
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit

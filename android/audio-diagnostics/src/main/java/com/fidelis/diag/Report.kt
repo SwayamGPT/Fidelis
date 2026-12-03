@@ -1,4 +1,4 @@
-package com.losslesshub.diag
+package com.fidelis.diag
 
 import android.content.Context
 import android.media.AudioDeviceInfo
@@ -6,9 +6,9 @@ import android.os.Build
 import androidx.annotation.OptIn
 import androidx.media3.common.MediaLibraryInfo
 import androidx.media3.common.util.UnstableApi
-import com.losslesshub.diag.core.MixerSelection
-import com.losslesshub.diag.core.PlaybackObservation
-import com.losslesshub.diag.core.TestResult
+import com.fidelis.diag.core.MixerSelection
+import com.fidelis.diag.core.PlaybackObservation
+import com.fidelis.diag.core.TestResult
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -19,7 +19,7 @@ import java.util.TimeZone
 
 /**
  * Machine-readable Phase 0 report. Written after every step to
- * Android/data/com.losslesshub.diag/files/phase0/<session>/report.json
+ * Android/data/com.fidelis.diag/files/phase0/<session>/report.json
  */
 @OptIn(UnstableApi::class)
 class Report(ctx: Context) {
@@ -28,7 +28,7 @@ class Report(ctx: Context) {
     val file: File get() = File(dir, "report.json")
 
     private val root = JSONObject().apply {
-        put("schema", "lossless-hub/phase0-android/1")
+        put("schema", "fidelis/phase0-android/1")
         put("generatedAt", iso(Date()))
         put("app", JSONObject().put("version", "0.1.0-phase0").put("media3", MediaLibraryInfo.VERSION))
         put("tests", JSONArray())

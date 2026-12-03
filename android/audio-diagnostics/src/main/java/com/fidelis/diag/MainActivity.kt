@@ -1,4 +1,4 @@
-package com.losslesshub.diag
+package com.fidelis.diag
 
 import android.app.Activity
 import android.app.AlertDialog
@@ -12,7 +12,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.core.content.FileProvider
-import com.losslesshub.diag.core.IndicatorAnswer
+import com.fidelis.diag.core.IndicatorAnswer
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 
@@ -32,7 +32,7 @@ class MainActivity : Activity(), RunnerUi {
         val pad = (16 * resources.displayMetrics.density).toInt()
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(pad, pad, pad, pad) }
         col.addView(TextView(this).apply {
-            text = "Lossless Hub · Phase 0 audio diagnostics\n\n" +
+            text = "Fidelis · Phase 0 audio diagnostics\n\n" +
                 "⚠ Take the IEMs out or turn the DAC volume down first. Test tones are quiet (-30 dBFS), " +
                 "but in bit-perfect mode the phone's volume keys stop working and only the DAC's volume applies.\n"
         })
@@ -130,7 +130,7 @@ class MainActivity : Activity(), RunnerUi {
     private fun shareReport() {
         val f = runner.report.file
         if (!f.exists()) { log("No report yet: run test 1 first"); return }
-        val uri = FileProvider.getUriForFile(this, "com.losslesshub.diag.files", f)
+        val uri = FileProvider.getUriForFile(this, "com.fidelis.diag.files", f)
         startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
             type = "application/json"
             putExtra(Intent.EXTRA_STREAM, uri)

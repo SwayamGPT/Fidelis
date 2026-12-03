@@ -1,0 +1,178 @@
+name: Android
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+permissions:
+  contents: read
+
+env:
+  ANDROID_PLATFORM: "platforms;android-36"
+  ANDROID_BUILD_TOOLS: "36.0.0"
+
+jobs:
+  build:
+    name: Test, lint, build debug APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Install Android SDK packages
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "$ANDROID_PLATFORM" "build-tools;$ANDROID_BUILD_TOOLS" > /dev/null
+
+      - name: Unit tests, lint, debug build
+        run: ./gradlew --no-daemon :core-diag:test :audio-diagnostics:lintDebug :audio-diagnostics:assembleDebug
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: fidelis-diagnostics-debug-${{ github.sha }}
+          path: android/audio-diagnostics/build/outputs/apk/debug/*.apk
+          retention-days: 14
+
+      - name: Upload test and lint reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reports-${{ github.sha }}
+          path: |
+            android/core-diag/build/reports/tests/
+            android/audio-diagnostics/build/reports/lint-results-debug.*
+          retention-days: 14
+          if-no-files-found: ignore
+
+  release:
+    name: Sign and publish release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate tag
+        id: version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          if [[ ! "$TAG" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Tag '$TAG' is not v<major>.<minor>.<patch>[-suffix]"; exit 1
+          fi
+          echo "name=${TAG#v}" >> "$GITHUB_OUTPUT"
+          if [[ "${BASH_REMATCH[1]}" == "0" || -n "${BASH_REMATCH[4]}" ]]; then
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Install Android SDK packages
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "$ANDROID_PLATFORM" "build-tools;$ANDROID_BUILD_TOOLS" > /dev/null
+
+      - name: Restore signing keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          missing=""
+          [ -z "$KEYSTORE_BASE64" ] && missing="$missing ANDROID_KEYSTORE_BASE64"
+          [ -z "$KEYSTORE_PASSWORD" ] && missing="$missing ANDROID_KEYSTORE_PASSWORD"
+          [ -z "$KEY_ALIAS" ] && missing="$missing ANDROID_KEY_ALIAS"
+          [ -z "$KEY_PASSWORD" ] && missing="$missing ANDROID_KEY_PASSWORD"
+          if [ -n "$missing" ]; then
+            echo "::error::Missing repository secrets:$missing. Refusing to publish an unsigned release (see docs/releasing.md)."
+            exit 1
+          fi
+          ks="$RUNNER_TEMP/fidelis-release.jks"
+          echo "$KEYSTORE_BASE64" | base64 --decode > "$ks"
+          echo "FIDELIS_KEYSTORE_PATH=$ks" >> "$GITHUB_ENV"
+
+      - name: Build signed release APK
+        env:
+          FIDELIS_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          FIDELIS_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          FIDELIS_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: >
+          ./gradlew --no-daemon :audio-diagnostics:assembleRelease
+          -PappVersionName=${{ steps.version.outputs.name }}
+          -PappVersionCode=${{ github.run_number }}
+
+      - name: Verify signature and package
+        id: apk
+        env:
+          VERSION: ${{ steps.version.outputs.name }}
+        run: |
+          src=audio-diagnostics/build/outputs/apk/release/audio-diagnostics-release.apk
+          if [ ! -f "$src" ]; then
+            echo "::error::Signed release APK not found (was it built unsigned?)"; ls -R audio-diagnostics/build/outputs/apk || true; exit 1
+          fi
+          bt="$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS"
+          "$bt/apksigner" verify --verbose --print-certs "$src" | tee "$RUNNER_TEMP/certs.txt"
+          "$bt/aapt2" dump badging "$src" | head -1
+          out="$RUNNER_TEMP/dist"; mkdir -p "$out"
+          name="fidelis-diagnostics-$VERSION.apk"
+          cp "$src" "$out/$name"
+          (cd "$out" && sha256sum "$name" > "$name.sha256")
+          cert=$(grep -m1 "certificate SHA-256 digest" "$RUNNER_TEMP/certs.txt" | awk -F': ' '{print $2}')
+          echo "cert=$cert" >> "$GITHUB_OUTPUT"
+          echo "dir=$out" >> "$GITHUB_OUTPUT"
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          DIR: ${{ steps.apk.outputs.dir }}
+          CERT: ${{ steps.apk.outputs.cert }}
+          PRERELEASE: ${{ steps.version.outputs.prerelease }}
+        run: |
+          notes="$RUNNER_TEMP/notes.md"
+          {
+            echo "Fidelis Phase 0 diagnostics build."
+            echo
+            echo "- Signing certificate SHA-256: \`$CERT\`"
+            echo "- Verify the download: \`sha256sum -c fidelis-diagnostics-*.apk.sha256\`"
+            echo "- Install: \`adb install -r fidelis-diagnostics-*.apk\` (or open it on the phone)"
+          } > "$notes"
+          flags=(--title "Fidelis $TAG" --notes-file "$notes" --generate-notes --verify-tag)
+          [ "$PRERELEASE" = "true" ] && flags+=(--prerelease)
+          gh release create "$TAG" "$DIR"/* "${flags[@]}"
+
+      - name: Remove keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/fidelis-release.jks"

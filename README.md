@@ -1,10 +1,16 @@
-# Lossless Hub
+# Fidelis
+
+**Your music. Your fidelity. Your library.**
 
 A local-first music platform for Android 14+ and Windows. Your own FLAC library plays bit-perfect through a USB DAC. Spotify is an optional remote-controlled fallback. A separate, user-started acquisition workflow (slskd) fills the library.
 
-The architecture is frozen. Current stage: **Phase 0, technical validation**. Spikes live apart from production code, so experiments never become accidental architecture.
+The architecture is frozen; see [`docs/architecture.md`](docs/architecture.md). Current stage: **Phase 0, technical validation**. Spikes live apart from production code, so experiments never become accidental architecture.
 
 ```
+.github/workflows/android.yml   CI: tests + lint + debug APK on every push; signed GitHub Release on v* tags
+docs/
+  architecture.md           frozen architecture spec
+  releasing.md              signing secrets, cutting a release, verifying downloads
 android/                    Phase 0 Android spike (Gradle project)
   core-diag/                pure-Kotlin parsers + pass/fail verdict logic (JVM unit tests)
   audio-diagnostics/        diagnostics APK: DAC detection, direct AudioTrack bit-perfect tests, Media3 spike
@@ -16,7 +22,11 @@ reports/
 windows/ acquisition/ spotify/   later Phase 0 spikes (not built yet)
 ```
 
-## Build the diagnostics APK
+## Get the APK
+
+Download the latest signed build from the repository's **Releases** page, or a debug build from any CI run's artifacts. See [`docs/releasing.md`](docs/releasing.md) to verify it.
+
+## Build the diagnostics APK yourself
 
 Requirements: JDK 17+ and the Android SDK (platform 36, build-tools 36). Point `android/local.properties` at the SDK (`sdk.dir=...`).
 
@@ -33,5 +43,5 @@ See `reports/phase-0-test-plan.md` §A. In short:
 1. Pair the phone for wireless adb, since the DAC occupies the USB port.
 2. Plug in the DAC. Turn its volume down or take the IEMs out.
 3. Run `android/tools/phase0-capture.ps1 -Apk <apk>` on the PC.
-4. Run buttons 1–4 in "LH Audio Diagnostics".
+4. Run buttons 1–4 in "Fidelis Diagnostics".
 5. Send back the `phase0-capture-*` folder.

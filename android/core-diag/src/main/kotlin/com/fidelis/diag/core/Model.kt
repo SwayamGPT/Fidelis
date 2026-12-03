@@ -1,4 +1,4 @@
-package com.losslesshub.diag.core
+package com.fidelis.diag.core
 
 /**
  * PCM encodings we care about, mirrored from android.media.AudioFormat so this module

@@ -4,21 +4,48 @@ plugins {
 }
 
 android {
-    namespace = "com.losslesshub.diag"
+    namespace = "com.fidelis.diag"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.losslesshub.diag"
+        applicationId = "com.fidelis.diag"
         // AudioMixerAttributes / bit-perfect mixer APIs are API 34+.
         minSdk = 34
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0-phase0"
+        // CI passes -PappVersionCode=<run number> and -PappVersionName=<tag without "v">.
+        versionCode = (findProperty("appVersionCode") as String?)?.toInt() ?: 1
+        versionName = (findProperty("appVersionName") as String?) ?: "0.0.0-dev"
+    }
+
+    // Release signing comes only from the environment (GitHub secrets in CI). Without all four
+    // variables the release build type stays unsigned, and CI refuses to publish it.
+    val releaseKeystore = System.getenv("FIDELIS_KEYSTORE_PATH")
+    val releaseSigning = listOf(
+        releaseKeystore,
+        System.getenv("FIDELIS_KEYSTORE_PASSWORD"),
+        System.getenv("FIDELIS_KEY_ALIAS"),
+        System.getenv("FIDELIS_KEY_PASSWORD"),
+    ).all { !it.isNullOrBlank() }
+
+    signingConfigs {
+        if (releaseSigning) {
+            create("release") {
+                storeFile = file(releaseKeystore!!)
+                storePassword = System.getenv("FIDELIS_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("FIDELIS_KEY_ALIAS")
+                keyPassword = System.getenv("FIDELIS_KEY_PASSWORD")
+            }
+        }
     }
 
     buildTypes {
         debug {
             isMinifyEnabled = false
+        }
+        release {
+            // Diagnostics spike: no shrinking, nothing to gain and Media3 is easier to debug unshrunk.
+            isMinifyEnabled = false
+            if (releaseSigning) signingConfig = signingConfigs.getByName("release")
         }
     }
 

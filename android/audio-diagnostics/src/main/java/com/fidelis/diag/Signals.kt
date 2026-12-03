@@ -1,6 +1,6 @@
-package com.losslesshub.diag
+package com.fidelis.diag
 
-import com.losslesshub.diag.core.PcmEncoding
+import com.fidelis.diag.core.PcmEncoding
 import java.io.File
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer

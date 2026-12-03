@@ -1,4 +1,4 @@
-package com.losslesshub.diag
+package com.fidelis.diag
 
 import android.content.Context
 import android.media.AudioManager
@@ -15,18 +15,18 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.audio.AudioSink
-import com.losslesshub.diag.core.AudioFlingerParser
-import com.losslesshub.diag.core.FlacHeader
-import com.losslesshub.diag.core.FormatSpec
-import com.losslesshub.diag.core.IndicatorAnswer
-import com.losslesshub.diag.core.MixerSelection
-import com.losslesshub.diag.core.MixerSelector
-import com.losslesshub.diag.core.PcmEncoding
-import com.losslesshub.diag.core.PlaybackObservation
-import com.losslesshub.diag.core.TestResult
-import com.losslesshub.diag.core.TestStatus
-import com.losslesshub.diag.core.VerificationLevel
-import com.losslesshub.diag.core.Verdicts
+import com.fidelis.diag.core.AudioFlingerParser
+import com.fidelis.diag.core.FlacHeader
+import com.fidelis.diag.core.FormatSpec
+import com.fidelis.diag.core.IndicatorAnswer
+import com.fidelis.diag.core.MixerSelection
+import com.fidelis.diag.core.MixerSelector
+import com.fidelis.diag.core.PcmEncoding
+import com.fidelis.diag.core.PlaybackObservation
+import com.fidelis.diag.core.TestResult
+import com.fidelis.diag.core.TestStatus
+import com.fidelis.diag.core.VerificationLevel
+import com.fidelis.diag.core.Verdicts
 import java.io.File
 import java.nio.ByteBuffer
 import java.util.concurrent.CountDownLatch

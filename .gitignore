@@ -10,3 +10,7 @@ captures/
 dist/
 # Phase 0 capture folders pulled from devices
 phase0-capture-*/
+# Signing material must never be committed
+*.jks
+*.keystore
+*signing-secrets*

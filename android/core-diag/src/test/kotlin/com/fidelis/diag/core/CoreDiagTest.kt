@@ -1,4 +1,4 @@
-package com.losslesshub.diag.core
+package com.fidelis.diag.core
 
 import kotlin.test.Test
 import kotlin.test.assertEquals

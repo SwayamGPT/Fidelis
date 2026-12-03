@@ -1,4 +1,4 @@
-package com.losslesshub.diag.core
+package com.fidelis.diag.core
 
 /**
  * Minimal USB Audio Class (UAC1/UAC2) descriptor parser for the raw configuration descriptors
