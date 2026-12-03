@@ -1,0 +1,20 @@
+[package]
+name = "fidelis-audio"
+version = "0.1.0"
+edition = "2021"
+description = "Fidelis native audio engine: buffer-pool + render core with a WASAPI exclusive backend (C ABI for JNA)."
+license = "UNLICENSED"
+publish = false
+
+[lib]
+name = "fidelis_audio"
+crate-type = ["cdylib", "rlib"]
+
+[target.'cfg(windows)'.dependencies]
+wasapi = "0.28"
+windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_Media_Audio"] }
+
+[profile.release]
+panic = "abort"
+lto = true
+codegen-units = 1

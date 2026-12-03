@@ -58,14 +58,16 @@ Send both back. If the app couldn't read something itself (for example, SELinux 
 
 ---
 
-## B. Windows (`windows/`, not built yet)
-| Test | Pass |
-|---|---|
-| WASAPI exclusive | Exclusive stream opens on the DAC and switches between 44.1/96/192 kHz |
-| JNA buffers | 1-hour soak: no corruption, deadlock, leaks or unexplained underruns |
-| Session isolation | Service runs with no user logged in; audio is owned only by the desktop process |
-| Device loss | Unplugging the DAC invalidates the stream; it never keeps claiming exclusive |
-| Producer starvation | Pausing the decoder makes Rust detect and report an underrun, recover, and play no stale PCM (generation IDs) |
+## B. Windows (`windows/`)
+Built: Rust engine `windows/fidelis-audio` plus the JNA control plane `windows/jna-spike`. How to run it is in `windows/README.md`. CI runs every test on a simulated device, on Linux and Windows; the verdicts below need the real DAC.
+
+| ID | Test | Pass |
+|---|---|---|
+| B1 | WASAPI exclusive | Exclusive stream opens on the DAC and switches between 44.1/96/192 kHz |
+| B2 | JNA buffers | 1-hour soak: no corruption, deadlock, leaks or unexplained underruns |
+| B3 | Session isolation | Service runs with no user logged in; audio is owned only by the desktop process |
+| B4 | Device loss | Unplugging the DAC invalidates the stream; it never keeps claiming exclusive |
+| B5 | Producer starvation | Pausing the decoder makes Rust detect and report an underrun, recover, and play no stale PCM (generation IDs) |
 
 ## C. slskd (`acquisition/`, not built yet)
 Search, download, cancel and resume all work through the REST API, and imported files pass `flac -t`.

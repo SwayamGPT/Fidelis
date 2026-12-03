@@ -1,0 +1,267 @@
+//! C ABI for the Kotlin control plane (JNA). See `include/fidelis_audio.h`.
+//!
+//! # Safety (applies to every `unsafe extern "C"` function below)
+//! Pointers must be NULL or valid: `Engine*` from `fa_engine_create` and not yet destroyed,
+//! output structs writable, `buf` writable for `len` bytes, strings NUL-terminated UTF-8.
+//!
+//! Threading contract:
+//! * One **control thread** calls create/open/close/destroy/begin_generation/status.
+//! * One **producer thread** calls acquire/submit/release (may be the same as the control thread).
+//! * The render thread is internal; the JVM never runs on it.
+
+#![allow(clippy::missing_safety_doc)] // documented once at module level
+
+use crate::backend::{list_devices_json, NULL_SIMULATE_DEVICE_LOSS};
+use crate::engine::Engine;
+use crate::format::PcmFormat;
+use crate::pool::SubmitError;
+use std::ffi::{c_char, CStr};
+use std::sync::atomic::Ordering;
+
+pub const FA_OK: i32 = 0;
+/// Every buffer is in flight: backpressure, try again after a short wait.
+pub const FA_NO_BUFFER: i32 = 1;
+pub const FA_ERR_INVALID_ARG: i32 = -1;
+pub const FA_ERR_BAD_STATE: i32 = -2;
+pub const FA_ERR_NOT_OWNED: i32 = -3;
+pub const FA_ERR_FORMAT_UNSUPPORTED: i32 = -4;
+pub const FA_ERR_DEVICE: i32 = -5;
+pub const FA_ERR_TOO_LARGE: i32 = -6;
+pub const FA_ERR_BUFFER_TOO_SMALL: i32 = -7;
+
+pub const FA_ABI_VERSION: u32 = 1;
+
+/// A buffer the producer now owns: write up to `capacity_bytes` at `data`, then submit.
+#[repr(C)]
+pub struct FaBuffer {
+    pub buffer_id: u32,
+    pub capacity_bytes: u32,
+    pub data: *mut u8,
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub struct FaStatus {
+    pub state: u32,
+    pub exclusive: u32,
+    pub device_invalidated: u32,
+    pub sample_rate: u32,
+    pub container_bits: u32,
+    pub valid_bits: u32,
+    pub channels: u32,
+    pub period_frames: u32,
+    pub generation: u64,
+    pub frames_rendered: u64,
+    pub silent_frames: u64,
+    pub underrun_events: u64,
+    pub underrun_frames: u64,
+    pub stale_buffers_dropped: u64,
+    pub discarded_buffers: u64,
+    pub buffers_played: u64,
+    pub buffers_free: u32,
+    pub buffers_producer: u32,
+    pub buffers_queued: u32,
+    pub buffers_rendering: u32,
+    pub last_hresult: u32,
+}
+
+/// # Safety
+/// `e` must be NULL or a live pointer from `fa_engine_create`.
+unsafe fn eng<'a>(e: *mut Engine) -> Option<&'a mut Engine> {
+    e.as_mut()
+}
+
+unsafe fn copy_out(s: &str, buf: *mut c_char, len: u32) -> i32 {
+    let bytes = s.as_bytes();
+    if buf.is_null() || (len as usize) < bytes.len() + 1 {
+        return -(bytes.len() as i32 + 1); // negative = required size
+    }
+    // SAFETY: caller guarantees `len` writable bytes.
+    unsafe {
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), buf as *mut u8, bytes.len());
+        *buf.add(bytes.len()) = 0;
+    }
+    bytes.len() as i32
+}
+
+#[no_mangle]
+pub extern "C" fn fa_abi_version() -> u32 {
+    FA_ABI_VERSION
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn fa_engine_create(buffer_count: u32, buffer_bytes: u32, out: *mut *mut Engine) -> i32 {
+    if out.is_null() {
+        return FA_ERR_INVALID_ARG;
+    }
+    match Engine::new(buffer_count as usize, buffer_bytes as usize) {
+        Ok(e) => {
+            unsafe { *out = Box::into_raw(Box::new(e)) };
+            FA_OK
+        }
+        Err(e) => e.code(),
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn fa_engine_destroy(e: *mut Engine) {
+    if !e.is_null() {
+        // SAFETY: created by fa_engine_create; dropping closes the stream.
+        drop(unsafe { Box::from_raw(e) });
+    }
+}
+
+/// JSON array of output devices. Returns bytes written, or -(required size) if `buf` is too small.
+#[no_mangle]
+pub unsafe extern "C" fn fa_list_devices(buf: *mut c_char, len: u32) -> i32 {
+    copy_out(&list_devices_json(), buf, len)
+}
+
+/// Opens `device_id` (UTF-8; NULL = default output; "null" = simulated device) exclusively.
+#[no_mangle]
+pub unsafe extern "C" fn fa_open(
+    e: *mut Engine,
+    device_id: *const c_char,
+    sample_rate: u32,
+    container_bits: u32,
+    valid_bits: u32,
+    channels: u32,
+) -> i32 {
+    let Some(engine) = eng(e) else { return FA_ERR_INVALID_ARG };
+    let device = if device_id.is_null() {
+        None
+    } else {
+        match unsafe { CStr::from_ptr(device_id) }.to_str() {
+            Ok(s) => Some(s.to_owned()),
+            Err(_) => return FA_ERR_INVALID_ARG,
+        }
+    };
+    let fmt = PcmFormat::new(sample_rate, container_bits as u16, valid_bits as u16, channels as u16);
+    match engine.open(device, fmt) {
+        Ok(_) => FA_OK,
+        Err(err) => err.code(),
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn fa_close(e: *mut Engine) -> i32 {
+    let Some(engine) = eng(e) else { return FA_ERR_INVALID_ARG };
+    engine.close();
+    FA_OK
+}
+
+/// Last error message (open failures). Same return convention as `fa_list_devices`.
+#[no_mangle]
+pub unsafe extern "C" fn fa_last_message(e: *mut Engine, buf: *mut c_char, len: u32) -> i32 {
+    let Some(engine) = eng(e) else { return FA_ERR_INVALID_ARG };
+    let msg = match engine.open_info() {
+        Some(i) if engine.last_message.is_empty() => format!("open: {} ({}, period {} frames)", i.device_name, i.backend, i.period_frames),
+        _ => engine.last_message.clone(),
+    };
+    copy_out(&msg, buf, len)
+}
+
+/// Seek / stop / track change. Returns the new generation; tag subsequent buffers with it.
+#[no_mangle]
+pub unsafe extern "C" fn fa_begin_generation(e: *mut Engine) -> u64 {
+    eng(e).map(|x| x.begin_generation()).unwrap_or(0)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn fa_current_generation(e: *mut Engine) -> u64 {
+    eng(e).map(|x| x.generation()).unwrap_or(0)
+}
+
+/// The producer delivered the last buffer for `generation`; trailing silence is not an underrun.
+#[no_mangle]
+pub unsafe extern "C" fn fa_mark_end_of_stream(e: *mut Engine, generation: u64) -> i32 {
+    let Some(engine) = eng(e) else { return FA_ERR_INVALID_ARG };
+    engine.mark_end_of_stream(generation);
+    FA_OK
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn fa_acquire_buffer(e: *mut Engine, out: *mut FaBuffer) -> i32 {
+    let Some(engine) = eng(e) else { return FA_ERR_INVALID_ARG };
+    if out.is_null() {
+        return FA_ERR_INVALID_ARG;
+    }
+    if engine.format().is_none() {
+        return FA_ERR_BAD_STATE;
+    }
+    match engine.acquire() {
+        None => FA_NO_BUFFER,
+        Some(id) => {
+            let slot = engine.pool.slot(id).expect("valid id");
+            unsafe {
+                *out = FaBuffer { buffer_id: id, capacity_bytes: slot.capacity as u32, data: slot.data_ptr() };
+            }
+            FA_OK
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn fa_submit_buffer(e: *mut Engine, buffer_id: u32, generation: u64, frame_count: u32) -> i32 {
+    let Some(engine) = eng(e) else { return FA_ERR_INVALID_ARG };
+    match engine.submit(buffer_id, generation, frame_count) {
+        Ok(()) => FA_OK,
+        Err(SubmitError::BadId) | Err(SubmitError::Empty) => FA_ERR_INVALID_ARG,
+        Err(SubmitError::NotOwnedByProducer) => FA_ERR_NOT_OWNED,
+        Err(SubmitError::TooLarge) => FA_ERR_TOO_LARGE,
+    }
+}
+
+/// Give back an acquired buffer without playing it.
+#[no_mangle]
+pub unsafe extern "C" fn fa_release_buffer(e: *mut Engine, buffer_id: u32) -> i32 {
+    let Some(engine) = eng(e) else { return FA_ERR_INVALID_ARG };
+    match engine.pool.release_unplayed(buffer_id) {
+        Ok(()) => FA_OK,
+        Err(SubmitError::NotOwnedByProducer) => FA_ERR_NOT_OWNED,
+        Err(_) => FA_ERR_INVALID_ARG,
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn fa_get_status(e: *mut Engine, out: *mut FaStatus) -> i32 {
+    let Some(engine) = eng(e) else { return FA_ERR_INVALID_ARG };
+    if out.is_null() {
+        return FA_ERR_INVALID_ARG;
+    }
+    let c = &engine.control;
+    let s = &engine.stats;
+    let f = engine.format();
+    let census = engine.pool.census();
+    let st = FaStatus {
+        state: c.state.load(Ordering::Acquire),
+        exclusive: c.exclusive.load(Ordering::Acquire) as u32,
+        device_invalidated: c.device_invalidated.load(Ordering::Acquire) as u32,
+        sample_rate: f.map(|f| f.sample_rate).unwrap_or(0),
+        container_bits: f.map(|f| f.container_bits as u32).unwrap_or(0),
+        valid_bits: f.map(|f| f.valid_bits as u32).unwrap_or(0),
+        channels: f.map(|f| f.channels as u32).unwrap_or(0),
+        period_frames: engine.open_info().map(|i| i.period_frames).unwrap_or(0),
+        generation: c.generation.load(Ordering::Acquire),
+        frames_rendered: s.frames_rendered.load(Ordering::Relaxed),
+        silent_frames: s.silent_frames.load(Ordering::Relaxed),
+        underrun_events: s.underrun_events.load(Ordering::Relaxed),
+        underrun_frames: s.underrun_frames.load(Ordering::Relaxed),
+        stale_buffers_dropped: s.stale_buffers_dropped.load(Ordering::Relaxed),
+        discarded_buffers: s.discarded_buffers.load(Ordering::Relaxed),
+        buffers_played: s.buffers_played.load(Ordering::Relaxed),
+        buffers_free: census[0],
+        buffers_producer: census[1],
+        buffers_queued: census[2],
+        buffers_rendering: census[3],
+        last_hresult: c.last_error.load(Ordering::Acquire) as u32,
+    };
+    unsafe { *out = st };
+    FA_OK
+}
+
+/// Test hook (null backend only): behave as if the device was unplugged.
+#[no_mangle]
+pub extern "C" fn fa_debug_simulate_device_loss() {
+    NULL_SIMULATE_DEVICE_LOSS.store(true, Ordering::Release);
+}

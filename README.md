@@ -1,5 +1,8 @@
 # Fidelis
 
+[![Android](https://github.com/SwayamGPT/Fidelis/actions/workflows/android.yml/badge.svg)](https://github.com/SwayamGPT/Fidelis/actions/workflows/android.yml)
+[![Windows audio engine](https://github.com/SwayamGPT/Fidelis/actions/workflows/windows.yml/badge.svg)](https://github.com/SwayamGPT/Fidelis/actions/workflows/windows.yml)
+
 **Your music. Your fidelity. Your library.**
 
 A local-first music platform for Android 14+ and Windows. Your own FLAC library plays bit-perfect through a USB DAC. Spotify is an optional remote-controlled fallback. A separate, user-started acquisition workflow (slskd) fills the library.
@@ -8,6 +11,7 @@ The architecture is frozen; see [`docs/architecture.md`](docs/architecture.md). 
 
 ```
 .github/workflows/android.yml   CI: tests + lint + debug APK on every push; signed GitHub Release on v* tags
+.github/workflows/windows.yml   CI: Rust engine tests/clippy, C ABI smoke, JNA tests on Linux + Windows, spike zip
 docs/
   architecture.md           frozen architecture spec
   releasing.md              signing secrets, cutting a release, verifying downloads
@@ -19,7 +23,10 @@ reports/
   phase-0-test-plan.md      procedures + pass conditions for every Phase 0 test
   phase-0-results.md        results table (filled from returned evidence)
   hardware-matrix.md        phones / DACs / PCs tested
-windows/ acquisition/ spotify/   later Phase 0 spikes (not built yet)
+windows/                    Phase 0 Windows spike (see windows/README.md)
+  fidelis-audio/            Rust WASAPI-exclusive engine + PCM buffer contract, C ABI (fidelis_audio.dll)
+  jna-spike/                Kotlin/JVM control plane over JNA: FLAC decode, B1-B5 tests, CLI
+acquisition/ spotify/       later Phase 0 spikes (not built yet)
 ```
 
 ## Get the APK

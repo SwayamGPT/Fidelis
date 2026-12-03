@@ -10,11 +10,11 @@ The results are filled in from returned `report.json` files and capture folders.
 | A4 | Direct 24/192 | pending | | | |
 | A5 | Media3 WAV (16/44.1, 24/96, 24/192) | pending | | | |
 | A6 | Media3 FLAC (user file) | pending | | | |
-| B1 | WASAPI exclusive + rate switching | not built | | | |
-| B2 | JNA buffer 1-hour soak | not built | | | |
-| B3 | Session isolation | not built | | | |
-| B4 | Device loss | not built | | | |
-| B5 | Producer starvation | not built | | | |
+| B1 | WASAPI exclusive + rate switching | awaiting hardware | | CI: PASS on null device | `fidelis-spike` in `windows/README.md` |
+| B2 | JNA buffer 1-hour soak | awaiting hardware | | CI: PASS on null device | `fidelis-spike` in `windows/README.md` |
+| B3 | Session isolation | awaiting hardware | | | manual Task Scheduler procedure, `windows/README.md` |
+| B4 | Device loss | awaiting hardware | | CI: PASS on null device | `fidelis-spike` in `windows/README.md` |
+| B5 | Producer starvation | awaiting hardware | | CI: PASS on null device | `fidelis-spike` in `windows/README.md` |
 | C1 | slskd search/download/cancel/resume | not built | | | |
 | D1 | Spotify App Remote | not built | | | |
 | D2 | Spotify Connect | not built | | | |

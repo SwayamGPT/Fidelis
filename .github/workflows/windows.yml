@@ -1,0 +1,130 @@
+name: Windows audio engine
+
+on:
+  push:
+    branches: ["**"]
+    paths: ["windows/**", ".github/workflows/windows.yml"]
+  pull_request:
+    paths: ["windows/**", ".github/workflows/windows.yml"]
+  workflow_dispatch:
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  linux:
+    name: Rust tests, clippy, C ABI, JNA (null device) on Linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy
+          rustup target add x86_64-pc-windows-gnu
+          sudo apt-get update -q
+          sudo apt-get install -y -q gcc-mingw-w64-x86-64 flac
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: windows/fidelis-audio
+
+      - name: cargo test
+        working-directory: windows/fidelis-audio
+        run: cargo test
+
+      - name: clippy (Linux + Windows target)
+        working-directory: windows/fidelis-audio
+        run: |
+          cargo clippy --all-targets -- -D warnings
+          cargo clippy --target x86_64-pc-windows-gnu -- -D warnings
+
+      - name: Build release library
+        working-directory: windows/fidelis-audio
+        run: cargo build --release
+
+      - name: C header / ABI smoke test
+        working-directory: windows/fidelis-audio
+        run: |
+          gcc -std=c11 -Wall -Wextra -Werror -Iinclude tests/c/smoke.c -Ltarget/release -lfidelis_audio -o smoke
+          LD_LIBRARY_PATH=target/release ./smoke
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: JNA spike tests (B1, B2 short, B4, B5 on the null device; FLAC bit-exactness)
+        working-directory: windows/jna-spike
+        run: ./gradlew test --no-daemon
+
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: jna-spike-test-reports-linux
+          path: windows/jna-spike/build/reports/tests/
+          retention-days: 14
+
+  windows:
+    name: MSVC DLL, JNA (null device) on Windows, spike zip
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust toolchain
+        run: rustup toolchain install stable --profile minimal
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: windows/fidelis-audio
+
+      - name: cargo test + release DLL
+        working-directory: windows/fidelis-audio
+        run: |
+          cargo test
+          cargo build --release
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: JNA spike tests against the real DLL (null device)
+        working-directory: windows/jna-spike
+        run: ./gradlew test installDist --no-daemon
+
+      - name: CLI smoke (devices, starvation test on the null device)
+        working-directory: windows/jna-spike/build/install/fidelis-spike
+        shell: cmd
+        run: |
+          bin\fidelis-spike.bat devices || exit /b 1
+          bin\fidelis-spike.bat starve --device null || exit /b 1
+
+      - name: Upload spike distribution
+        uses: actions/upload-artifact@v4
+        with:
+          name: fidelis-spike-windows
+          path: windows/jna-spike/build/install/fidelis-spike/
+          retention-days: 30
+
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: jna-spike-test-reports-windows
+          path: windows/jna-spike/build/reports/tests/
+          retention-days: 14
