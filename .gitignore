@@ -1,0 +1,12 @@
+# Gradle / Android
+.gradle/
+build/
+local.properties
+*.iml
+.idea/
+.kotlin/
+captures/
+# Built artifacts handed to the user
+dist/
+# Phase 0 capture folders pulled from devices
+phase0-capture-*/
