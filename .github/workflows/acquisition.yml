@@ -1,0 +1,55 @@
+name: Acquisition (slskd)
+
+on:
+  push:
+    branches: ["**"]
+    paths: ["acquisition/**", ".github/workflows/acquisition.yml"]
+  pull_request:
+    paths: ["acquisition/**", ".github/workflows/acquisition.yml"]
+  workflow_dispatch:
+
+concurrency:
+  group: acquisition-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Ranking, journal, C1 flow against a fake slskd
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: acquisition/slskd-spike
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install flac (for flac -t and test fixtures)
+        run: sudo apt-get update -q && sudo apt-get install -y -q flac
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v6
+
+      - name: Test and package
+        run: ./gradlew test installDist --no-daemon
+
+      - name: Upload spike distribution
+        uses: actions/upload-artifact@v7
+        with:
+          name: fidelis-slskd-spike
+          path: acquisition/slskd-spike/build/install/fidelis-slskd-spike/
+          retention-days: 30
+
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: slskd-spike-test-reports
+          path: acquisition/slskd-spike/build/reports/tests/
+          retention-days: 14

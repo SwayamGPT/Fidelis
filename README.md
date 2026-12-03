@@ -1,6 +1,7 @@
 # Fidelis
 
 [![Android](https://github.com/SwayamGPT/Fidelis/actions/workflows/android.yml/badge.svg)](https://github.com/SwayamGPT/Fidelis/actions/workflows/android.yml)
+[![Acquisition](https://github.com/SwayamGPT/Fidelis/actions/workflows/acquisition.yml/badge.svg)](https://github.com/SwayamGPT/Fidelis/actions/workflows/acquisition.yml)
 [![Windows audio engine](https://github.com/SwayamGPT/Fidelis/actions/workflows/windows.yml/badge.svg)](https://github.com/SwayamGPT/Fidelis/actions/workflows/windows.yml)
 
 **Your music. Your fidelity. Your library.**
@@ -12,6 +13,7 @@ The architecture is frozen; see [`docs/architecture.md`](docs/architecture.md). 
 ```
 .github/workflows/android.yml   CI: tests + lint + debug APK on every push; signed GitHub Release on v* tags
 .github/workflows/windows.yml   CI: Rust engine tests/clippy, C ABI smoke, JNA tests on Linux + Windows, spike zip
+.github/workflows/acquisition.yml   CI: slskd spike tests (ranking, journal, C1 against a fake slskd)
 docs/
   architecture.md           frozen architecture spec
   releasing.md              signing secrets, cutting a release, verifying downloads
@@ -26,7 +28,9 @@ reports/
 windows/                    Phase 0 Windows spike (see windows/README.md)
   fidelis-audio/            Rust WASAPI-exclusive engine + PCM buffer contract, C ABI (fidelis_audio.dll)
   jna-spike/                Kotlin/JVM control plane over JNA: FLAC decode, B1-B5 tests, CLI
-acquisition/ spotify/       later Phase 0 spikes (not built yet)
+acquisition/                Phase 0 slskd spike (see acquisition/README.md)
+  slskd-spike/              slskd REST client, two-stage ranking, import journal, C1 test CLI
+spotify/                    later Phase 0 spike (not built yet)
 ```
 
 ## Get the APK

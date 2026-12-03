@@ -15,7 +15,7 @@ The results are filled in from returned `report.json` files and capture folders.
 | B3 | Session isolation | awaiting hardware | | | manual Task Scheduler procedure, `windows/README.md` |
 | B4 | Device loss | awaiting hardware | | CI: PASS on null device | `fidelis-spike` in `windows/README.md` |
 | B5 | Producer starvation | awaiting hardware | | CI: PASS on null device | `fidelis-spike` in `windows/README.md` |
-| C1 | slskd search/download/cancel/resume | not built | | | |
+| C1 | slskd search/download/cancel/resume | awaiting real slskd | | CI: PASS against fake slskd | `fidelis-slskd-spike c1`, see `acquisition/README.md` |
 | D1 | Spotify App Remote | not built | | | |
 | D2 | Spotify Connect | not built | | | |
 | D3 | Spotify policy and account review | not started | | | |

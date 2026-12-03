@@ -69,8 +69,12 @@ Built: Rust engine `windows/fidelis-audio` plus the JNA control plane `windows/j
 | B4 | Device loss | Unplugging the DAC invalidates the stream; it never keeps claiming exclusive |
 | B5 | Producer starvation | Pausing the decoder makes Rust detect and report an underrun, recover, and play no stale PCM (generation IDs) |
 
-## C. slskd (`acquisition/`, not built yet)
-Search, download, cancel and resume all work through the REST API, and imported files pass `flac -t`.
+## C. slskd (`acquisition/`)
+Built: `acquisition/slskd-spike`. How to run it is in `acquisition/README.md`. CI runs the whole flow against a fake slskd; the verdict below needs a real slskd logged in to Soulseek.
+
+| ID | Test | Pass |
+|---|---|---|
+| C1 | slskd API | Search, download, cancel and resume all work through the REST API; the file passes `flac -t`; the import is atomic and journaled |
 
 ## D. Spotify (`spotify/`, not built yet)
 | Test | Pass |
