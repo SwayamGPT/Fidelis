@@ -29,7 +29,7 @@ pub const FA_ERR_DEVICE: i32 = -5;
 pub const FA_ERR_TOO_LARGE: i32 = -6;
 pub const FA_ERR_BUFFER_TOO_SMALL: i32 = -7;
 
-pub const FA_ABI_VERSION: u32 = 1;
+pub const FA_ABI_VERSION: u32 = 2;
 
 /// A buffer the producer now owns: write up to `capacity_bytes` at `data`, then submit.
 #[repr(C)]
@@ -63,6 +63,11 @@ pub struct FaStatus {
     pub buffers_queued: u32,
     pub buffers_rendering: u32,
     pub last_hresult: u32,
+    // ---- ABI 2 ----
+    pub paused: u32,
+    pub audio_frames: u64,
+    pub generation_audio_frames: u64,
+    pub audio_generation: u64,
 }
 
 /// # Safety
@@ -255,8 +260,21 @@ pub unsafe extern "C" fn fa_get_status(e: *mut Engine, out: *mut FaStatus) -> i3
         buffers_queued: census[2],
         buffers_rendering: census[3],
         last_hresult: c.last_error.load(Ordering::Acquire) as u32,
+        paused: c.paused.load(Ordering::Acquire) as u32,
+        audio_frames: s.audio_frames.load(Ordering::Relaxed),
+        // Read the generation first: the counter is reset before a new generation id is published.
+        audio_generation: s.audio_generation.load(Ordering::Acquire),
+        generation_audio_frames: s.generation_audio_frames.load(Ordering::Acquire),
     };
     unsafe { *out = st };
+    FA_OK
+}
+
+/// Pause (1) or resume (0) output. While paused the device plays silence and queued audio waits.
+#[no_mangle]
+pub unsafe extern "C" fn fa_set_paused(e: *mut Engine, paused: u32) -> i32 {
+    let Some(engine) = eng(e) else { return FA_ERR_INVALID_ARG };
+    engine.control.paused.store(paused != 0, Ordering::Release);
     FA_OK
 }
 

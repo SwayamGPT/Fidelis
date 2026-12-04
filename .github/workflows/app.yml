@@ -44,6 +44,10 @@ jobs:
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "$ANDROID_PLATFORM" "build-tools;$ANDROID_BUILD_TOOLS" > /dev/null
 
+      - name: Build the native audio engine (desktop tests use its simulated device)
+        working-directory: windows/fidelis-audio
+        run: cargo build --release
+
       - name: Unit tests, lint, debug APK
         run: ./gradlew --no-daemon test :android-app:lintDebug :android-app:assembleDebug
 
@@ -132,10 +136,69 @@ jobs:
           path: app/hub-server/build/install/fidelis-hub
           retention-days: 14
 
+  desktop-windows:
+    name: Windows player (WASAPI engine DLL, tests, MSI)
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: app
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Rust toolchain
+        run: rustup toolchain install stable --profile minimal
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: windows/fidelis-audio
+
+      - name: Build fidelis_audio.dll
+        working-directory: windows/fidelis-audio
+        run: cargo build --release
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v6
+
+      - name: Desktop tests against the real DLL (simulated device)
+        run: ./gradlew --no-daemon :desktop-app:test
+
+      - name: Package the MSI (DLL bundled)
+        env:
+          REF: ${{ github.ref_name }}
+          IS_TAG: ${{ startsWith(github.ref, 'refs/tags/v') }}
+        run: |
+          New-Item -ItemType Directory -Force desktop-app/native/windows | Out-Null
+          Copy-Item ../windows/fidelis-audio/target/release/fidelis_audio.dll desktop-app/native/windows/
+          $version = if ($env:IS_TAG -eq 'true') { $env:REF.TrimStart('v') } else { '0.1.0' }
+          ./gradlew --no-daemon :desktop-app:packageMsi "-PappVersionName=$version"
+          Get-ChildItem -Recurse desktop-app/build/compose/binaries/main/msi
+
+      - name: Upload MSI
+        uses: actions/upload-artifact@v7
+        with:
+          name: fidelis-desktop-windows-${{ github.sha }}
+          path: app/desktop-app/build/compose/binaries/main/msi/*.msi
+          retention-days: 14
+
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: desktop-reports-${{ github.sha }}
+          path: app/desktop-app/build/reports/tests/
+          retention-days: 14
+          if-no-files-found: ignore
+
   hub-release:
-    name: Attach hub bundle to the release
+    name: Attach Windows hub bundle and player MSI to the release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: hub-windows
+    needs: [hub-windows, desktop-windows]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -146,6 +209,11 @@ jobs:
           name: fidelis-hub-windows-${{ github.sha }}
           path: fidelis-hub
 
+      - uses: actions/download-artifact@v7
+        with:
+          name: fidelis-desktop-windows-${{ github.sha }}
+          path: fidelis-desktop
+
       - name: Zip and attach
         env:
           GH_TOKEN: ${{ github.token }}
@@ -155,10 +223,13 @@ jobs:
           name="fidelis-hub-windows-${TAG#v}.zip"
           (cd fidelis-hub && zip -qr "../$name" .)
           sha256sum "$name" > "$name.sha256"
+          msi="fidelis-player-windows-${TAG#v}.msi"
+          cp fidelis-desktop/*.msi "$msi"
+          sha256sum "$msi" > "$msi.sha256"
           if ! gh release view "$TAG" -R "$REPO" > /dev/null 2>&1; then
             gh release create "$TAG" -R "$REPO" --title "Fidelis $TAG" --generate-notes --verify-tag || sleep 10
           fi
-          gh release upload "$TAG" "$name" "$name.sha256" -R "$REPO" --clobber
+          gh release upload "$TAG" "$name" "$name.sha256" "$msi" "$msi.sha256" -R "$REPO" --clobber
 
   release:
     name: Sign and attach release APK

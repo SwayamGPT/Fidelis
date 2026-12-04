@@ -28,6 +28,8 @@ app/                        production Gradle build (see app/README.md)
   core-playback/            playback engine: gapless, format changes, seek, device re-plan
   library/                  library DB (SQLDelight), scanner, identity matching, verification
   hub-api/, hub-server/     the Windows hub service: HTTPS API, pairing, sync, control pipe
+  hub-control/              control-pipe client (desktop app, CLI)
+  desktop-app/              the Windows player (Compose Desktop, WASAPI exclusive via the Rust engine)
   android-app/              the Android player (bit-perfect USB output)
 android/                    Phase 0 Android spike (Gradle project)
   core-diag/                pure-Kotlin parsers + pass/fail verdict logic (JVM unit tests)
@@ -39,7 +41,7 @@ reports/
   phase-0-results.md        results table (filled from returned evidence)
   hardware-matrix.md        phones / DACs / PCs tested
 windows/                    Phase 0 Windows spike (see windows/README.md)
-  fidelis-audio/            Rust WASAPI-exclusive engine + PCM buffer contract, C ABI (fidelis_audio.dll)
+  fidelis-audio/            Rust WASAPI-exclusive engine + PCM buffer contract, C ABI 2 (fidelis_audio.dll; used by app/desktop-app)
   jna-spike/                Kotlin/JVM control plane over JNA: FLAC decode, B1-B5 tests, CLI
 acquisition/                Phase 0 slskd spike (see acquisition/README.md)
   slskd-spike/              slskd REST client, two-stage ranking, import journal, C1 test CLI

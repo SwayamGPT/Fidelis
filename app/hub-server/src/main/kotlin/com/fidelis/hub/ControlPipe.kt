@@ -8,6 +8,7 @@ import com.fidelis.hub.api.PipeRequest
 import com.fidelis.hub.api.PipeResponse
 import com.fidelis.hub.api.PlaybackDeviceStatus
 import com.fidelis.hub.api.Scopes
+import com.fidelis.hub.control.isWindows
 import com.sun.jna.Native
 import com.sun.jna.Pointer
 import com.sun.jna.platform.win32.Kernel32
@@ -87,6 +88,8 @@ class ControlHandler(private val hub: Hub, private val port: () -> Int) {
         "CancelDownload" -> JsonPrimitive(hub.acquisition.cancel(str(req, "downloadId") ?: error("downloadId required")))
         "Rescan" -> { val r = hub.rescan(); JsonPrimitive("+${r.added} ~${r.updated} missing ${r.missing} unreadable ${r.unreadable}") }
         "Backup" -> JsonPrimitive(hub.backup().name)
+        // The desktop player runs as the interactive user and reads verified files directly.
+        "ResolveFile" -> JsonPrimitive(hub.audioFile(str(req, "fileId")?.toLongOrNull() ?: error("fileId required"))?.first?.absolutePath ?: error("file not available"))
         else -> error("unknown method ${req.method}")
     }
 
@@ -193,37 +196,7 @@ class WindowsControlServer(private val name: String, private val userSid: String
     @Suppress("unused") private val keep: Pointer? = null
 }
 
-fun isWindows() = System.getProperty("os.name").startsWith("Windows", ignoreCase = true)
-
 fun controlServer(hub: Hub, handler: ControlHandler): ControlServer =
     if (isWindows()) WindowsControlServer(hub.config.pipeName, hub.config.pipeUserSid, handler)
     else UnixControlServer(File(hub.config.dataDir, "control.sock"), handler)
 
-/** Client side, used by the desktop app and `fidelis-hub pair`. */
-class ControlClient(private val input: InputStream, private val output: OutputStream, private val closer: AutoCloseable) : AutoCloseable {
-    private val reader = BufferedReader(InputStreamReader(input, Charsets.UTF_8))
-    private var nextId = 1
-    fun call(method: String, params: Map<String, String> = emptyMap()): PipeResponse {
-        val req = PipeRequest(nextId++, method, kotlinx.serialization.json.JsonObject(params.mapValues { JsonPrimitive(it.value) }))
-        output.write((HubJson.encodeToString(PipeRequest.serializer(), req) + "\n").toByteArray(Charsets.UTF_8)); output.flush()
-        return HubJson.decodeFromString(PipeResponse.serializer(), reader.readLine() ?: error("hub closed the control channel"))
-    }
-    override fun close() = closer.close()
-
-    companion object {
-        fun connect(dataDir: File, pipeName: String = "fidelis-hub"): ControlClient =
-            if (isWindows()) {
-                // The pipe can be momentarily absent (service starting) or busy (between instances): retry briefly.
-                val deadline = System.currentTimeMillis() + 5_000
-                var raf: java.io.RandomAccessFile? = null
-                while (raf == null) {
-                    try { raf = java.io.RandomAccessFile("\\\\.\\pipe\\$pipeName", "rw") }
-                    catch (e: java.io.FileNotFoundException) { if (System.currentTimeMillis() > deadline) throw e; Thread.sleep(50) }
-                }
-                ControlClient(Channels.newInputStream(raf.channel), Channels.newOutputStream(raf.channel), raf)
-            } else {
-                val ch = java.nio.channels.SocketChannel.open(UnixDomainSocketAddress.of(File(dataDir, "control.sock").toPath()))
-                ControlClient(Channels.newInputStream(ch), Channels.newOutputStream(ch), ch)
-            }
-    }
-}

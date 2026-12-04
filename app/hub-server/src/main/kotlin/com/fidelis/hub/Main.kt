@@ -2,6 +2,8 @@ package com.fidelis.hub
 
 import com.fidelis.hub.api.HubJson
 import com.fidelis.hub.api.PairingCode
+import com.fidelis.hub.control.ControlClient
+import com.fidelis.hub.control.defaultHubDataDir
 import io.ktor.server.engine.applicationEnvironment
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.engine.sslConnector
@@ -9,11 +11,7 @@ import io.ktor.server.netty.Netty
 import java.io.File
 import kotlin.system.exitProcess
 
-private fun defaultDataDir(): File = File(
-    System.getenv("FIDELIS_HUB_DATA")
-        ?: if (isWindows()) (System.getenv("ProgramData") ?: "C:\\ProgramData") + "\\Fidelis\\hub"
-        else System.getProperty("user.home") + "/.fidelis/hub",
-)
+private fun defaultDataDir(): File = defaultHubDataDir()
 
 private const val USAGE = """fidelis-hub — Fidelis library hub service
 

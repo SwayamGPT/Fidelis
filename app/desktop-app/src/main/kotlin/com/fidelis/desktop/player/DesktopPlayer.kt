@@ -1,0 +1,140 @@
+package com.fidelis.desktop.player
+
+import com.fidelis.audio.api.AudioOutputStatus
+import com.fidelis.audio.api.OutputPlan
+import com.fidelis.codec.flac.Md5Status
+import com.fidelis.desktop.audio.DesktopOutputAssessor
+import com.fidelis.desktop.audio.EngineState
+import com.fidelis.desktop.audio.EngineStatus
+import com.fidelis.desktop.audio.NativeEngine
+import com.fidelis.desktop.audio.WasapiNegotiator
+import com.fidelis.desktop.audio.WasapiSink
+import com.fidelis.desktop.library.DesktopTrack
+import com.fidelis.playback.PlayState
+import com.fidelis.playback.PlaybackEngine
+import com.fidelis.playback.PlaybackListener
+import com.fidelis.playback.QueueItem
+import com.fidelis.playback.RepeatMode
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+
+/** Tells the hub what the desktop player is doing (the hub never opens audio devices itself). */
+fun interface PlaybackReporter {
+    fun report(device: String?, mode: String?, verification: String?, format: String?)
+}
+
+data class PlayerUi(
+    val state: PlayState = PlayState.IDLE,
+    val queue: List<DesktopTrack> = emptyList(),
+    val index: Int = -1,
+    val positionMs: Long = 0,
+    val durationMs: Long = 0,
+    val repeat: RepeatMode = RepeatMode.OFF,
+    val deviceId: String? = null,
+    val deviceName: String? = null,
+    val plan: OutputPlan? = null,
+    val output: AudioOutputStatus? = null,
+    val badge: String = "No output",
+    val engine: EngineStatus? = null,
+    /** Decode check per track key: VERIFIED = every sample matched the file's MD5. */
+    val md5: Map<String, Md5Status> = emptyMap(),
+    val error: String? = null,
+) {
+    val current: DesktopTrack? get() = queue.getOrNull(index)
+}
+
+/**
+ * The Windows player: [PlaybackEngine] (shared with Android) over the exclusive-mode WASAPI sink.
+ * The UI observes [ui]; every command is forwarded to the engine thread.
+ */
+class DesktopPlayer(
+    nativeEngine: NativeEngine,
+    deviceId: String?,
+    deviceName: String?,
+    private val reporter: PlaybackReporter? = null,
+    pollMs: Long = 300,
+) : AutoCloseable {
+    val sink = WasapiSink(nativeEngine, deviceId)
+    private val negotiator = WasapiNegotiator(sink)
+    private val _ui = MutableStateFlow(PlayerUi(deviceId = deviceId, deviceName = deviceName))
+    val ui: StateFlow<PlayerUi> = _ui.asStateFlow()
+    @Volatile private var lostDevice = false
+    private var lastReport: List<String?>? = null
+    private val background = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "fidelis-desktop-status").apply { isDaemon = true } }
+
+    private val listener = object : PlaybackListener {
+        override fun onState(state: PlayState) = _ui.update { it.copy(state = state) }
+        override fun onTrackChanged(index: Int, item: QueueItem, plan: OutputPlan) = _ui.update { it.copy(index = index, plan = plan, error = null) }
+        override fun onPosition(index: Int, positionMs: Long, durationMs: Long) = _ui.update { it.copy(positionMs = positionMs, durationMs = durationMs) }
+        override fun onTrackDecoded(index: Int, item: QueueItem, md5: Md5Status) = _ui.update { it.copy(md5 = it.md5 + (item.id to md5)) }
+        override fun onError(index: Int, item: QueueItem?, error: Throwable) =
+            _ui.update { it.copy(error = (item?.let { i -> "${i.title}: " } ?: "") + (error.message ?: error.javaClass.simpleName)) }
+    }
+
+    private val playback = PlaybackEngine(sink, negotiator, listener)
+
+    init { background.scheduleWithFixedDelay(::poll, pollMs, pollMs, TimeUnit.MILLISECONDS) }
+
+    fun playQueue(tracks: List<DesktopTrack>, start: Int) {
+        _ui.update { it.copy(queue = tracks, index = start, positionMs = 0, durationMs = tracks.getOrNull(start)?.durationMs ?: 0, error = null) }
+        playback.setQueue(tracks.map { it.toQueueItem() }, start, play = true)
+    }
+
+    fun toggle() {
+        when (_ui.value.state) {
+            PlayState.PLAYING -> playback.pause()
+            else -> {
+                if (lostDevice) { lostDevice = false; playback.reopen() }
+                playback.play()
+            }
+        }
+    }
+
+    fun next() = playback.next()
+    fun previous() = playback.previous()
+    fun seek(ms: Long) = playback.seekTo(ms)
+    fun jumpTo(index: Int) = playback.jumpTo(index)
+    fun stop() = playback.stop()
+    fun setRepeat(mode: RepeatMode) { playback.setRepeat(mode); _ui.update { it.copy(repeat = mode) } }
+
+    /** Moves output to another device: the stream is reopened there, paused at the same position. */
+    fun setDevice(id: String?, name: String?) {
+        sink.deviceId = id
+        negotiator.forgetDevice()
+        _ui.update { it.copy(deviceId = id, deviceName = name) }
+        if (_ui.value.index >= 0) playback.reopen()
+    }
+
+    private fun poll() {
+        val st = runCatching { sink.status() }.getOrNull()
+        if (st?.state == EngineState.DEVICE_INVALIDATED && !lostDevice) {
+            // Nothing plays through a device that is gone or was taken over; the user decides when to resume.
+            lostDevice = true
+            playback.pause()
+            _ui.update { it.copy(error = "Output device lost. Playback paused; press play to reopen it.") }
+        }
+        val u = _ui.value
+        val out = if (u.index >= 0 && u.state != PlayState.IDLE) DesktopOutputAssessor.assess(u.plan, st, u.deviceId, u.deviceName) else null
+        _ui.update { it.copy(engine = st, output = out, badge = out?.let(DesktopOutputAssessor::badge) ?: "No output") }
+        report(out, u)
+    }
+
+    private fun report(out: AudioOutputStatus?, u: PlayerUi) {
+        val r = reporter ?: return
+        val f = out?.output
+        val row = listOf(u.deviceName ?: u.deviceId, out?.mode?.name, out?.level?.name,
+            f?.let { "${it.sourceBits}/${it.encoding.containerBits}-bit ${it.sampleRate} Hz ${it.channels}ch" })
+        if (row == lastReport) return
+        lastReport = row
+        runCatching { r.report(row[0], row[1], row[2], row[3]) }
+    }
+
+    override fun close() {
+        background.shutdownNow()
+        playback.close()
+    }
+}

@@ -20,6 +20,7 @@ open class FaBuffer : Structure() {
     "periodFrames", "generation", "framesRendered", "silentFrames", "underrunEvents", "underrunFrames",
     "staleBuffersDropped", "discardedBuffers", "buffersPlayed", "buffersFree", "buffersProducer",
     "buffersQueued", "buffersRendering", "lastHresult",
+    "paused", "audioFrames", "generationAudioFrames", "audioGeneration",
 )
 open class FaStatus : Structure() {
     @JvmField var state: Int = 0
@@ -43,12 +44,17 @@ open class FaStatus : Structure() {
     @JvmField var buffersQueued: Int = 0
     @JvmField var buffersRendering: Int = 0
     @JvmField var lastHresult: Int = 0
+    @JvmField var paused: Int = 0
+    @JvmField var audioFrames: Long = 0
+    @JvmField var generationAudioFrames: Long = 0
+    @JvmField var audioGeneration: Long = 0
 
     fun snapshot(): Status = Status(
         state, exclusive != 0, deviceInvalidated != 0, sampleRate, containerBits, validBits, channels,
         periodFrames, generation, framesRendered, silentFrames, underrunEvents, underrunFrames,
         staleBuffersDropped, discardedBuffers, buffersPlayed,
         intArrayOf(buffersFree, buffersProducer, buffersQueued, buffersRendering), lastHresult,
+        paused != 0, audioFrames, generationAudioFrames, audioGeneration,
     )
 }
 
@@ -59,6 +65,7 @@ data class Status(
     val underrunFrames: Long, val staleBuffersDropped: Long, val discardedBuffers: Long, val buffersPlayed: Long,
     /** free, producer, queued, rendering */
     val census: IntArray, val lastHresult: Int,
+    val paused: Boolean = false, val audioFrames: Long = 0, val generationAudioFrames: Long = 0, val audioGeneration: Long = 0,
 ) {
     val stateName: String get() = when (state) { 0 -> "CLOSED"; 1 -> "RUNNING"; 2 -> "DEVICE_INVALIDATED"; 3 -> "ERROR"; else -> "?$state" }
     override fun toString() =
@@ -83,13 +90,14 @@ interface FidelisAudioLib : Library {
     fun fa_submit_buffer(e: Pointer, bufferId: Int, generation: Long, frameCount: Int): Int
     fun fa_release_buffer(e: Pointer, bufferId: Int): Int
     fun fa_get_status(e: Pointer, out: FaStatus): Int
+    fun fa_set_paused(e: Pointer, paused: Int): Int
     fun fa_debug_simulate_device_loss()
 
     companion object {
         const val OK = 0
         const val NO_BUFFER = 1
         const val ERR_FORMAT_UNSUPPORTED = -4
-        const val ABI_VERSION = 1
+        const val ABI_VERSION = 2
 
         val INSTANCE: FidelisAudioLib by lazy { Native.load("fidelis_audio", FidelisAudioLib::class.java) }
     }
@@ -132,6 +140,8 @@ class AudioEngine(val bufferCount: Int = 8, val bufferBytes: Int = 64 * 1024) : 
 
     fun submit(bufferId: Int, generation: Long, frames: Int): Int = lib.fa_submit_buffer(handle, bufferId, generation, frames)
     fun release(bufferId: Int): Int = lib.fa_release_buffer(handle, bufferId)
+
+    fun setPaused(paused: Boolean) { lib.fa_set_paused(handle, if (paused) 1 else 0) }
 
     fun status(): Status {
         lib.fa_get_status(handle, statusStruct)

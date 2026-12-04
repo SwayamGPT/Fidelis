@@ -75,6 +75,8 @@ interface PcmSink {
     fun playedFrames(): Long
     /** Frames written but not yet played. */
     fun pendingFrames(): Long
+    /** Nothing more follows the audio written so far: the silence after it is not an underrun. */
+    fun endOfStream() {}
     fun close()
 }
 

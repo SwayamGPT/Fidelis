@@ -32,6 +32,7 @@ dependencies {
     implementation(project(":library"))
     implementation(project(":acquisition"))
     implementation(project(":hub-api"))
+    implementation(project(":hub-control"))
     implementation("app.cash.sqldelight:sqlite-driver:2.0.2")
     implementation("io.ktor:ktor-server-core:$ktor")
     implementation("io.ktor:ktor-server-netty:$ktor")

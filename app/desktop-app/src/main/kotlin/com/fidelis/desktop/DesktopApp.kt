@@ -1,0 +1,139 @@
+package com.fidelis.desktop
+
+import com.fidelis.desktop.audio.FidelisAudioLib
+import com.fidelis.desktop.audio.NativeEngine
+import com.fidelis.desktop.library.DesktopAlbum
+import com.fidelis.desktop.library.FolderLibrarySource
+import com.fidelis.desktop.library.HubLibrarySource
+import com.fidelis.desktop.library.LibrarySource
+import com.fidelis.desktop.player.DesktopPlayer
+import com.fidelis.desktop.player.PlaybackReporter
+import com.fidelis.hub.control.ControlClient
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import java.io.File
+import java.util.UUID
+import java.util.concurrent.Executors
+import java.util.prefs.Preferences
+
+data class OutputDevice(val id: String, val name: String, val isDefault: Boolean, val backend: String)
+
+data class AppState(
+    val albums: List<DesktopAlbum> = emptyList(),
+    val source: String = "No library",
+    val hub: String = "Hub: not connected",
+    val loading: Boolean = false,
+    val devices: List<OutputDevice> = emptyList(),
+    val engineError: String? = null,
+    val message: String? = null,
+)
+
+data class Options(val folder: File? = null, val device: String? = null, val noHub: Boolean = false, val play: Boolean = false)
+
+fun parseOptions(args: Array<String>): Options {
+    var o = Options()
+    var i = 0
+    while (i < args.size) {
+        when (args[i]) {
+            "--folder" -> o = o.copy(folder = File(args.getOrNull(++i) ?: error("--folder needs a path")))
+            "--device" -> o = o.copy(device = args.getOrNull(++i) ?: error("--device needs an id"))
+            "--no-hub" -> o = o.copy(noHub = true)
+            "--play" -> o = o.copy(play = true)
+        }
+        i++
+    }
+    return o
+}
+
+fun parseDevices(json: String): List<OutputDevice> = runCatching {
+    Json.parseToJsonElement(json).jsonArray.map { e ->
+        val o = e.jsonObject
+        OutputDevice(o["id"]!!.jsonPrimitive.content, o["name"]?.jsonPrimitive?.content ?: "?",
+            o["default"]?.jsonPrimitive?.boolean ?: false, o["backend"]?.jsonPrimitive?.content ?: "")
+    }
+}.getOrDefault(emptyList())
+
+/** App-level state: library source, hub connection, devices, and the player. */
+class DesktopApp(private val options: Options) : AutoCloseable {
+    private val prefs = Preferences.userRoot().node("com/fidelis/desktop")
+    private val io = Executors.newSingleThreadExecutor { r -> Thread(r, "fidelis-desktop-io").apply { isDaemon = true } }
+    private val _state = MutableStateFlow(AppState())
+    val state: StateFlow<AppState> = _state.asStateFlow()
+
+    private var hub: ControlClient? = null
+    private val native: NativeEngine? = if (FidelisAudioLib.available()) runCatching { NativeEngine() }.getOrNull() else null
+    val player: DesktopPlayer?
+
+    init {
+        if (native == null) _state.value = _state.value.copy(engineError = "Audio engine (fidelis_audio) not found or wrong version: playback is disabled.")
+        val devices = if (native != null) parseDevices(NativeEngine.listDevicesJson()) else emptyList()
+        val wanted = options.device ?: prefs.get("device", null)
+        val device = devices.firstOrNull { it.id == wanted } ?: devices.firstOrNull { it.isDefault } ?: devices.firstOrNull { it.backend != "null" } ?: devices.firstOrNull()
+        _state.value = _state.value.copy(devices = devices)
+        player = native?.let { DesktopPlayer(it, device?.id, device?.name, PlaybackReporter { d, m, v, f -> io.execute { hubCall { c -> c.reportPlayback(d, m, v, f) } } }) }
+        io.execute { connect() }
+    }
+
+    private fun <T> hubCall(block: (ControlClient) -> T): T? = synchronized(this) {
+        val c = hub ?: return null
+        runCatching { block(c) }.onFailure {
+            if (it !is com.fidelis.hub.control.HubCallException) { runCatching { c.close() }; hub = null; update { s -> s.copy(hub = "Hub: disconnected") } }
+        }.getOrNull()
+    }
+
+    private fun update(f: (AppState) -> AppState) { synchronized(_state) { _state.value = f(_state.value) } }
+
+    private fun connect() {
+        if (!options.noHub) {
+            val c = runCatching { ControlClient.connect(timeoutMs = 1500) }.getOrNull()
+            if (c != null) {
+                synchronized(this) { hub = c }
+                hubCall { it.registerSession(UUID.randomUUID().toString(), System.getProperty("user.name") ?: "", ProcessHandle.current().pid()) }
+                val st = hubCall { it.status() }
+                update { it.copy(hub = st?.let { s -> "Hub: ${s.name} · ${s.library.files} files" } ?: "Hub: connected") }
+            }
+        }
+        val folder = options.folder ?: prefs.get("folder", null)?.let(::File)
+        when {
+            options.folder != null -> load(FolderLibrarySource(options.folder))
+            hub != null -> load(HubLibrarySource({ id -> hubCall { it.resolveFile(id) } ?: error("hub unavailable") }, { hubCall { it.library() } ?: error("hub unavailable") }))
+            folder != null && folder.isDirectory -> load(FolderLibrarySource(folder))
+            else -> update { it.copy(message = "Start the Fidelis hub service, or open a music folder.") }
+        }
+    }
+
+    private fun load(src: LibrarySource) {
+        update { it.copy(loading = true, source = src.label) }
+        val albums = runCatching { src.load() }
+        if (options.play) albums.getOrNull()?.firstOrNull()?.let { player?.playQueue(it.tracks, 0) }
+        update { it.copy(loading = false, albums = albums.getOrDefault(emptyList()),
+            message = albums.exceptionOrNull()?.let { e -> "Could not load ${src.label}: ${e.message}" } ?: if (albums.getOrNull().isNullOrEmpty()) "No FLAC files found in ${src.label}" else null) }
+    }
+
+    fun openFolder(dir: File) {
+        prefs.put("folder", dir.absolutePath)
+        io.execute { load(FolderLibrarySource(dir)) }
+    }
+
+    fun useHub() = io.execute {
+        if (hub == null) connect() else load(HubLibrarySource({ id -> hubCall { it.resolveFile(id) } ?: error("hub unavailable") }, { hubCall { it.library() } ?: error("hub unavailable") }))
+    }
+
+    fun selectDevice(d: OutputDevice) {
+        prefs.put("device", d.id)
+        player?.setDevice(d.id, d.name)
+    }
+
+    override fun close() {
+        player?.close()
+        native?.close()
+        synchronized(this) { runCatching { hub?.close() } }
+        io.shutdownNow()
+    }
+}

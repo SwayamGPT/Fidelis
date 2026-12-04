@@ -17,6 +17,11 @@ pub struct Stats {
     pub discarded_buffers: AtomicU64,
     pub buffers_played: AtomicU64,
     pub periods: AtomicU64,
+    /// Frames of real audio delivered to the device (silence excluded), all generations.
+    pub audio_frames: AtomicU64,
+    /// Frames of real audio delivered for [`Stats::audio_generation`] only: exact playback position.
+    pub generation_audio_frames: AtomicU64,
+    pub audio_generation: AtomicU64,
 }
 
 /// Control state written by the producer/control thread and read by the render thread.
@@ -30,6 +35,8 @@ pub struct Control {
     pub device_invalidated: AtomicBool,
     pub exclusive: AtomicBool,
     pub last_error: AtomicU64,
+    /// Paused: the device gets silence, queued audio stays queued, nothing counts as an underrun.
+    pub paused: AtomicBool,
 }
 
 impl Default for Control {
@@ -42,6 +49,7 @@ impl Default for Control {
             device_invalidated: AtomicBool::new(false),
             exclusive: AtomicBool::new(false),
             last_error: AtomicU64::new(0),
+            paused: AtomicBool::new(false),
         }
     }
 }
@@ -79,6 +87,16 @@ impl RenderCore {
             }
         }
 
+        if self.control.paused.load(Ordering::Acquire) {
+            dst.fill(0);
+            let frames = (dst.len() / self.bytes_per_frame) as u64;
+            self.stats.silent_frames.fetch_add(frames, Ordering::Relaxed);
+            self.stats.frames_rendered.fetch_add(frames, Ordering::Relaxed);
+            self.stats.periods.fetch_add(1, Ordering::Relaxed);
+            self.starving = false;
+            return;
+        }
+
         while written < dst.len() {
             let (id, offset, g) = match self.current.take() {
                 Some(c) => c,
@@ -95,6 +113,14 @@ impl RenderCore {
             dst[written..written + n].copy_from_slice(&src[..n]);
             written += n;
             self.primed_generation = g;
+            let frames = (n / self.bytes_per_frame) as u64;
+            self.stats.audio_frames.fetch_add(frames, Ordering::Relaxed);
+            if self.stats.audio_generation.load(Ordering::Relaxed) != g {
+                // New generation: its position counter starts at zero (published before the generation id).
+                self.stats.generation_audio_frames.store(0, Ordering::Relaxed);
+                self.stats.audio_generation.store(g, Ordering::Release);
+            }
+            self.stats.generation_audio_frames.fetch_add(frames, Ordering::Release);
             if offset + n < len {
                 self.current = Some((id, offset + n, g));
             } else {
@@ -270,6 +296,40 @@ mod tests {
         control.generation.store(2, Ordering::Release);
         core.render(&mut out); // nothing of gen 2 yet
         assert_eq!(stats.underrun_events.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn pause_holds_the_queue_and_is_not_an_underrun() {
+        let (pool, stats, control, mut core) = setup(4);
+        submit(&pool, 1, 8, 0x44);
+        let mut out = vec![0u8; 4 * BPF];
+        core.render(&mut out); // half played
+        control.paused.store(true, Ordering::Release);
+        let mut paused = vec![9u8; 4 * BPF];
+        for _ in 0..3 {
+            core.render(&mut paused);
+            assert!(paused.iter().all(|&b| b == 0), "silence while paused");
+        }
+        assert_eq!(stats.underrun_events.load(Ordering::Relaxed), 0);
+        assert_eq!(stats.generation_audio_frames.load(Ordering::Relaxed), 4);
+        control.paused.store(false, Ordering::Release);
+        core.render(&mut out);
+        assert!(out.iter().all(|&b| b == 0x44), "resumes exactly where it stopped");
+        assert_eq!(stats.generation_audio_frames.load(Ordering::Relaxed), 8);
+    }
+
+    #[test]
+    fn position_counter_follows_the_generation() {
+        let (pool, stats, control, mut core) = setup(4);
+        submit(&pool, 1, 6, 0x01);
+        let mut out = vec![0u8; 6 * BPF];
+        core.render(&mut out);
+        assert_eq!((stats.audio_generation.load(Ordering::Relaxed), stats.generation_audio_frames.load(Ordering::Relaxed)), (1, 6));
+        control.generation.store(2, Ordering::Release);
+        submit(&pool, 2, 3, 0x02);
+        core.render(&mut out); // 3 audio + 3 silence
+        assert_eq!((stats.audio_generation.load(Ordering::Relaxed), stats.generation_audio_frames.load(Ordering::Relaxed)), (2, 3));
+        assert_eq!(stats.audio_frames.load(Ordering::Relaxed), 9);
     }
 
     #[test]

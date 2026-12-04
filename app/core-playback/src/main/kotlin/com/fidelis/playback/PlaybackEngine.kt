@@ -87,6 +87,7 @@ class PlaybackEngine(
     private var audibleIndex = -1
     private var lastPositionAt = 0L
     private var draining = false
+    private var eosSignalled = false
     /** Next track waiting for the current stream to play out (format change), with its format. */
     private var pendingNext: Int? = null
     private var pendingNextFormat: FormatSpec? = null
@@ -145,7 +146,7 @@ class PlaybackEngine(
                 if (currentPositionMs() > 3000 || audibleIndex <= 0) seek(0) else startTrack(audibleIndex - 1, true)
             }
             is Cmd.Repeat -> repeat = c.mode
-            Cmd.Stop -> { generation++; sink.pause(); sink.flush(); closeDecoder(); boundaries.clear(); pendingNext = null; draining = false; setState(PlayState.IDLE) }
+            Cmd.Stop -> { generation++; sink.pause(); sink.flush(); closeDecoder(); boundaries.clear(); pendingNext = null; draining = false; eosSignalled = false; setState(PlayState.IDLE) }
             Cmd.Reopen -> {
                 val idx = audibleIndex.takeIf { it in queue.indices } ?: decIndex
                 if (idx in queue.indices) {
@@ -175,7 +176,7 @@ class PlaybackEngine(
     private fun startTrack(index: Int, play: Boolean) {
         generation++
         sink.pause(); sink.flush()
-        boundaries.clear(); writtenFrames = 0; outLen = 0; outOff = 0; draining = false; pendingNext = null
+        boundaries.clear(); writtenFrames = 0; outLen = 0; outOff = 0; draining = false; pendingNext = null; eosSignalled = false
         if (!openDecoder(index, 0)) return
         audibleIndex = -1
         if (play) { sink.play(); setState(PlayState.PLAYING) } else setState(PlayState.PAUSED)
@@ -188,7 +189,7 @@ class PlaybackEngine(
         generation++
         val wasPlaying = state == PlayState.PLAYING
         sink.pause(); sink.flush()
-        boundaries.clear(); writtenFrames = 0; outLen = 0; outOff = 0; draining = false; pendingNext = null
+        boundaries.clear(); writtenFrames = 0; outLen = 0; outOff = 0; draining = false; pendingNext = null; eosSignalled = false
         // The audible track may differ from the decoding one (gapless lookahead): reopen if so.
         if (d == null || decIndex != index) { if (!openDecoder(index, 0)) return }
         val dec = decoder!!
@@ -243,11 +244,13 @@ class PlaybackEngine(
             return
         }
         pendingNext?.let { n ->
-            if (pendingNextFormat == sinkFormat || sink.pendingFrames() <= 0) { pendingNext = null; openDecoder(n, writtenFrames) }
+            if (pendingNextFormat != sinkFormat && !eosSignalled) { sink.endOfStream(); eosSignalled = true }
+            if (pendingNextFormat == sinkFormat || sink.pendingFrames() <= 0) { pendingNext = null; eosSignalled = false; openDecoder(n, writtenFrames) }
             else Thread.sleep(5)
             return
         }
         if (draining) {
+            if (!eosSignalled) { sink.endOfStream(); eosSignalled = true }
             if (sink.pendingFrames() <= 0) { draining = false; setState(PlayState.ENDED); reportPosition(force = true) }
             else Thread.sleep(5)
             return

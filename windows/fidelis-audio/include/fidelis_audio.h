@@ -1,5 +1,5 @@
 /*
- * fidelis_audio.h: C ABI of the Fidelis exclusive-mode audio engine (ABI version 1).
+ * fidelis_audio.h: C ABI of the Fidelis exclusive-mode audio engine (ABI version 2).
  *
  * Threading model
  *   - One producer thread (the decoder) calls fa_acquire_buffer / fa_submit_buffer /
@@ -27,7 +27,7 @@
 extern "C" {
 #endif
 
-#define FA_ABI_VERSION 1
+#define FA_ABI_VERSION 2
 
 #define FA_OK                      0
 #define FA_NO_BUFFER               1  /* backpressure: every buffer is in flight */
@@ -74,6 +74,11 @@ typedef struct FaStatus {
     uint32_t buffers_queued;
     uint32_t buffers_rendering;
     uint32_t last_hresult;       /* Windows HRESULT of the last device error, 0 otherwise */
+    /* ABI 2 */
+    uint32_t paused;
+    uint64_t audio_frames;            /* real audio frames delivered, all generations */
+    uint64_t generation_audio_frames; /* real audio frames delivered for audio_generation: the position */
+    uint64_t audio_generation;
 } FaStatus;
 
 uint32_t fa_abi_version(void);
@@ -101,6 +106,9 @@ int32_t fa_submit_buffer(FaEngine *e, uint32_t buffer_id, uint64_t generation, u
 /* Give back an acquired buffer without playing it. */
 int32_t fa_release_buffer(FaEngine *e, uint32_t buffer_id);
 int32_t fa_get_status(FaEngine *e, FaStatus *out);
+
+/* ABI 2: 1 = pause (device gets silence, queue is kept, no underruns), 0 = resume. */
+int32_t fa_set_paused(FaEngine *e, uint32_t paused);
 
 /* Test hook: the null backend reports device loss on its next period. */
 void fa_debug_simulate_device_loss(void);

@@ -1,5 +1,7 @@
 package com.fidelis.hub
 
+import com.fidelis.hub.control.ControlClient
+
 import com.fidelis.codec.flac.FlacWriter
 import com.fidelis.hub.api.ChangesDto
 import com.fidelis.hub.api.DownloadDto
@@ -218,6 +220,9 @@ class HubTest {
                 cc.call("RegisterDesktopSession", mapOf("sessionId" to "s1", "user" to "me", "pid" to "42"))
                 cc.call("UpdatePlaybackDeviceStatus", mapOf("device" to "DAC", "mode" to "BIT_PERFECT", "format" to "24/96"))
                 assertEquals("DAC", hub.playback.get().device); assertEquals("s1", hub.playback.get().sessionId)
+                val track = cc.library().singles.single()
+                assertEquals(File(config.musicDir, "x.flac").canonicalPath, File(cc.resolveFile(track.files.single().id)).canonicalPath)
+                assertTrue(runCatching { cc.resolveFile(9999) }.exceptionOrNull() is com.fidelis.hub.control.HubCallException)
                 val dl = HubJson.decodeFromJsonElement(com.fidelis.hub.api.DownloadDto.serializer(), cc.call("RequestDownload", mapOf("artist" to "A", "title" to "T")).result!!)
                 assertEquals("true", cc.call("CancelDownload", mapOf("downloadId" to dl.id)).result.toString())
             }
