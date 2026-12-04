@@ -161,6 +161,50 @@ class PlaybackEngineTest {
         }
     }
 
+    @Test fun dspPathIsProcessedLabelledAndResampled() {
+        assumeTrue(hasFlac())
+        val a = track(0.5, 16, 44_100, 9); val b = track(0.5, 16, 44_100, 10)
+        val settings = com.fidelis.dsp.DspSettings(enabled = true, preset = com.fidelis.dsp.EqPreset("cut", preampDb = -6.0), outputRate = 48_000)
+        val dspPlan = OutputNegotiator { src ->
+            OutputPlan(OutputMode.DSP, src, FormatSpec(48_000, PcmEncoding.FLOAT, src.channels, 32), MixerSelection.None("dsp"), "dsp")
+        }
+        val sink = FakeSink(); val rec = Recorder()
+        PlaybackEngine(sink, dspPlan, rec, positionIntervalMs = 20, dsp = DspRenderer.factory { settings }).use { e ->
+            e.setQueue(listOf(item(0, a), item(1, b)))
+            waitFor { PlayState.ENDED in rec.states }
+            assertTrue(e.dspDescription!!.contains("resampled 44100 → 48000 Hz"))
+            assertEquals(0, e.dspReport()!!.clippedSamples)
+        }
+        assertEquals(1, sink.opens.size, "same plan: gapless through the DSP path")
+        val out = java.nio.ByteBuffer.wrap(sink.played.single().toByteArray()).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        val frames = out.remaining() / 8
+        // ~1 s of 44.1 kHz becomes ~1 s of 48 kHz.
+        assertTrue(kotlin.math.abs(frames - 48_000) < 200, "frames=$frames")
+        // −6 dB preamp: the 0.5 FS sine peaks near 0.25 FS.
+        var peak = 0f
+        while (out.remaining() >= 4) peak = maxOf(peak, kotlin.math.abs(out.float))
+        assertTrue(peak in 0.22f..0.28f, "peak=$peak")
+        assertEquals(listOf(0, 1), rec.changes)
+        assertTrue(rec.lastPos in 400L..520L, "position follows the sink rate: ${rec.lastPos}")
+    }
+
+    @Test fun dspIntegerOutputIsDitheredInTheContainer() {
+        assumeTrue(hasFlac())
+        val a = track(0.2, 24, 48_000, 11)
+        val settings = com.fidelis.dsp.DspSettings(enabled = true, preset = com.fidelis.dsp.EqPreset("cut", preampDb = -3.0))
+        val plan24in32 = OutputNegotiator { src ->
+            OutputPlan(OutputMode.DSP, src, FormatSpec(48_000, PcmEncoding.PCM_32, src.channels, 24), MixerSelection.None("dsp"), "dsp")
+        }
+        val sink = FakeSink(); val rec = Recorder()
+        PlaybackEngine(sink, plan24in32, rec, dsp = DspRenderer.factory { settings }).use { e ->
+            e.setQueue(listOf(item(0, a))); waitFor { PlayState.ENDED in rec.states }
+        }
+        val out = sink.played.single().toByteArray()
+        assertEquals(a.raw.size / 3 * 4, out.size)
+        // 24 valid bits MSB-aligned: the low byte is always zero.
+        for (i in 0 until out.size / 4) assertEquals(0, out[4 * i].toInt())
+    }
+
     @Test fun seekFlushesAndContinuesFromTheTarget() {
         assumeTrue(hasFlac())
         val a = track(3.0, 24, 48_000, 6)

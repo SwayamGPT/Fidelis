@@ -56,6 +56,10 @@ data class PlayerUiState(
     val repeat: RepeatMode = RepeatMode.OFF,
     val dumpGranted: Boolean = false,
     val error: String? = null,
+    /** DSP settings of the current output (USB DAC by product name, or the phone): off = bit-perfect path. */
+    val dsp: com.fidelis.dsp.DspSettings = com.fidelis.dsp.DspSettings(),
+    val dspDevice: String = "Phone",
+    val signalPath: List<com.fidelis.playback.SignalStage> = emptyList(),
 )
 
 /**
@@ -80,6 +84,27 @@ class PlayerService : Service() {
     private var focusRequest: AudioFocusRequest? = null
     private var foreground = false
 
+    /** Per-device EQ / resampler settings and imported AutoEQ presets. */
+    lateinit var dspStore: com.fidelis.dsp.DspStore; private set
+
+    /** The EQ belongs to the headphone chain, so settings are kept per USB DAC (by product name). */
+    private fun dspDevice(): Pair<String, String> = output.findUsbOutput()?.let { "usb:${it.productName}" to it.productName.toString() } ?: ("phone" to "Phone")
+    private fun dspSettings(): com.fidelis.dsp.DspSettings = dspStore.settings(dspDevice().first)
+    private fun refreshDsp() { val (_, name) = dspDevice(); _ui.update { it.copy(dsp = dspSettings(), dspDevice = name) } }
+
+    /** Saves DSP settings for the current output and re-plans the stream at the same position. */
+    fun setDsp(s: com.fidelis.dsp.DspSettings) {
+        dspStore.setSettings(dspDevice().first, s)
+        refreshDsp()
+        if (_ui.value.index >= 0) { engine.reconfigure(); _ui.update { it.copy(output = null) }; scheduleVerify(1500) }
+    }
+
+    private fun refreshPath() {
+        val u = _ui.value
+        val name = output.usbDevice?.productName?.toString()?.let { "USB · $it" } ?: "Phone"
+        _ui.update { it.copy(signalPath = com.fidelis.playback.SignalPath.build(u.plan, u.md5, engine.dspDescription, engine.dspReport(), u.output, name)) }
+    }
+
     /** Spotify (optional). Local and Spotify playback never overlap: local starts go through its arbiter. */
     lateinit var spotify: AndroidSpotify; private set
     /** The paired hub: synced catalog, offline copies, play-time resolution. */
@@ -94,9 +119,11 @@ class PlayerService : Service() {
         hub = com.fidelis.player.hub.HubRepository(this)
         pendingSpotifyRedirect?.let { pendingSpotifyRedirect = null; spotify.completeLogin(it) }
         am = getSystemService(AudioManager::class.java)
-        output = AndroidAudioOutput(this)
+        dspStore = com.fidelis.dsp.DspStore(java.io.File(filesDir, "dsp.json"))
+        output = AndroidAudioOutput(this) { dspSettings() }
         verifier = OutputVerifier(this, output)
-        engine = PlaybackEngine(output, output, listener)
+        engine = PlaybackEngine(output, output, listener, dsp = com.fidelis.playback.DspRenderer.factory { dspSettings() })
+        refreshDsp()
         session = MediaSession(this, "Fidelis").apply {
             setCallback(sessionCallback)
             setSessionActivity(PendingIntent.getActivity(this@PlayerService, 0, Intent(this@PlayerService, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
@@ -158,6 +185,7 @@ class PlayerService : Service() {
         }
         override fun onTrackChanged(index: Int, item: QueueItem, plan: OutputPlan) {
             _ui.update { it.copy(index = index, plan = plan, output = null, md5 = null) }
+            refreshPath()
             main.post { updateSession(); updateForeground() }
             scheduleVerify(1500)
         }
@@ -166,6 +194,7 @@ class PlayerService : Service() {
         }
         override fun onTrackDecoded(index: Int, item: QueueItem, md5: Md5Status) {
             _ui.update { if (it.index == index || it.index == -1) it.copy(md5 = md5) else it }
+            refreshPath()
         }
         override fun onError(index: Int, item: QueueItem?, error: Throwable) {
             _ui.update { it.copy(error = "${item?.title ?: "Track"}: ${error.message}") }
@@ -179,6 +208,7 @@ class PlayerService : Service() {
             if (_ui.value.state != PlayState.PLAYING) return@postDelayed
             val status = verifier.assess(plan)
             _ui.update { it.copy(output = status, dumpGranted = verifier.dumpGranted()) }
+            refreshPath()
             // Keep watching: routing or the mixer can change under us (other apps, unplug).
             scheduleVerify(10_000)
         }, delayMs)
@@ -209,11 +239,13 @@ class PlayerService : Service() {
                 // Never fall through to the phone speaker at full digital level: pause, re-plan.
                 engine.pause(); engine.reopen()
                 _ui.update { it.copy(output = null) }
+                refreshDsp()
             }
         }
         override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>) {
             if (added.any { it.type == AudioDeviceInfo.TYPE_USB_HEADSET || it.type == AudioDeviceInfo.TYPE_USB_DEVICE }) {
                 // Re-negotiate for the new DAC at the current position; the user presses play.
+                refreshDsp()
                 if (_ui.value.index >= 0) { engine.pause(); engine.reopen() }
             }
         }

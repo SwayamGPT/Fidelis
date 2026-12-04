@@ -44,6 +44,7 @@ object DesktopOutputAssessor {
         s.showBitPerfectBadge -> if (s.mode == OutputMode.BIT_PERFECT_PADDED) "BIT-PERFECT · padded · WASAPI exclusive" else "BIT-PERFECT · WASAPI exclusive"
         s.problems.isNotEmpty() -> "NOT bit-perfect"
         s.mode == OutputMode.UNAVAILABLE -> if (s.reasons.any { it.startsWith("Simulated") }) "Simulated output" else "No output"
+        s.mode == OutputMode.DSP -> "DSP · WASAPI exclusive"
         else -> s.mode.label
     }
 }

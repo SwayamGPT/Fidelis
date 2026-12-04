@@ -59,10 +59,11 @@ object OutputPlanner {
      * Picks the output for [source]: an exact bit-perfect mixer config, else a lossless wider
      * container, else Android's shared mixer with the reason. [dspActive] forces DSP mode.
      */
-    fun plan(source: FormatSpec, offered: List<MixerCandidate>, usbDacPresent: Boolean, dspActive: Boolean = false): OutputPlan {
+    fun plan(source: FormatSpec, offered: List<MixerCandidate>, usbDacPresent: Boolean, dspActive: Boolean = false, dspOutputRate: Int? = null): OutputPlan {
         if (dspActive) {
-            return OutputPlan(OutputMode.DSP, source, source.copy(encoding = PcmEncoding.FLOAT), MixerSelection.None("DSP active"),
-                "DSP is on (EQ/resampler): output is processed by design")
+            // DSP output is float32 at the DSP's rate, played through Android's mixer: processed by design, never "bit-perfect".
+            return OutputPlan(OutputMode.DSP, source, FormatSpec(dspOutputRate ?: source.sampleRate, PcmEncoding.FLOAT, source.channels, 32),
+                MixerSelection.None("DSP active"), "DSP is on (EQ/resampler): output is processed by design")
         }
         if (!usbDacPresent) {
             return OutputPlan(OutputMode.SHARED, source, source, MixerSelection.None("no USB DAC"),

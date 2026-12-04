@@ -6,6 +6,7 @@ import com.fidelis.audio.api.MixerSelection
 import com.fidelis.audio.api.OutputMode
 import com.fidelis.audio.api.OutputPlan
 import com.fidelis.audio.api.PcmEncoding
+import com.fidelis.dsp.DspSettings
 import com.fidelis.playback.OutputNegotiator
 
 class FormatRefusedException(message: String) : Exception(message)
@@ -20,13 +21,19 @@ class FormatRefusedException(message: String) : Exception(message)
  * (gapless lookahead) the open format is reused if it carries the source, else the first
  * candidate is returned as a guess and the real open happens when that track starts.
  */
-class WasapiNegotiator(private val prober: FormatProber) : OutputNegotiator {
-    private data class Key(val device: String?, val rate: Int, val channels: Int, val bits: Int)
+class WasapiNegotiator(
+    private val prober: FormatProber,
+    /** The current device's DSP settings. Off (the default) = the bit-perfect ladder above. */
+    private val dsp: () -> DspSettings = { DspSettings() },
+) : OutputNegotiator {
+    private data class Key(val device: String?, val rate: Int, val channels: Int, val bits: Int, val dsp: Int? = null)
     private val accepted = HashMap<Key, FormatSpec>()
 
     fun forgetDevice() = synchronized(accepted) { accepted.clear() }
 
     override fun plan(source: FormatSpec): OutputPlan {
+        val settings = dsp()
+        if (settings.active) return planDsp(source, settings)
         val ladder = candidates(source)
         val key = Key(prober.deviceId, source.sampleRate, source.channels, source.sourceBits)
         prober.currentFormat()?.takeIf { it in ladder }?.let { return planFor(source, it) }
@@ -46,7 +53,46 @@ class WasapiNegotiator(private val prober: FormatProber) : OutputNegotiator {
         )
     }
 
+    /**
+     * DSP on: integer output (exclusive mode takes no float on most USB DACs) with TPDF dither,
+     * 24-in-32 first. Rate: the chosen output rate, else the source's, else (only because DSP is
+     * on and resampling is allowed) another rate the device accepts.
+     */
+    private fun planDsp(source: FormatSpec, s: DspSettings): OutputPlan {
+        val rates = (listOfNotNull(s.outputRate) + if (s.outputRate != null) emptyList() else
+            listOf(source.sampleRate) + DSP_FALLBACK_RATES.sortedBy { if (it % source.sampleRate == 0 || source.sampleRate % it == 0) 0 else 1 }).distinct()
+        val key = Key(prober.deviceId, source.sampleRate, source.channels, source.sourceBits, s.outputRate ?: 0)
+        val ladder = rates.flatMap { dspCandidates(it, source.channels) }
+        prober.currentFormat()?.takeIf { it in ladder && (s.outputRate == null || it.sampleRate == s.outputRate) && it.sampleRate == ladder.first().sampleRate }
+            ?.let { return dspPlan(source, it, s) }
+        synchronized(accepted) { accepted[key] }?.let { return dspPlan(source, it, s) }
+        if (prober.busy()) return dspPlan(source, ladder.first(), s)
+        for (f in ladder) if (prober.tryOpen(f)) {
+            synchronized(accepted) { accepted[key] = f }
+            return dspPlan(source, f, s)
+        }
+        throw FormatRefusedException("The device refused every DSP output format (rates ${rates.joinToString()}): ${prober.lastMessage()}")
+    }
+
     companion object {
+        val DSP_FALLBACK_RATES = listOf(48_000, 96_000, 44_100, 88_200, 192_000, 176_400)
+
+        fun dspCandidates(rate: Int, channels: Int) = listOf(
+            FormatSpec(rate, PcmEncoding.PCM_32, channels, 24),
+            FormatSpec(rate, PcmEncoding.PCM_24_PACKED, channels, 24),
+            FormatSpec(rate, PcmEncoding.PCM_32, channels, 32),
+            FormatSpec(rate, PcmEncoding.PCM_16, channels, 16),
+        )
+
+        fun dspPlan(source: FormatSpec, f: FormatSpec, s: DspSettings): OutputPlan {
+            val what = buildList {
+                s.preset?.let { add("EQ \"${it.name}\"") }
+                if (f.sampleRate != source.sampleRate) add("resampled to ${f.sampleRate} Hz")
+                add("${f.sourceBits}-bit" + if (s.dither && f.sourceBits < 32) " with TPDF dither" else "")
+            }.joinToString(", ")
+            return OutputPlan(OutputMode.DSP, source, f, MixerSelection.None("DSP active"), "WASAPI exclusive, DSP on: $what")
+        }
+
         /** Exclusive-mode candidates for [source], best first. */
         fun candidates(source: FormatSpec): List<FormatSpec> {
             val bits = source.sourceBits

@@ -89,4 +89,30 @@ class NegotiatorTest {
         assertEquals(listOf("20/24", "24/24", "20/32", "32/32"),
             WasapiNegotiator.candidates(FormatSpec(48000, PcmEncoding.PCM_24_PACKED, 2, 20)).map { "${it.sourceBits}/${it.encoding.containerBits}" })
     }
+
+    @Test fun dspPlansDitheredIntegerAtTheSourceRate() {
+        val dev = FakeDevice(setOf(32 to 24, 16 to 16))
+        val eq = com.fidelis.dsp.DspSettings(enabled = true, preset = com.fidelis.dsp.EqPreset("x", -3.0))
+        val p = WasapiNegotiator(dev) { eq }.plan(cd)
+        assertEquals(OutputMode.DSP, p.mode)
+        assertEquals(FormatSpec(44100, PcmEncoding.PCM_32, 2, 24), p.trackFormat)
+        assertTrue("TPDF dither" in p.reason, p.reason)
+    }
+
+    @Test fun dspMayResampleToARateTheDeviceAccepts() {
+        val dev = object : FormatProber {
+            override var deviceId: String? = "dac"
+            val tried = mutableListOf<FormatSpec>()
+            override fun currentFormat(): FormatSpec? = null
+            override fun busy() = false
+            override fun tryOpen(format: FormatSpec) = (format.sampleRate == 48_000 && format.encoding == PcmEncoding.PCM_32).also { tried += format }
+            override fun lastMessage() = "refused"
+        }
+        val eq = com.fidelis.dsp.DspSettings(enabled = true, preset = com.fidelis.dsp.EqPreset("x", -3.0))
+        val p = WasapiNegotiator(dev) { eq }.plan(cd)
+        assertEquals(48_000, p.trackFormat.sampleRate)
+        assertTrue("resampled to 48000 Hz" in p.reason, p.reason)
+        // Without DSP the same device is an explicit refusal: the bit-perfect path never resamples.
+        assertFailsWith<FormatRefusedException> { WasapiNegotiator(dev).plan(cd) }
+    }
 }

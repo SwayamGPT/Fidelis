@@ -45,6 +45,8 @@ class PlaybackEngine(
     private val negotiator: OutputNegotiator,
     private val listener: PlaybackListener,
     private val positionIntervalMs: Long = 250,
+    /** Builds the DSP renderer when the negotiator plans [com.fidelis.audio.api.OutputMode.DSP]. */
+    private val dsp: DspRendererFactory? = null,
 ) : AutoCloseable {
     private sealed interface Cmd {
         data class SetQueue(val items: List<QueueItem>, val start: Int, val play: Boolean) : Cmd
@@ -57,6 +59,7 @@ class PlaybackEngine(
         data class Repeat(val mode: RepeatMode) : Cmd
         data object Stop : Cmd
         data object Reopen : Cmd
+        data object Reconfigure : Cmd
         data object Quit : Cmd
     }
 
@@ -72,7 +75,10 @@ class PlaybackEngine(
     /** Track being decoded. */
     private var decIndex = -1
     private var decoder: FlacDecoder? = null
-    private var packer: PcmPacker? = null
+    @Volatile private var renderer: FrameRenderer? = null
+    /** What the current renderer was built for: reused across tracks (gapless, filter state kept). */
+    private var rendererKey: Triple<OutputPlan, Int, Int>? = null
+    @Volatile var dspDescription: String? = null; private set
     private var skipFrames = 0
     private var sinkFormat: FormatSpec? = null
     private var plan: OutputPlan? = null
@@ -80,8 +86,15 @@ class PlaybackEngine(
     private var outLen = 0
     private var outOff = 0
 
-    /** Where each decoded track starts in the sink's frame count, so position follows what is heard. */
-    private data class Boundary(val sinkFrame: Long, val index: Int, val startSample: Long, val rate: Int, val totalSamples: Long, val plan: OutputPlan)
+    /**
+     * Where each decoded track starts in the sink's frame count, so position follows what is heard.
+     * [rate] is the source rate (start and duration); [sinkRate] converts sink frames to time (they
+     * differ when DSP resamples).
+     */
+    private data class Boundary(val sinkFrame: Long, val index: Int, val startSample: Long, val rate: Int, val totalSamples: Long, val plan: OutputPlan) {
+        val sinkRate: Int get() = plan.trackFormat.sampleRate
+        fun positionMs(played: Long) = startSample * 1000 / rate + (played - sinkFrame) * 1000 / sinkRate
+    }
     private val boundaries = ArrayDeque<Boundary>()
     private var writtenFrames = 0L
     private var audibleIndex = -1
@@ -109,6 +122,10 @@ class PlaybackEngine(
      * paused. Nothing is played through a route that was chosen for another device.
      */
     fun reopen() = cmds.put(Cmd.Reopen)
+    /** DSP settings changed: re-plan and rebuild the renderer at the current position; keeps playing if it was. */
+    fun reconfigure() = cmds.put(Cmd.Reconfigure)
+    /** Clipping and peak of the active DSP path (null when bit-perfect). */
+    fun dspReport(): com.fidelis.dsp.DspReport? = (renderer as? DspRenderer)?.report()
     override fun close() { cmds.put(Cmd.Quit); thread.join(3000) }
 
     // ---- engine thread ---------------------------------------------------------------------
@@ -157,6 +174,17 @@ class PlaybackEngine(
                     setState(PlayState.PAUSED)
                 }
             }
+            Cmd.Reconfigure -> {
+                rendererKey = null
+                val idx = audibleIndex.takeIf { it in queue.indices } ?: decIndex
+                if (idx in queue.indices && state != PlayState.IDLE) {
+                    val playing = state == PlayState.PLAYING
+                    val pos = currentPositionMs()
+                    startTrack(idx, play = false)
+                    if (pos > 0) seek(pos)
+                    if (playing) { sink.play(); setState(PlayState.PLAYING) }
+                }
+            }
             Cmd.Quit -> return false
         }
         return true
@@ -197,6 +225,7 @@ class PlaybackEngine(
         val target = (ms.coerceAtLeast(0) * rate / 1000).let { if (dec.info.totalSamples > 0) it.coerceAtMost(dec.info.totalSamples - 1) else it }
         val start = dec.seek(target)
         skipFrames = (target - start).toInt()
+        renderer?.reset()
         boundaries.clear()
         boundaries.addLast(Boundary(0, index, target, rate, dec.info.totalSamples, plan!!))
         if (audibleIndex != index) { audibleIndex = index; listener.onTrackChanged(index, queue[index], plan!!) }
@@ -220,7 +249,13 @@ class PlaybackEngine(
                 boundaries.clear()
             }
             decoder = dec; decIndex = index; plan = p
-            packer = PcmPacker(dec.info.bitsPerSample, p.trackFormat.encoding)
+            val key = Triple(p, dec.info.bitsPerSample, dec.info.sampleRate)
+            if (key != rendererKey || renderer == null) {
+                renderer = if (p.mode == com.fidelis.audio.api.OutputMode.DSP) (dsp ?: error("DSP planned but no DSP renderer configured")).create(p, dec.info)
+                    else PackingRenderer(dec.info.bitsPerSample, p.trackFormat)
+                rendererKey = key
+                dspDescription = renderer!!.description
+            }
             skipFrames = 0
             boundaries.addLast(Boundary(if (boundaries.isEmpty()) 0 else sinkFrameAtStart, index, 0, dec.info.sampleRate, dec.info.totalSamples, p))
             true
@@ -239,7 +274,7 @@ class PlaybackEngine(
         if (outOff < outLen) {
             val n = sink.write(out, outOff, outLen - outOff)
             outOff += n
-            writtenFrames += n / (packer!!.bytesPerSample * sinkFormat!!.channels)
+            writtenFrames += n / renderer!!.bytesPerFrame
             if (n == 0) Thread.sleep(2)
             return
         }
@@ -264,10 +299,11 @@ class PlaybackEngine(
         skipFrames -= from
         val count = f.blockSize - from
         if (count == 0) return
-        val pk = packer!!
-        val need = count * f.channels * pk.bytesPerSample
-        if (out.size < need) out = ByteArray(need)
-        outLen = pk.pack(f, from, count, out, 0); outOff = 0
+        val r = renderer!!
+        val n = r.render(f, from, count)
+        if (out.size < n) out = ByteArray(n)
+        System.arraycopy(r.buffer(), 0, out, 0, n)
+        outLen = n; outOff = 0
     }
 
     private fun finishTrack(dec: FlacDecoder, error: Boolean) {
@@ -284,7 +320,7 @@ class PlaybackEngine(
     private fun currentPositionMs(): Long {
         val played = sink.playedFrames()
         val b = boundaries.lastOrNull { it.sinkFrame <= played } ?: return 0
-        return (b.startSample + (played - b.sinkFrame)) * 1000 / b.rate
+        return b.positionMs(played)
     }
 
     private fun reportPosition(force: Boolean = false) {
@@ -299,7 +335,7 @@ class PlaybackEngine(
             audibleIndex = b.index
             listener.onTrackChanged(b.index, queue[b.index], b.plan)
         }
-        val pos = ((b.startSample + (played - b.sinkFrame)) * 1000 / b.rate).coerceAtLeast(0)
+        val pos = b.positionMs(played).coerceAtLeast(0)
         val dur = if (b.totalSamples > 0) b.totalSamples * 1000 / b.rate else 0
         listener.onPosition(b.index, if (dur > 0) pos.coerceAtMost(dur) else pos, dur)
     }

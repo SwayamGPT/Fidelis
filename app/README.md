@@ -4,6 +4,7 @@ This is the production Gradle build. Phase 0 spikes stay in `android/`, `windows
 
 | Module | Kind | What it does |
 |---|---|---|
+| `dsp` | Kotlin/JVM | The DSP path (never called bit-perfect): RBJ biquads in 64-bit float, AutoEQ `ParametricEQ.txt` import, preamp, a Kaiser-windowed polyphase resampler, TPDF dither, clipping and peak meters. `DspStore` keeps settings per output device; no entry means bit-perfect. |
 | `codec-flac` | Kotlin/JVM | Own FLAC decoder (RFC 9639): 4–24 bit, up to 8 ch, any rate. CRC-8/CRC-16 on every frame; STREAMINFO MD5 check after a full decode proves the decode is bit-exact. Seeking uses the SEEKTABLE or bisection. Pictures and Vorbis comments. |
 | `audio-api` | Kotlin/JVM | Output model shared by Android and Windows: `OutputPlanner` (choose BIT_PERFECT / BIT_PERFECT_PADDED / DSP / SHARED), `OutputAssessor` (verification level + reasons from evidence), audio_flinger and USB descriptor parsers. |
 | `core-playback` | Kotlin/JVM | `PlaybackEngine`: one engine thread and a command queue. Gapless when the format matches; drain and reopen when it changes; seek, repeat, skip broken files, re-plan the device on plug/unplug. `PcmPacker` places integer samples MSB-aligned with zero padding. |
@@ -38,6 +39,15 @@ On Windows the badge says `BIT-PERFECT · WASAPI exclusive` when the engine repo
 # Options: --folder <dir>, --device <id> (from the device menu; "null" = simulated), --no-hub, --play
 ```
 Releases attach `fidelis-player-windows-<version>.msi` (per-user install, engine DLL bundled).
+
+## DSP / AutoEQ (Phase 8)
+- **Where:** the **Sound** tab on Windows, **Sound** on Android. Settings belong to the output device: a USB DAC by product name on Android, the WASAPI endpoint on Windows. Any device without settings plays bit-perfect.
+- **Presets:** import AutoEQ's `ParametricEQ.txt` (Equalizer APO syntax). Lines the parser does not understand are reported, not skipped silently. Each filter can be switched off, and the preamp can be adjusted. The pane warns when the filters' largest boost exceeds the preamp's cut.
+- **Processing:** decoded integers → 64-bit float → preamp → PEQ → optional resampler.
+  - **Android:** float32 output through Android's mixer. That is why DSP turns bit-perfect mode off.
+  - **Windows:** exclusive mode, integer output: 24-in-32 first, then 24, 32 and 16 bits. TPDF dither is applied below 32 bits. With DSP on, and only then, Fidelis may resample to a rate the device accepts. The bit-perfect path still never resamples.
+- **Honesty:** the badge says `DSP`. The signal path, opened from **Signal path** on Windows or from the badge on Android, lists the source, decoder MD5, DSP chain, headroom (peak and clipped samples), output format, verification evidence and underruns. A stage that was not checked is shown as unchecked, never as passed.
+- **Gapless:** consecutive tracks with the same plan share one renderer, so filter state continues across track boundaries. Seeking resets the filters and the resampler.
 
 ## Build and test
 

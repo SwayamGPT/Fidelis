@@ -84,3 +84,36 @@ interface PcmSink {
 fun interface OutputNegotiator {
     fun plan(source: FormatSpec): com.fidelis.audio.api.OutputPlan
 }
+
+/**
+ * Turns decoded frames into the sink's bytes. [PackingRenderer] is the bit-perfect path (exact
+ * repacking); the DSP path processes in 64-bit float and may change the rate.
+ */
+interface FrameRenderer {
+    /** Bytes per frame of the output (sink) format. */
+    val bytesPerFrame: Int
+    /** Renders frames [from, from+count) of [f]; the result is in [buffer], [return] bytes long. */
+    fun render(f: Frame, from: Int, count: Int): Int
+    fun buffer(): ByteArray
+    /** Drops filter/resampler state (seek, new stream). */
+    fun reset() {}
+    /** Shown in the signal path, e.g. "DSP: 64-bit float, preset X…"; null for the bit-perfect path. */
+    val description: String? get() = null
+}
+
+class PackingRenderer(sourceBits: Int, target: FormatSpec) : FrameRenderer {
+    private val packer = PcmPacker(sourceBits, target.encoding)
+    override val bytesPerFrame = packer.bytesPerSample * target.channels
+    private var out = ByteArray(0)
+    override fun render(f: Frame, from: Int, count: Int): Int {
+        val need = count * bytesPerFrame
+        if (out.size < need) out = ByteArray(need)
+        return packer.pack(f, from, count, out, 0)
+    }
+    override fun buffer() = out
+}
+
+/** Creates the DSP renderer for a plan whose mode is DSP. */
+fun interface DspRendererFactory {
+    fun create(plan: com.fidelis.audio.api.OutputPlan, info: StreamInfo): FrameRenderer
+}

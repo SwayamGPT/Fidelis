@@ -20,6 +20,7 @@ rootProject.name = "fidelis"
 include(":codec-flac")    // bit-exact FLAC decoder with STREAMINFO MD5 verification
 include(":audio-api")     // formats, negotiation, output status + verification levels
 include(":core-playback") // queue + playback state machine (generation ids)
+include(":dsp")           // 64-bit float PEQ (AutoEQ), dither, resampler: the labelled DSP path
 include(":library")       // library DB (SQLDelight), indexer, identity, verification
 include(":hub-api")       // hub HTTP API: DTOs + client (shared by Android and desktop)
 include(":acquisition")   // acquisition engine: MusicBrainz identity, slskd, verify-then-promote imports

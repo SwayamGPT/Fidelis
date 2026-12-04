@@ -73,12 +73,14 @@ fun FidelisDesktop(app: DesktopApp) {
                 TabRow(selectedTabIndex = tab) {
                     Tab(tab == 0, onClick = { tab = 0 }, text = { Text("Library") })
                     Tab(tab == 1, onClick = { tab = 1 }, text = { Text("Spotify") })
+                    Tab(tab == 2, onClick = { tab = 2 }, text = { Text("Sound") })
                 }
                 if (tab == 0) Row(Modifier.weight(1f).fillMaxWidth()) {
                     AlbumList(st.albums, selected, Modifier.width(360.dp).fillMaxHeight()) { selected = it }
                     val album = st.albums.firstOrNull { it.key == selected } ?: st.albums.firstOrNull()
                     TrackList(album, ui, Modifier.weight(1f).fillMaxHeight()) { i -> album?.let { app.playLocal(it.tracks, i) } }
-                } else SpotifyPane(app, sp, Modifier.weight(1f).fillMaxWidth())
+                } else if (tab == 1) SpotifyPane(app, sp, Modifier.weight(1f).fillMaxWidth())
+                else DspPane(app, ui, Modifier.weight(1f).fillMaxWidth())
                 HorizontalDivider()
                 // Spotify gets its own surface with attribution; it never shares the local Now Playing.
                 if (st.session == Session.SPOTIFY && spState.item != null) SpotifyNowPlaying(app, spState) else NowPlaying(app, ui)
@@ -155,6 +157,7 @@ private fun TrackList(album: DesktopAlbum?, ui: PlayerUi, modifier: Modifier, on
 private fun NowPlaying(app: DesktopApp, ui: PlayerUi) {
     val p = app.player
     var drag by remember { mutableStateOf<Float?>(null) }
+    var path by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().padding(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Column(Modifier.weight(1f)) {
@@ -179,7 +182,11 @@ private fun NowPlaying(app: DesktopApp, ui: PlayerUi) {
             )
             Text(formatMs(ui.durationMs), style = MaterialTheme.typography.bodySmall)
         }
-        OutputLine(ui)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) { OutputLine(ui) }
+            TextButton(onClick = { path = !path }) { Text(if (path) "Hide signal path" else "Signal path") }
+        }
+        if (path) SignalPathView(ui.signalPath)
     }
 }
 

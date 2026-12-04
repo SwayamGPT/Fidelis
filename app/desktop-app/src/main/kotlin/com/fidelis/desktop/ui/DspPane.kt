@@ -1,0 +1,131 @@
+package com.fidelis.desktop.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.fidelis.desktop.DesktopApp
+import com.fidelis.desktop.player.PlayerUi
+import com.fidelis.dsp.DspSettings
+import com.fidelis.dsp.EqPreset
+import com.fidelis.playback.SignalStage
+import java.util.Locale
+import javax.swing.JFileChooser
+import javax.swing.filechooser.FileNameExtensionFilter
+
+val OUTPUT_RATES = listOf<Int?>(null, 44_100, 48_000, 88_200, 96_000, 176_400, 192_000)
+fun rateLabel(r: Int?) = r?.let { "%s kHz".format(Locale.ROOT, if (it % 1000 == 0) "${it / 1000}" else "%.1f".format(Locale.ROOT, it / 1000.0)) } ?: "Source rate (no resampling)"
+
+/** EQ / resampler for the current output device. Off is the bit-perfect path; on is labelled DSP everywhere. */
+@Composable
+fun DspPane(app: DesktopApp, ui: PlayerUi, modifier: Modifier) {
+    val player = app.player
+    var presets by remember { mutableStateOf(app.dspStore.profiles().presets) }
+    var note by remember { mutableStateOf<String?>(null) }
+    val s = ui.dsp
+    fun set(n: DspSettings) { player?.setDsp(n) }
+    Column(modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("Sound · ${ui.deviceName ?: "no device"}", style = MaterialTheme.typography.titleMedium)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Switch(checked = s.enabled, onCheckedChange = { set(s.copy(enabled = it)) }, enabled = player != null && ui.deviceId != null)
+            Text(if (s.active) "DSP on: output is processed (EQ/resampling) and is not bit-perfect"
+                else "DSP off: bit-perfect path", color = if (s.active) Color(0xFFFFB300) else Color(0xFF4CAF50))
+        }
+        Text("Settings are kept per output device. Processing is 64-bit float; integer output gets TPDF dither.",
+            style = MaterialTheme.typography.bodySmall, color = Color.Gray)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            var menu by remember { mutableStateOf(false) }
+            Box {
+                OutlinedButton(onClick = { menu = true }) { Text(s.preset?.name ?: "No EQ preset") }
+                DropdownMenu(menu, { menu = false }) {
+                    DropdownMenuItem(text = { Text("No EQ") }, onClick = { menu = false; set(s.copy(preset = null)) })
+                    presets.forEach { p -> DropdownMenuItem(text = { Text(p.name) }, onClick = { menu = false; set(s.copy(preset = p)) }) }
+                }
+            }
+            TextButton(onClick = {
+                val fc = JFileChooser().apply { dialogTitle = "AutoEQ ParametricEQ.txt"; fileFilter = FileNameExtensionFilter("AutoEQ / Equalizer APO (*.txt)", "txt") }
+                if (fc.showOpenDialog(null) == JFileChooser.APPROVE_OPTION) {
+                    val f = fc.selectedFile
+                    val name = f.nameWithoutExtension.removeSuffix(" ParametricEQ").ifBlank { "Imported" }
+                    val (p, problems) = runCatching { EqPreset.parseAutoEq(name, f.readText()) }.getOrElse { note = "Could not read ${f.name}: ${it.message}"; return@TextButton }
+                    if (p.filters.isEmpty()) { note = "No filters found in ${f.name}" + problems.joinToString("; ", ": "); return@TextButton }
+                    app.dspStore.savePreset(p); presets = app.dspStore.profiles().presets
+                    set(s.copy(enabled = true, preset = p))
+                    note = "Imported ${p.filters.size} filters from ${f.name}" + if (problems.isNotEmpty()) " (${problems.size} line(s) not understood: ${problems.first()})" else ""
+                }
+            }) { Text("Import AutoEQ…") }
+            s.preset?.let { p ->
+                TextButton(onClick = { app.dspStore.deletePreset(p.name); presets = app.dspStore.profiles().presets; set(s.copy(preset = null)) }) { Text("Delete preset") }
+            }
+        }
+        note?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+        s.preset?.let { p ->
+            val boost = p.maxBoostDb()
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Preamp %+.1f dB".format(Locale.ROOT, p.preampDb), Modifier.width(140.dp))
+                Slider(p.preampDb.toFloat(), { v -> set(s.copy(preset = p.copy(preampDb = Math.round(v * 2) / 2.0))) }, valueRange = -24f..0f, modifier = Modifier.weight(1f))
+            }
+            if (boost > 0 && p.preampDb > -boost) Text("Filters boost up to %.1f dB: a preamp of %.1f dB or lower avoids clipping.".format(Locale.ROOT, boost, -boost),
+                color = Color(0xFFFFB300), style = MaterialTheme.typography.bodySmall)
+            Column(Modifier.fillMaxWidth()) {
+                p.filters.forEachIndexed { i, f ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(f.enabled, { on -> set(s.copy(preset = p.copy(filters = p.filters.mapIndexed { j, g -> if (j == i) g.copy(enabled = on) else g }))) })
+                        Text("${i + 1}. ${f.type.name.lowercase().replace('_', ' ')}  %.0f Hz  %+.1f dB  Q %.2f".format(Locale.ROOT, f.frequency, f.gainDb, f.q),
+                            style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            var menu by remember { mutableStateOf(false) }
+            Text("Output rate")
+            Box {
+                OutlinedButton(onClick = { menu = true }) { Text(rateLabel(s.outputRate)) }
+                DropdownMenu(menu, { menu = false }) {
+                    OUTPUT_RATES.forEach { r -> DropdownMenuItem(text = { Text(rateLabel(r)) }, onClick = { menu = false; set(s.copy(outputRate = r)) }) }
+                }
+            }
+            Checkbox(s.dither, { set(s.copy(dither = it)) }); Text("TPDF dither")
+        }
+    }
+}
+
+/** The audiophile signal path: one line per stage, colored by what was checked. */
+@Composable
+fun SignalPathView(stages: List<SignalStage>) {
+    if (stages.isEmpty()) return
+    Column(Modifier.fillMaxWidth().padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        stages.forEach { st ->
+            Row {
+                Text(st.name, Modifier.width(110.dp), fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodySmall,
+                    color = when (st.ok) { true -> Color(0xFF4CAF50); false -> MaterialTheme.colorScheme.error; null -> Color.Gray })
+                Text(st.detail, style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+}

@@ -32,7 +32,7 @@ private val USB_TYPES = setOf(AudioDeviceInfo.TYPE_USB_HEADSET, AudioDeviceInfo.
  * exactly that format. Without a DAC (or without a matching config) it plays through Android's
  * mixer and says so.
  */
-class AndroidAudioOutput(private val ctx: Context, private val dspActive: () -> Boolean = { false }) : PcmSink, OutputNegotiator {
+class AndroidAudioOutput(private val ctx: Context, private val dsp: () -> com.fidelis.dsp.DspSettings = { com.fidelis.dsp.DspSettings() }) : PcmSink, OutputNegotiator {
     private val am = ctx.getSystemService(AudioManager::class.java)
     private var track: AudioTrack? = null
     private var format: FormatSpec? = null
@@ -55,7 +55,8 @@ class AndroidAudioOutput(private val ctx: Context, private val dspActive: () -> 
         val offered = dev?.let { d ->
             am.getSupportedMixerAttributes(d).map { m -> m to candidate(m) }
         } ?: emptyList()
-        val plan = OutputPlanner.plan(source, offered.map { it.second }, dev != null, dspActive())
+        val d = dsp()
+        val plan = OutputPlanner.plan(source, offered.map { it.second }, dev != null, d.active, d.outputRate)
         preferredSetAccepted = null
         if (dev != null) {
             val chosen = when (val s = plan.selection) {

@@ -84,6 +84,8 @@ class DesktopApp(private val options: Options) : AutoCloseable {
 
     private var hub: ControlClient? = null
     private val native: NativeEngine? = if (FidelisAudioLib.available()) runCatching { NativeEngine() }.getOrNull() else null
+    /** Per-device EQ/resampler settings and imported AutoEQ presets. */
+    val dspStore = com.fidelis.dsp.DspStore(File(com.fidelis.desktop.spotify.userConfigDir(), "dsp.json"))
     val player: DesktopPlayer?
 
     init {
@@ -92,8 +94,8 @@ class DesktopApp(private val options: Options) : AutoCloseable {
         val wanted = options.device ?: prefs.get("device", null)
         val device = devices.firstOrNull { it.id == wanted } ?: devices.firstOrNull { it.isDefault } ?: devices.firstOrNull { it.backend != "null" } ?: devices.firstOrNull()
         _state.value = _state.value.copy(devices = devices)
-        player = native?.let { DesktopPlayer(it, device?.id, device?.name, PlaybackReporter { d, m, v, f -> io.execute { hubCall { c -> c.reportPlayback(d, m, v, f) } } }) }
-        io.execute { connect() }
+        player = native?.let { DesktopPlayer(it, device?.id, device?.name, PlaybackReporter { d, m, v, f -> io.execute { hubCall { c -> c.reportPlayback(d, m, v, f) } } },
+            dspStore = dspStore) }
     }
 
     // ---- sessions: local bit-perfect playback vs Spotify (never both) --------------------------------
@@ -106,7 +108,8 @@ class DesktopApp(private val options: Options) : AutoCloseable {
         override fun localAudible() = player?.audible() == true
     }, { spotify.provider })
 
-    init { watchSpotify() }
+    // Connect only once everything above exists: loading may start playback through the arbiter.
+    init { watchSpotify(); io.execute { connect() } }
 
     private fun setSession() = update { it.copy(session = arbiter.active) }
 

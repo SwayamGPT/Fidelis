@@ -10,7 +10,12 @@ import com.fidelis.desktop.audio.NativeEngine
 import com.fidelis.desktop.audio.WasapiNegotiator
 import com.fidelis.desktop.audio.WasapiSink
 import com.fidelis.desktop.library.DesktopTrack
+import com.fidelis.dsp.DspSettings
+import com.fidelis.dsp.DspStore
+import com.fidelis.playback.DspRenderer
 import com.fidelis.playback.PlayState
+import com.fidelis.playback.SignalPath
+import com.fidelis.playback.SignalStage
 import com.fidelis.playback.PlaybackEngine
 import com.fidelis.playback.PlaybackListener
 import com.fidelis.playback.QueueItem
@@ -43,6 +48,9 @@ data class PlayerUi(
     /** Decode check per track key: VERIFIED = every sample matched the file's MD5. */
     val md5: Map<String, Md5Status> = emptyMap(),
     val error: String? = null,
+    /** DSP settings of the current device (off = bit-perfect). */
+    val dsp: DspSettings = DspSettings(),
+    val signalPath: List<SignalStage> = emptyList(),
 ) {
     val current: DesktopTrack? get() = queue.getOrNull(index)
 }
@@ -57,9 +65,12 @@ class DesktopPlayer(
     deviceName: String?,
     private val reporter: PlaybackReporter? = null,
     pollMs: Long = 300,
+    /** Per-device DSP; null = no DSP store (always bit-perfect). */
+    private val dspStore: DspStore? = null,
 ) : AutoCloseable {
     val sink = WasapiSink(nativeEngine, deviceId)
-    private val negotiator = WasapiNegotiator(sink)
+    private fun dspSettings(): DspSettings = dspStore?.settings(sink.deviceId) ?: DspSettings()
+    private val negotiator = WasapiNegotiator(sink) { dspSettings() }
     private val _ui = MutableStateFlow(PlayerUi(deviceId = deviceId, deviceName = deviceName))
     val ui: StateFlow<PlayerUi> = _ui.asStateFlow()
     @Volatile private var lostDevice = false
@@ -75,7 +86,17 @@ class DesktopPlayer(
             _ui.update { it.copy(error = (item?.let { i -> "${i.title}: " } ?: "") + (error.message ?: error.javaClass.simpleName)) }
     }
 
-    private val playback = PlaybackEngine(sink, negotiator, listener)
+    private val playback = PlaybackEngine(sink, negotiator, listener, dsp = DspRenderer.factory { dspSettings() })
+
+    init { _ui.update { it.copy(dsp = dspSettings()) } }
+
+    /** Saves DSP settings for the current device and re-plans the stream at the same position. */
+    fun setDsp(s: DspSettings) {
+        val id = sink.deviceId ?: return
+        dspStore?.setSettings(id, s)
+        _ui.update { it.copy(dsp = s) }
+        if (_ui.value.index >= 0) playback.reconfigure()
+    }
 
     init { background.scheduleWithFixedDelay(::poll, pollMs, pollMs, TimeUnit.MILLISECONDS) }
 
@@ -109,7 +130,7 @@ class DesktopPlayer(
     fun setDevice(id: String?, name: String?) {
         sink.deviceId = id
         negotiator.forgetDevice()
-        _ui.update { it.copy(deviceId = id, deviceName = name) }
+        _ui.update { it.copy(deviceId = id, deviceName = name, dsp = dspSettings()) }
         if (_ui.value.index >= 0) playback.reopen()
     }
 
@@ -123,7 +144,9 @@ class DesktopPlayer(
         }
         val u = _ui.value
         val out = if (u.index >= 0 && u.state != PlayState.IDLE) DesktopOutputAssessor.assess(u.plan, st, u.deviceId, u.deviceName) else null
-        _ui.update { it.copy(engine = st, output = out, badge = out?.let(DesktopOutputAssessor::badge) ?: "No output") }
+        val path = if (out != null) SignalPath.build(u.plan, u.current?.let { u.md5[it.key] }, playback.dspDescription, playback.dspReport(), out,
+            "WASAPI exclusive · ${u.deviceName ?: u.deviceId ?: "device"}", st?.underrunEvents) else emptyList()
+        _ui.update { it.copy(engine = st, output = out, badge = out?.let(DesktopOutputAssessor::badge) ?: "No output", signalPath = path) }
         report(out, u)
     }
 

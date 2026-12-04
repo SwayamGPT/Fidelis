@@ -10,7 +10,7 @@
 
 A local-first music platform for Android 14+ and Windows. Your own FLAC library plays bit-perfect through a USB DAC. Spotify is an optional remote-controlled fallback. A separate, user-started acquisition workflow (slskd) fills the library.
 
-The architecture is frozen; see [`docs/architecture.md`](docs/architecture.md). Production code lives in [`app/`](app/README.md); Phase 0 spikes live apart from it, so experiments never become accidental architecture. Phase 0 software is complete (hardware runs pending); Phase 1, the Android player, is in `app/`.
+The architecture is frozen; see [`docs/architecture.md`](docs/architecture.md). Production code lives in [`app/`](app/README.md); Phase 0 spikes live apart from it, so experiments never become accidental architecture. Phases 0–8 are implemented in software: the Android and Windows players, the library, the hub, acquisition, Spotify, phone ↔ hub sync and DSP/AutoEQ are in `app/`. Hardware runs (DAC, phone, PC, slskd, a Spotify account) are still pending.
 
 ```
 .github/workflows/app.yml       CI: production build (tests, lint, player APK); signed player APK on v* tags
