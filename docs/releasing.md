@@ -1,11 +1,12 @@
 # Releasing Fidelis
 
-CI lives in `.github/workflows/android.yml`.
+CI lives in `.github/workflows/android.yml` (diagnostics APK) and `.github/workflows/app.yml` (player APK, Windows player MSI, hub bundle).
 
 | Trigger | What happens |
 |---|---|
 | Push to any branch, PR, manual run | Unit tests, lint, debug APK. The APK and reports are uploaded as workflow artifacts (kept 14 days). |
 | Push of a tag `vX.Y.Z[-suffix]` | All of the above, then a **signed** release APK is published as a GitHub Release with its `.sha256`. `0.x` and suffixed versions are marked pre-release. |
+| Push of a tag, signing secrets **not** set | The same release, but the APKs are **test builds** signed with CI's throwaway debug key, named `*-debug.apk`, and the release is always a pre-release. The Windows player MSI and hub bundle need no secrets and are attached either way. |
 
 ## One-time setup: signing secrets
 Add these in the repo under **Settings → Secrets and variables → Actions → New repository secret**. The values are in `fidelis-signing-secrets.txt`.
@@ -17,7 +18,12 @@ Add these in the repo under **Settings → Secrets and variables → Actions →
 | `ANDROID_KEY_ALIAS` | `fidelis` |
 | `ANDROID_KEY_PASSWORD` | Key password (same as the store password; it's a PKCS12 keystore) |
 
-If any secret is missing, the release job fails on purpose. It never publishes an unsigned APK.
+If any secret is missing, the release jobs log a warning and publish debug-signed test APKs instead (`fidelis-X.Y.Z-debug.apk`, `fidelis-diagnostics-X.Y.Z-debug.apk`). Nothing is ever named or described as signed unless it was signed with the release key.
+
+- The player's test build has its own app id, `com.fidelis.player.debug`, so it installs alongside a later signed build. Nothing has to be uninstalled and no data is lost.
+- The diagnostics test build shares the app id `com.fidelis.diag` with the signed one, so uninstall it before installing a signed diagnostics build.
+
+Once the secrets are added, the next tag publishes signed APKs as described below.
 
 **Back up `fidelis-release.jks` and the secrets file** (a password manager is ideal). If you lose the key, future builds can't update an installed copy; you'd have to uninstall and lose app data.
 

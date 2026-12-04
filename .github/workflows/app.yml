@@ -230,7 +230,9 @@ jobs:
           cp fidelis-desktop/*.msi "$msi"
           sha256sum "$msi" > "$msi.sha256"
           if ! gh release view "$TAG" -R "$REPO" > /dev/null 2>&1; then
-            gh release create "$TAG" -R "$REPO" --title "Fidelis $TAG" --generate-notes --verify-tag || sleep 10
+            flags=(--title "Fidelis $TAG" --generate-notes --verify-tag)
+            [[ "$TAG" =~ ^v0\. || "$TAG" == *-* ]] && flags+=(--prerelease)
+            gh release create "$TAG" -R "$REPO" "${flags[@]}" || sleep 10
           fi
           gh release upload "$TAG" "$name" "$name.sha256" "$msi" "$msi.sha256" -R "$REPO" --clobber
 
@@ -277,6 +279,7 @@ jobs:
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "$ANDROID_PLATFORM" "build-tools;$ANDROID_BUILD_TOOLS" > /dev/null
 
       - name: Restore signing keystore
+        id: signing
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -289,14 +292,18 @@ jobs:
           [ -z "$KEY_ALIAS" ] && missing="$missing ANDROID_KEY_ALIAS"
           [ -z "$KEY_PASSWORD" ] && missing="$missing ANDROID_KEY_PASSWORD"
           if [ -n "$missing" ]; then
-            echo "::error::Missing repository secrets:$missing. Refusing to publish an unsigned release (see docs/releasing.md)."
-            exit 1
+            # Never labelled as signed: the release gets a debug-signed test APK and is a pre-release.
+            echo "::warning::Missing repository secrets:$missing. Publishing a debug-signed test APK instead of a signed release (see docs/releasing.md)."
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
           ks="$RUNNER_TEMP/fidelis-release.jks"
           echo "$KEYSTORE_BASE64" | base64 --decode > "$ks"
           echo "FIDELIS_KEYSTORE_PATH=$ks" >> "$GITHUB_ENV"
+          echo "signed=true" >> "$GITHUB_OUTPUT"
 
       - name: Build signed release APK
+        if: steps.signing.outputs.signed == 'true'
         env:
           FIDELIS_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           FIDELIS_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
@@ -306,20 +313,33 @@ jobs:
           -PappVersionName=${{ steps.version.outputs.name }}
           -PappVersionCode=${{ github.run_number }}
 
+      - name: Build debug-signed test APK (no signing secrets)
+        if: steps.signing.outputs.signed != 'true'
+        run: >
+          ./gradlew --no-daemon :android-app:assembleDebug
+          -PappVersionName=${{ steps.version.outputs.name }}
+          -PappVersionCode=${{ github.run_number }}
+
       - name: Verify signature and package
         id: apk
         env:
           VERSION: ${{ steps.version.outputs.name }}
+          SIGNED: ${{ steps.signing.outputs.signed }}
         run: |
-          src=android-app/build/outputs/apk/release/android-app-release.apk
+          if [ "$SIGNED" = "true" ]; then
+            src=android-app/build/outputs/apk/release/android-app-release.apk
+            name="fidelis-$VERSION.apk"
+          else
+            src=android-app/build/outputs/apk/debug/android-app-debug.apk
+            name="fidelis-$VERSION-debug.apk"
+          fi
           if [ ! -f "$src" ]; then
-            echo "::error::Signed release APK not found (was it built unsigned?)"; ls -R android-app/build/outputs/apk || true; exit 1
+            echo "::error::APK not found: $src"; ls -R android-app/build/outputs/apk || true; exit 1
           fi
           bt="$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS"
           "$bt/apksigner" verify --verbose --print-certs "$src"
           "$bt/aapt2" dump badging "$src" | head -1
           out="$RUNNER_TEMP/dist"; mkdir -p "$out"
-          name="fidelis-$VERSION.apk"
           cp "$src" "$out/$name"
           (cd "$out" && sha256sum "$name" > "$name.sha256")
           echo "dir=$out" >> "$GITHUB_OUTPUT"
@@ -329,7 +349,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
           DIR: ${{ steps.apk.outputs.dir }}
-          PRERELEASE: ${{ steps.version.outputs.prerelease }}
+          # A debug-signed test build is always a pre-release.
+          PRERELEASE: ${{ steps.signing.outputs.signed == 'true' && steps.version.outputs.prerelease || 'true' }}
+          SIGNED: ${{ steps.signing.outputs.signed }}
         run: |
           # The Android (diagnostics) workflow may create the release for this tag at the same time.
           if ! gh release view "$TAG" > /dev/null 2>&1; then
@@ -338,6 +360,8 @@ jobs:
             gh release create "$TAG" "${flags[@]}" || sleep 10
           fi
           gh release upload "$TAG" "$DIR"/* --clobber
+          # Another job may have created the release first; a 0.x or test build is never a full release.
+          if [ "$PRERELEASE" = "true" ]; then gh release edit "$TAG" --prerelease; fi
 
       - name: Remove keystore
         if: always()
