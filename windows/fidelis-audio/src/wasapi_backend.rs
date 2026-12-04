@@ -4,18 +4,29 @@
 //!   silent fallback to shared mode or to another rate/bit depth.
 //! * The render loop waits on the device event, asks the render core for exactly the free space,
 //!   and copies it in. The scratch buffer is allocated once before the stream starts.
+//! * Windows' own processing is bypassed as far as Windows allows: an exclusive stream skips the
+//!   audio engine (mixer, volume, resampler and the SFX/MFX/EFX enhancement APOs that run in it),
+//!   and the stream also asks for raw mode (AUDCLNT_STREAMOPTIONS_RAW), which skips processing
+//!   except an endpoint's always-on processing. What was granted is reported in [Processing],
+//!   never assumed.
 //! * AUDCLNT_E_DEVICE_INVALIDATED (unplugged DAC, device change) ends the stream and is reported
 //!   as `DEVICE_INVALIDATED`. `exclusive` is cleared, so nothing keeps claiming exclusive output.
 
-use crate::backend::{json_escape, OpenInfo};
+use crate::backend::{json_escape, OpenInfo, Processing, FA_UNKNOWN};
 use crate::engine::{EngineError, STATE_DEVICE_INVALIDATED, STATE_ERROR};
 use crate::format::PcmFormat;
 use crate::render::{Control, RenderCore};
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::Sender;
 use std::sync::Arc;
-use wasapi::{DeviceEnumerator, Direction, SampleType, StreamMode, WasapiError, WaveFormat};
+use wasapi::{AudioClientProperties, DeviceEnumerator, Direction, SampleType, StreamCategory, StreamMode, StreamOption, WasapiError, WaveFormat};
 use windows::core::w;
+use windows::Win32::Foundation::PROPERTYKEY;
+use windows::Win32::Media::Audio::{PKEY_AudioEndpoint_Disable_SysFx, AUDIO_EFFECT_STATE_ON};
+use windows::Win32::Storage::EnhancedStorage::PKEY_Devices_AudioDevice_RawProcessingSupported;
+use windows::Win32::System::Com::StructuredStorage::{PropVariantClear, PropVariantToBoolean};
+use windows::Win32::System::Com::STGM_READ;
+use windows::Win32::System::Variant::VT_EMPTY;
 use windows::Win32::System::Threading::{AvRevertMmThreadCharacteristics, AvSetMmThreadCharacteristicsW};
 
 /// AUDCLNT_E_DEVICE_INVALIDATED
@@ -93,6 +104,7 @@ pub fn run(
                 exclusive: true,
                 period_frames: s.buffer_frames,
                 backend: "wasapi-exclusive",
+                processing: s.processing,
             }));
 
             loop {
@@ -153,6 +165,33 @@ struct Stream {
     bpf: usize,
     scratch: Vec<u8>,
     name: String,
+    processing: Processing,
+}
+
+/// Reads a boolean endpoint property: 1 / 0, or [FA_UNKNOWN] when absent or unreadable.
+fn endpoint_bool(dev: &wasapi::Device, key: &PROPERTYKEY) -> u32 {
+    // SAFETY: COM calls on the render thread's MTA, where `dev` was created; the PROPVARIANT is cleared.
+    unsafe {
+        let Ok(store) = dev.as_immdevice().OpenPropertyStore(STGM_READ) else { return FA_UNKNOWN };
+        let Ok(mut v) = store.GetValue(key) else { return FA_UNKNOWN };
+        let r = if v.vt() == VT_EMPTY {
+            FA_UNKNOWN
+        } else {
+            PropVariantToBoolean(&v).map(|b| b.as_bool() as u32).unwrap_or(FA_UNKNOWN)
+        };
+        let _ = PropVariantClear(&mut v);
+        r
+    }
+}
+
+/// Effects Windows reports as ON for this (initialized) stream; [FA_UNKNOWN] before Windows 11
+/// or when Windows does not report effects for the stream.
+fn active_effects(client: &wasapi::AudioClient) -> u32 {
+    match client.get_audio_effects_manager().and_then(|m| m.get_audio_effects()) {
+        Ok(Some(effects)) => effects.iter().filter(|e| e.state == AUDIO_EFFECT_STATE_ON).count() as u32,
+        Ok(None) => 0,
+        Err(_) => FA_UNKNOWN,
+    }
 }
 
 fn open_stream(device: Option<&str>, fmt: PcmFormat) -> Result<Stream, EngineError> {
@@ -167,6 +206,19 @@ fn open_stream(device: Option<&str>, fmt: PcmFormat) -> Result<Stream, EngineErr
     };
     let name = dev.get_friendlyname().unwrap_or_else(|_| "unknown".into());
     let mut client = dev.get_iaudioclient().map_err(|e| dev_err("activate IAudioClient", e))?;
+
+    // Ask Windows to skip its processing (must precede Initialize). Raw is refused on endpoints
+    // that do not support it: then the stream is still exclusive (no audio-engine APOs), and the
+    // refusal is reported. There is never a fallback to shared mode.
+    let raw_supported = endpoint_bool(&dev, &PKEY_Devices_AudioDevice_RawProcessingSupported);
+    let sysfx_disabled = endpoint_bool(&dev, &PKEY_AudioEndpoint_Disable_SysFx);
+    let media = AudioClientProperties::new().set_category(StreamCategory::Media);
+    let raw_applied = if client.set_properties(media.set_option(StreamOption::Raw)).is_ok() {
+        1
+    } else {
+        let _ = client.set_properties(media);
+        0
+    };
 
     let sample_type = if fmt.is_float == 1 { SampleType::Float } else { SampleType::Int };
     let wanted = WaveFormat::new(
@@ -198,5 +250,6 @@ fn open_stream(device: Option<&str>, fmt: PcmFormat) -> Result<Stream, EngineErr
     let buffer_frames = client.get_buffer_size().map_err(|e| dev_err("buffer size", e))?;
     let render = client.get_audiorenderclient().map_err(|e| dev_err("render client", e))?;
     let bpf = fmt.bytes_per_frame();
-    Ok(Stream { client, render, event, buffer_frames, bpf, scratch: vec![0u8; buffer_frames as usize * bpf], name })
+    let processing = Processing { raw_supported, raw_applied, sysfx_disabled, active_effects: active_effects(&client) };
+    Ok(Stream { client, render, event, buffer_frames, bpf, scratch: vec![0u8; buffer_frames as usize * bpf], name, processing })
 }

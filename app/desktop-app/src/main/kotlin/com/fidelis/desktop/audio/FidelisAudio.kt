@@ -21,6 +21,7 @@ open class FaBuffer : Structure() {
     "staleBuffersDropped", "discardedBuffers", "buffersPlayed", "buffersFree", "buffersProducer",
     "buffersQueued", "buffersRendering", "lastHresult",
     "paused", "audioFrames", "generationAudioFrames", "audioGeneration",
+    "rawSupported", "rawApplied", "sysFxDisabled", "activeEffects",
 )
 open class FaStatus : Structure() {
     @JvmField var state: Int = 0
@@ -48,22 +49,47 @@ open class FaStatus : Structure() {
     @JvmField var audioFrames: Long = 0
     @JvmField var generationAudioFrames: Long = 0
     @JvmField var audioGeneration: Long = 0
+    // ABI 3: Windows signal processing (0/1 or a count; -1 = unknown, FA_UNKNOWN as a signed int)
+    @JvmField var rawSupported: Int = -1
+    @JvmField var rawApplied: Int = -1
+    @JvmField var sysFxDisabled: Int = -1
+    @JvmField var activeEffects: Int = -1
 
     fun snapshot() = EngineStatus(
         state = when (state) { 1 -> EngineState.RUNNING; 2 -> EngineState.DEVICE_INVALIDATED; 3 -> EngineState.ERROR; else -> EngineState.CLOSED },
         exclusive = exclusive != 0, sampleRate = sampleRate, containerBits = containerBits, validBits = validBits, channels = channels,
         periodFrames = periodFrames, underrunEvents = underrunEvents, staleBuffersDropped = staleBuffersDropped,
         paused = paused != 0, audioFrames = audioFrames, generationAudioFrames = generationAudioFrames, audioGeneration = audioGeneration,
+        processing = WindowsProcessing(flag(rawSupported), flag(rawApplied), flag(sysFxDisabled), activeEffects.takeIf { it >= 0 }),
         lastHresult = lastHresult,
     )
 }
 
 enum class EngineState { CLOSED, RUNNING, DEVICE_INVALIDATED, ERROR }
 
+private fun flag(v: Int): Boolean? = when (v) { 0 -> false; 1 -> true; else -> null }
+
+/**
+ * What Windows granted about its own signal processing for the open stream (null = not observable).
+ * An exclusive stream already skips the audio engine and its enhancement APOs; raw mode also asks
+ * the endpoint to skip its own processing, except always-on processing.
+ */
+data class WindowsProcessing(
+    /** The endpoint advertises raw mode. */
+    val rawSupported: Boolean? = null,
+    /** The stream was opened with AUDCLNT_STREAMOPTIONS_RAW. */
+    val rawApplied: Boolean? = null,
+    /** "Disable all enhancements" is set on the endpoint. */
+    val sysFxDisabled: Boolean? = null,
+    /** Effects Windows reports ON for this stream (Windows 11+). */
+    val activeEffects: Int? = null,
+)
+
 data class EngineStatus(
     val state: EngineState, val exclusive: Boolean, val sampleRate: Int, val containerBits: Int, val validBits: Int, val channels: Int,
     val periodFrames: Int, val underrunEvents: Long, val staleBuffersDropped: Long,
     val paused: Boolean, val audioFrames: Long, val generationAudioFrames: Long, val audioGeneration: Long, val lastHresult: Int,
+    val processing: WindowsProcessing = WindowsProcessing(),
 )
 
 @Suppress("FunctionName")
@@ -87,7 +113,7 @@ interface FidelisAudioLib : Library {
     companion object {
         const val OK = 0
         const val NO_BUFFER = 1
-        const val ABI_VERSION = 2
+        const val ABI_VERSION = 3
 
         /** Loads fidelis_audio from `jna.library.path` (set by Main to the app's resources dir). */
         val INSTANCE: FidelisAudioLib by lazy { Native.load("fidelis_audio", FidelisAudioLib::class.java) }

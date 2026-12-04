@@ -12,12 +12,35 @@ use std::sync::mpsc::Sender;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+/// "Not known" for a [Processing] field (not observable on this backend or this Windows version).
+pub const FA_UNKNOWN: u32 = u32::MAX;
+
+/// What Windows granted about its own signal processing, read once when the stream opens.
+/// Each field is 0 / 1 (or a count), or [FA_UNKNOWN]. Nothing here is assumed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Processing {
+    /// The endpoint advertises raw mode (PKEY_Devices_AudioDevice_RawProcessingSupported).
+    pub raw_supported: u32,
+    /// The stream was initialized with AUDCLNT_STREAMOPTIONS_RAW.
+    pub raw_applied: u32,
+    /// "Disable all enhancements" is set on the endpoint (PKEY_AudioEndpoint_Disable_SysFx).
+    pub sysfx_disabled: u32,
+    /// Effects Windows reports as ON for this stream (IAudioEffectsManager, Windows 11+).
+    pub active_effects: u32,
+}
+
+impl Processing {
+    pub const UNKNOWN: Processing =
+        Processing { raw_supported: FA_UNKNOWN, raw_applied: FA_UNKNOWN, sysfx_disabled: FA_UNKNOWN, active_effects: FA_UNKNOWN };
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OpenInfo {
     pub device_name: String,
     pub exclusive: bool,
     pub period_frames: u32,
     pub backend: &'static str,
+    pub processing: Processing,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -104,6 +127,8 @@ fn run_null(fmt: PcmFormat, mut core: RenderCore, control: Arc<Control>, opened:
         exclusive: true,
         period_frames,
         backend: "null",
+        // A simulated device has no Windows audio path to report on.
+        processing: Processing::UNKNOWN,
     }));
     let mut next = Instant::now();
     while !control.stop.load(Ordering::Acquire) {

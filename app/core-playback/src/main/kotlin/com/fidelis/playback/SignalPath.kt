@@ -23,6 +23,8 @@ object SignalPath {
         status: AudioOutputStatus?,
         outputName: String,
         underruns: Long? = null,
+        /** Platform processing between the app and the DAC (Windows: exclusive/raw/effects); null = not observable. */
+        processing: SignalStage? = null,
     ): List<SignalStage> {
         if (plan == null) return emptyList()
         val out = mutableListOf<SignalStage>()
@@ -48,6 +50,7 @@ object SignalPath {
                 else "${src.sourceBits}-bit samples zero-padded into ${t.encoding.containerBits}-bit (lossless)", null)
         }
         out += SignalStage("Output", "$outputName · ${fmt(plan.trackFormat)} · ${plan.mode.label}")
+        processing?.let { out += it }
         if (status != null) {
             val ok = when {
                 status.problems.isNotEmpty() -> false

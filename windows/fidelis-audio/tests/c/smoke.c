@@ -18,7 +18,7 @@ static void sleep_ms(int ms) { struct timespec t = {ms / 1000, (ms % 1000) * 100
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "FAIL %s:%d %s\n", __FILE__, __LINE__, #c); return 1; } } while (0)
 
 int main(void) {
-    _Static_assert(sizeof(FaStatus) == 8 * 4 + 8 * 8 + 6 * 4 + 3 * 8, "FaStatus layout (ABI 2)");
+    _Static_assert(sizeof(FaStatus) == 8 * 4 + 8 * 8 + 6 * 4 + 3 * 8 + 4 * 4, "FaStatus layout (ABI 3)");
     _Static_assert(offsetof(FaStatus, generation) == 32, "FaStatus.generation offset");
     CHECK(fa_abi_version() == FA_ABI_VERSION);
     FaEngine *e = NULL;
@@ -43,6 +43,8 @@ int main(void) {
     CHECK(s.buffers_free + s.buffers_producer + s.buffers_queued + s.buffers_rendering == 4);
     CHECK(s.buffers_played >= 15);
     CHECK(s.audio_generation == gen && s.generation_audio_frames > 0 && s.audio_frames >= s.generation_audio_frames);
+    /* The simulated device has no Windows audio path: processing is unknown, never claimed. */
+    CHECK(s.raw_supported == FA_UNKNOWN && s.raw_applied == FA_UNKNOWN && s.sysfx_disabled == FA_UNKNOWN && s.active_effects == FA_UNKNOWN);
     CHECK(fa_set_paused(e, 1) == FA_OK);
     CHECK(fa_get_status(e, &s) == FA_OK && s.paused == 1);
     CHECK(fa_set_paused(e, 0) == FA_OK);

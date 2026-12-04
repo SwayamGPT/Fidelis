@@ -29,14 +29,48 @@ object DesktopOutputAssessor {
             if (status.containerBits != f.encoding.containerBits || status.validBits != f.sourceBits)
                 problems += "Device format ${status.validBits}/${status.containerBits}-bit differs from the plan (${f.sourceBits}/${f.encoding.containerBits})"
             if (status.channels != f.channels) problems += "Device has ${status.channels} channels, source has ${f.channels}"
+            val n = status.processing.activeEffects
+            if (n != null && n > 0) problems += "Windows reports $n audio effect(s) active on this stream"
         }
         val simulated = deviceId == "null"
         if (simulated) reasons += "Simulated device: nothing reaches a DAC"
         if (problems.isNotEmpty()) return AudioOutputStatus(plan.mode, VerificationLevel.NONE, plan.source, f, deviceName, reasons, problems)
         if (simulated) return AudioOutputStatus(OutputMode.UNAVAILABLE, VerificationLevel.NONE, plan.source, f, deviceName, reasons)
         reasons += "Windows reports an exclusive stream at ${status.validBits}/${status.containerBits}-bit, ${status.sampleRate} Hz"
+        reasons += processingReasons(status.processing)
         if (status.underrunEvents > 0) reasons += "${status.underrunEvents} underrun(s) since the device opened (gaps, not altered samples)"
         return AudioOutputStatus(plan.mode, VerificationLevel.FRAMEWORK_CONFIRMED, plan.source, f, deviceName, reasons)
+    }
+
+    /**
+     * Windows' own processing, as far as it is observable. Exclusive mode bypasses the audio engine
+     * and its enhancement APOs whatever the raw outcome, so a refused raw request is a caveat,
+     * not a failure. Active effects reported by Windows are a failure (handled as a problem above).
+     */
+    fun processingReasons(p: WindowsProcessing): List<String> = buildList {
+        add("Windows audio engine and its effects (APOs) bypassed: exclusive stream")
+        when (p.rawApplied) {
+            true -> add("Raw mode granted: Windows was asked to skip all processing except an endpoint's always-on processing")
+            false -> add("The endpoint refused raw mode" + (if (p.rawSupported == false) " (it does not advertise it)" else "") +
+                ": processing inside the driver cannot be ruled out")
+            null -> {}
+        }
+        when (p.activeEffects) {
+            0 -> add("Windows reports no audio effects active on this stream")
+            null -> if (p.rawApplied != null) add("Active effects not reported by this Windows version")
+            else -> {}
+        }
+    }
+
+    /** One line for the signal path; null when nothing is known (simulated device). */
+    fun processingSummary(p: WindowsProcessing, exclusive: Boolean): String? {
+        if (p == WindowsProcessing() || !exclusive) return null
+        return listOfNotNull(
+            "Audio engine + APOs bypassed (exclusive)",
+            when (p.rawApplied) { true -> "raw mode granted"; false -> "raw mode refused by the endpoint"; null -> null },
+            p.activeEffects?.let { if (it == 0) "0 active effects" else "$it ACTIVE effect(s)" },
+            p.sysFxDisabled?.let { if (it) "enhancements disabled on the endpoint" else null },
+        ).joinToString(" · ")
     }
 
     /** Desktop wording for the badge (the shared badge text names Android). */

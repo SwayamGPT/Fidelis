@@ -145,9 +145,20 @@ class DesktopPlayer(
         val u = _ui.value
         val out = if (u.index >= 0 && u.state != PlayState.IDLE) DesktopOutputAssessor.assess(u.plan, st, u.deviceId, u.deviceName) else null
         val path = if (out != null) SignalPath.build(u.plan, u.current?.let { u.md5[it.key] }, playback.dspDescription, playback.dspReport(), out,
-            "WASAPI exclusive · ${u.deviceName ?: u.deviceId ?: "device"}", st?.underrunEvents) else emptyList()
+            "WASAPI exclusive · ${u.deviceName ?: u.deviceId ?: "device"}", st?.underrunEvents, processingStage(st)) else emptyList()
         _ui.update { it.copy(engine = st, output = out, badge = out?.let(DesktopOutputAssessor::badge) ?: "No output", signalPath = path) }
         report(out, u)
+    }
+
+    private fun processingStage(st: com.fidelis.desktop.audio.EngineStatus?): SignalStage? {
+        val p = st?.processing ?: return null
+        val text = DesktopOutputAssessor.processingSummary(p, st.exclusive) ?: return SignalStage("Windows", "Not observable on this device", null)
+        val ok = when {
+            (p.activeEffects ?: 0) > 0 -> false
+            p.rawApplied == true && p.activeEffects == 0 -> true
+            else -> null
+        }
+        return SignalStage("Windows", text, ok)
     }
 
     private fun report(out: AudioOutputStatus?, u: PlayerUi) {

@@ -29,7 +29,7 @@ pub const FA_ERR_DEVICE: i32 = -5;
 pub const FA_ERR_TOO_LARGE: i32 = -6;
 pub const FA_ERR_BUFFER_TOO_SMALL: i32 = -7;
 
-pub const FA_ABI_VERSION: u32 = 2;
+pub const FA_ABI_VERSION: u32 = 3;
 
 /// A buffer the producer now owns: write up to `capacity_bytes` at `data`, then submit.
 #[repr(C)]
@@ -68,6 +68,11 @@ pub struct FaStatus {
     pub audio_frames: u64,
     pub generation_audio_frames: u64,
     pub audio_generation: u64,
+    // ---- ABI 3: Windows signal processing (each 0/1 or a count; u32::MAX = unknown) ----
+    pub raw_supported: u32,
+    pub raw_applied: u32,
+    pub sysfx_disabled: u32,
+    pub active_effects: u32,
 }
 
 /// # Safety
@@ -238,6 +243,7 @@ pub unsafe extern "C" fn fa_get_status(e: *mut Engine, out: *mut FaStatus) -> i3
     let s = &engine.stats;
     let f = engine.format();
     let census = engine.pool.census();
+    let proc_ = engine.open_info().map(|i| i.processing).unwrap_or(crate::backend::Processing::UNKNOWN);
     let st = FaStatus {
         state: c.state.load(Ordering::Acquire),
         exclusive: c.exclusive.load(Ordering::Acquire) as u32,
@@ -265,6 +271,10 @@ pub unsafe extern "C" fn fa_get_status(e: *mut Engine, out: *mut FaStatus) -> i3
         // Read the generation first: the counter is reset before a new generation id is published.
         audio_generation: s.audio_generation.load(Ordering::Acquire),
         generation_audio_frames: s.generation_audio_frames.load(Ordering::Acquire),
+        raw_supported: proc_.raw_supported,
+        raw_applied: proc_.raw_applied,
+        sysfx_disabled: proc_.sysfx_disabled,
+        active_effects: proc_.active_effects,
     };
     unsafe { *out = st };
     FA_OK
@@ -282,4 +292,25 @@ pub unsafe extern "C" fn fa_set_paused(e: *mut Engine, paused: u32) -> i32 {
 #[no_mangle]
 pub extern "C" fn fa_debug_simulate_device_loss() {
     NULL_SIMULATE_DEVICE_LOSS.store(true, Ordering::Release);
+}
+
+#[cfg(test)]
+mod processing_tests {
+    use super::*;
+
+    #[test]
+    fn null_device_reports_processing_as_unknown() {
+        let mut e: *mut Engine = std::ptr::null_mut();
+        unsafe {
+            assert_eq!(fa_engine_create(4, 4096, &mut e), FA_OK);
+            let dev = std::ffi::CString::new("null").unwrap();
+            assert_eq!(fa_open(e, dev.as_ptr(), 48_000, 16, 16, 2), FA_OK);
+            let mut s = std::mem::zeroed::<FaStatus>();
+            assert_eq!(fa_get_status(e, &mut s), FA_OK);
+            let u = crate::backend::FA_UNKNOWN;
+            assert_eq!((s.raw_supported, s.raw_applied, s.sysfx_disabled, s.active_effects), (u, u, u, u));
+            assert_eq!(std::mem::size_of::<FaStatus>(), 160);
+            fa_engine_destroy(e);
+        }
+    }
 }

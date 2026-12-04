@@ -27,7 +27,8 @@
 extern "C" {
 #endif
 
-#define FA_ABI_VERSION 2
+#define FA_ABI_VERSION 3
+#define FA_UNKNOWN 0xFFFFFFFFu  /* ABI 3 processing fields: not observable */
 
 #define FA_OK                      0
 #define FA_NO_BUFFER               1  /* backpressure: every buffer is in flight */
@@ -79,6 +80,11 @@ typedef struct FaStatus {
     uint64_t audio_frames;            /* real audio frames delivered, all generations */
     uint64_t generation_audio_frames; /* real audio frames delivered for audio_generation: the position */
     uint64_t audio_generation;
+    /* ABI 3: what Windows granted about its own signal processing (0/1 or a count; FA_UNKNOWN) */
+    uint32_t raw_supported;   /* endpoint advertises raw mode */
+    uint32_t raw_applied;     /* stream opened with AUDCLNT_STREAMOPTIONS_RAW */
+    uint32_t sysfx_disabled;  /* "Disable all enhancements" set on the endpoint */
+    uint32_t active_effects;  /* effects Windows reports ON for this stream (Windows 11+) */
 } FaStatus;
 
 uint32_t fa_abi_version(void);
