@@ -1,0 +1,174 @@
+name: App
+
+# The Fidelis player (Phase 1+): shared JVM modules (FLAC decoder, output model, playback engine)
+# and the Android app. Tags v* publish a signed release APK next to the diagnostics build.
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: app-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+permissions:
+  contents: read
+
+env:
+  ANDROID_PLATFORM: "platforms;android-36"
+  ANDROID_BUILD_TOOLS: "36.0.0"
+
+jobs:
+  build:
+    name: Test, lint, build debug APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v6
+
+      - name: Install flac (reference encoder for decoder tests) and Android SDK packages
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q flac > /dev/null
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "$ANDROID_PLATFORM" "build-tools;$ANDROID_BUILD_TOOLS" > /dev/null
+
+      - name: Unit tests, lint, debug APK
+        run: ./gradlew --no-daemon test :android-app:lintDebug :android-app:assembleDebug
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: fidelis-player-debug-${{ github.sha }}
+          path: app/android-app/build/outputs/apk/debug/*.apk
+          retention-days: 14
+
+      - name: Upload test and lint reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: app-reports-${{ github.sha }}
+          path: |
+            app/*/build/reports/tests/
+            app/android-app/build/reports/lint-results-debug.*
+          retention-days: 14
+          if-no-files-found: ignore
+
+  release:
+    name: Sign and attach release APK
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Validate tag
+        id: version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          if [[ ! "$TAG" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Tag '$TAG' is not v<major>.<minor>.<patch>[-suffix]"; exit 1
+          fi
+          echo "name=${TAG#v}" >> "$GITHUB_OUTPUT"
+          if [[ "${BASH_REMATCH[1]}" == "0" || -n "${BASH_REMATCH[4]}" ]]; then
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v6
+
+      - name: Install Android SDK packages
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "$ANDROID_PLATFORM" "build-tools;$ANDROID_BUILD_TOOLS" > /dev/null
+
+      - name: Restore signing keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          missing=""
+          [ -z "$KEYSTORE_BASE64" ] && missing="$missing ANDROID_KEYSTORE_BASE64"
+          [ -z "$KEYSTORE_PASSWORD" ] && missing="$missing ANDROID_KEYSTORE_PASSWORD"
+          [ -z "$KEY_ALIAS" ] && missing="$missing ANDROID_KEY_ALIAS"
+          [ -z "$KEY_PASSWORD" ] && missing="$missing ANDROID_KEY_PASSWORD"
+          if [ -n "$missing" ]; then
+            echo "::error::Missing repository secrets:$missing. Refusing to publish an unsigned release (see docs/releasing.md)."
+            exit 1
+          fi
+          ks="$RUNNER_TEMP/fidelis-release.jks"
+          echo "$KEYSTORE_BASE64" | base64 --decode > "$ks"
+          echo "FIDELIS_KEYSTORE_PATH=$ks" >> "$GITHUB_ENV"
+
+      - name: Build signed release APK
+        env:
+          FIDELIS_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          FIDELIS_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          FIDELIS_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: >
+          ./gradlew --no-daemon :android-app:assembleRelease
+          -PappVersionName=${{ steps.version.outputs.name }}
+          -PappVersionCode=${{ github.run_number }}
+
+      - name: Verify signature and package
+        id: apk
+        env:
+          VERSION: ${{ steps.version.outputs.name }}
+        run: |
+          src=android-app/build/outputs/apk/release/android-app-release.apk
+          if [ ! -f "$src" ]; then
+            echo "::error::Signed release APK not found (was it built unsigned?)"; ls -R android-app/build/outputs/apk || true; exit 1
+          fi
+          bt="$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS"
+          "$bt/apksigner" verify --verbose --print-certs "$src"
+          "$bt/aapt2" dump badging "$src" | head -1
+          out="$RUNNER_TEMP/dist"; mkdir -p "$out"
+          name="fidelis-$VERSION.apk"
+          cp "$src" "$out/$name"
+          (cd "$out" && sha256sum "$name" > "$name.sha256")
+          echo "dir=$out" >> "$GITHUB_OUTPUT"
+
+      - name: Attach to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          DIR: ${{ steps.apk.outputs.dir }}
+          PRERELEASE: ${{ steps.version.outputs.prerelease }}
+        run: |
+          # The Android (diagnostics) workflow may create the release for this tag at the same time.
+          if ! gh release view "$TAG" > /dev/null 2>&1; then
+            flags=(--title "Fidelis $TAG" --generate-notes --verify-tag)
+            [ "$PRERELEASE" = "true" ] && flags+=(--prerelease)
+            gh release create "$TAG" "${flags[@]}" || sleep 10
+          fi
+          gh release upload "$TAG" "$DIR"/* --clobber
+
+      - name: Remove keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/fidelis-release.jks"

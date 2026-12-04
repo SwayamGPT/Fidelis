@@ -1,0 +1,34 @@
+# Fidelis app (production code)
+
+This is the production Gradle build. Phase 0 spikes stay in `android/`, `windows/`, `acquisition/` and `spotify/`; nothing here depends on them.
+
+| Module | Kind | What it does |
+|---|---|---|
+| `codec-flac` | Kotlin/JVM | Own FLAC decoder (RFC 9639): 4–24 bit, up to 8 ch, any rate. CRC-8/CRC-16 on every frame; STREAMINFO MD5 check after a full decode proves the decode is bit-exact. Seeking uses the SEEKTABLE or bisection. Pictures and Vorbis comments. |
+| `audio-api` | Kotlin/JVM | Output model shared by Android and Windows: `OutputPlanner` (choose BIT_PERFECT / BIT_PERFECT_PADDED / DSP / SHARED), `OutputAssessor` (verification level + reasons from evidence), audio_flinger and USB descriptor parsers. |
+| `core-playback` | Kotlin/JVM | `PlaybackEngine`: one engine thread and a command queue. Gapless when the format matches; drain and reopen when it changes; seek, repeat, skip broken files, re-plan the device on plug/unplug. `PcmPacker` places integer samples MSB-aligned with zero padding. |
+| `android-app` | Android | The player (replaces Poweramp). Bit-perfect USB output via `setPreferredMixerAttributes` with `MIXER_BEHAVIOR_BIT_PERFECT`, foreground media service, media session, focus (pauses, never ducks), FLAC library from MediaStore, Now Playing with the output badge. |
+
+## Audio honesty
+The badge says `BIT-PERFECT` only when the evidence reaches `FRAMEWORK_CONFIRMED` (audio_flinger shows a bit-perfect output thread at the source's rate and format on the USB device) with no problem found. Reading audio_flinger needs the DUMP permission, granted once from a computer:
+
+```bash
+adb shell pm grant com.fidelis.player android.permission.DUMP        # release build
+adb shell pm grant com.fidelis.player.debug android.permission.DUMP  # debug build
+```
+
+Without it the badge shows the requested mode and `requested only`, which is never a pass.
+
+Bit-perfect output bypasses Android's volume. Set the level on the DAC, or start low.
+
+## Build and test
+
+Requirements: JDK 17+, Android SDK (platform 36, build-tools 36) in `local.properties`, and the `flac` command (the decoder tests encode reference files with it).
+
+```bash
+cd app
+./gradlew test                              # decoder, output model, engine
+./gradlew :android-app:assembleDebug        # → android-app/build/outputs/apk/debug/android-app-debug.apk
+```
+
+CI (`.github/workflows/app.yml`) runs the same on every push and attaches a signed `fidelis-<version>.apk` to the GitHub Release on `v*` tags.

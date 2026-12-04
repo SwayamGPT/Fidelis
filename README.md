@@ -1,5 +1,6 @@
 # Fidelis
 
+[![App](https://github.com/SwayamGPT/Fidelis/actions/workflows/app.yml/badge.svg)](https://github.com/SwayamGPT/Fidelis/actions/workflows/app.yml)
 [![Android](https://github.com/SwayamGPT/Fidelis/actions/workflows/android.yml/badge.svg)](https://github.com/SwayamGPT/Fidelis/actions/workflows/android.yml)
 [![Acquisition](https://github.com/SwayamGPT/Fidelis/actions/workflows/acquisition.yml/badge.svg)](https://github.com/SwayamGPT/Fidelis/actions/workflows/acquisition.yml)
 [![Spotify Connect](https://github.com/SwayamGPT/Fidelis/actions/workflows/spotify.yml/badge.svg)](https://github.com/SwayamGPT/Fidelis/actions/workflows/spotify.yml)
@@ -9,9 +10,10 @@
 
 A local-first music platform for Android 14+ and Windows. Your own FLAC library plays bit-perfect through a USB DAC. Spotify is an optional remote-controlled fallback. A separate, user-started acquisition workflow (slskd) fills the library.
 
-The architecture is frozen; see [`docs/architecture.md`](docs/architecture.md). Current stage: **Phase 0, technical validation**. Spikes live apart from production code, so experiments never become accidental architecture.
+The architecture is frozen; see [`docs/architecture.md`](docs/architecture.md). Production code lives in [`app/`](app/README.md); Phase 0 spikes live apart from it, so experiments never become accidental architecture. Phase 0 software is complete (hardware runs pending); Phase 1, the Android player, is in `app/`.
 
 ```
+.github/workflows/app.yml       CI: production build (tests, lint, player APK); signed player APK on v* tags
 .github/workflows/android.yml   CI: tests + lint + debug APK on every push; signed GitHub Release on v* tags
 .github/workflows/windows.yml   CI: Rust engine tests/clippy, C ABI smoke, JNA tests on Linux + Windows, spike zip
 .github/workflows/acquisition.yml   CI: slskd spike tests (ranking, journal, C1 against a fake slskd)
@@ -20,6 +22,11 @@ docs/
   architecture.md           frozen architecture spec
   spotify-policy-review.md  D3: what Fidelis may do with Spotify (quoted, dated)
   releasing.md              signing secrets, cutting a release, verifying downloads
+app/                        production Gradle build (see app/README.md)
+  codec-flac/               own FLAC decoder with MD5-verified bit-exact output
+  audio-api/                output planning + verification model (shared Android/Windows)
+  core-playback/            playback engine: gapless, format changes, seek, device re-plan
+  android-app/              the Android player (bit-perfect USB output)
 android/                    Phase 0 Android spike (Gradle project)
   core-diag/                pure-Kotlin parsers + pass/fail verdict logic (JVM unit tests)
   audio-diagnostics/        diagnostics APK: DAC detection, direct AudioTrack bit-perfect tests, Media3 spike

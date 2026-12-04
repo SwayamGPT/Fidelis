@@ -186,9 +186,14 @@ jobs:
             echo "- Verify the download: \`sha256sum -c fidelis-diagnostics-*.apk.sha256\`"
             echo "- Install: \`adb install -r fidelis-diagnostics-*.apk\` (or open it on the phone)"
           } > "$notes"
-          flags=(--title "Fidelis $TAG" --notes-file "$notes" --generate-notes --verify-tag)
-          [ "$PRERELEASE" = "true" ] && flags+=(--prerelease)
-          gh release create "$TAG" "$DIR"/* "${flags[@]}"
+          # The App workflow may create the release for this tag at the same time.
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" "$DIR"/* --clobber
+          else
+            flags=(--title "Fidelis $TAG" --notes-file "$notes" --generate-notes --verify-tag)
+            [ "$PRERELEASE" = "true" ] && flags+=(--prerelease)
+            gh release create "$TAG" "$DIR"/* "${flags[@]}" || { sleep 10; gh release upload "$TAG" "$DIR"/* --clobber; }
+          fi
 
       - name: Remove keystore
         if: always()

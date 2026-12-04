@@ -1,0 +1,255 @@
+package com.fidelis.player.service
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.ServiceInfo
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import android.media.MediaMetadata
+import android.media.session.MediaSession
+import android.media.session.PlaybackState
+import android.os.Binder
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.IBinder
+import android.os.Looper
+import com.fidelis.audio.api.AudioOutputStatus
+import com.fidelis.audio.api.OutputPlan
+import com.fidelis.codec.flac.Md5Status
+import com.fidelis.player.MainActivity
+import com.fidelis.player.R
+import com.fidelis.player.audio.AndroidAudioOutput
+import com.fidelis.player.audio.MEDIA_ATTRS
+import com.fidelis.player.audio.OutputVerifier
+import com.fidelis.playback.PlayState
+import com.fidelis.playback.PlaybackEngine
+import com.fidelis.playback.PlaybackListener
+import com.fidelis.playback.QueueItem
+import com.fidelis.playback.RepeatMode
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+
+/** Everything the UI shows about playback. */
+data class PlayerUiState(
+    val queue: List<QueueItem> = emptyList(),
+    val index: Int = -1,
+    val state: PlayState = PlayState.IDLE,
+    val positionMs: Long = 0,
+    val durationMs: Long = 0,
+    val plan: OutputPlan? = null,
+    val output: AudioOutputStatus? = null,
+    /** Decode integrity of the current track (VERIFIED = MD5 matched after a full decode). */
+    val md5: Md5Status? = null,
+    val repeat: RepeatMode = RepeatMode.OFF,
+    val dumpGranted: Boolean = false,
+    val error: String? = null,
+)
+
+/**
+ * Foreground media service. Owns the [PlaybackEngine] (which owns decode + AudioTrack on its
+ * own thread), the media session (lock screen, headset buttons, Bluetooth controls), audio focus,
+ * and the output verifier.
+ */
+class PlayerService : Service() {
+    inner class LocalBinder : Binder() { val service get() = this@PlayerService }
+
+    private val _ui = MutableStateFlow(PlayerUiState())
+    val ui: StateFlow<PlayerUiState> = _ui.asStateFlow()
+
+    private lateinit var output: AndroidAudioOutput
+    private lateinit var verifier: OutputVerifier
+    private lateinit var engine: PlaybackEngine
+    private lateinit var session: MediaSession
+    private lateinit var am: AudioManager
+    private val main = Handler(Looper.getMainLooper())
+    private val verifyThread = HandlerThread("fidelis-verify").apply { start() }
+    private val verifyHandler by lazy { Handler(verifyThread.looper) }
+    private var focusRequest: AudioFocusRequest? = null
+    private var foreground = false
+
+    override fun onCreate() {
+        super.onCreate()
+        am = getSystemService(AudioManager::class.java)
+        output = AndroidAudioOutput(this)
+        verifier = OutputVerifier(this, output)
+        engine = PlaybackEngine(output, output, listener)
+        session = MediaSession(this, "Fidelis").apply {
+            setCallback(sessionCallback)
+            setSessionActivity(PendingIntent.getActivity(this@PlayerService, 0, Intent(this@PlayerService, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
+            isActive = true
+        }
+        am.registerAudioDeviceCallback(deviceCallback, main)
+        registerReceiver(noisyReceiver, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY), RECEIVER_NOT_EXPORTED)
+        getSystemService(NotificationManager::class.java).createNotificationChannel(
+            NotificationChannel(CHANNEL, "Playback", NotificationManager.IMPORTANCE_LOW))
+        _ui.update { it.copy(dumpGranted = verifier.dumpGranted()) }
+    }
+
+    override fun onBind(intent: Intent?): IBinder = LocalBinder()
+
+    override fun onDestroy() {
+        engine.close()
+        output.releasePreference()
+        session.release()
+        am.unregisterAudioDeviceCallback(deviceCallback)
+        unregisterReceiver(noisyReceiver)
+        abandonFocus()
+        verifyThread.quitSafely()
+        super.onDestroy()
+    }
+
+    // ---- commands from the UI ----------------------------------------------------------------
+    fun playQueue(items: List<QueueItem>, start: Int) {
+        if (!requestFocus()) return
+        _ui.update { it.copy(queue = items, index = start, error = null, md5 = null, output = null) }
+        engine.setQueue(items, start, play = true)
+    }
+    fun toggle() {
+        if (_ui.value.state == PlayState.PLAYING) engine.pause() else if (requestFocus()) engine.play()
+    }
+    fun pause() = engine.pause()
+    fun next() = engine.next()
+    fun previous() = engine.previous()
+    fun seekTo(ms: Long) = engine.seekTo(ms)
+    fun cycleRepeat() {
+        val r = RepeatMode.entries[(_ui.value.repeat.ordinal + 1) % RepeatMode.entries.size]
+        engine.setRepeat(r); _ui.update { it.copy(repeat = r) }
+    }
+    fun recheckOutput() = scheduleVerify(0)
+
+    // ---- engine events (engine thread) --------------------------------------------------------
+    private val listener = object : PlaybackListener {
+        override fun onState(state: PlayState) {
+            _ui.update { it.copy(state = state) }
+            main.post { updateSession(); updateForeground() }
+            if (state == PlayState.PLAYING) scheduleVerify(1500)
+        }
+        override fun onTrackChanged(index: Int, item: QueueItem, plan: OutputPlan) {
+            _ui.update { it.copy(index = index, plan = plan, output = null, md5 = null) }
+            main.post { updateSession(); updateForeground() }
+            scheduleVerify(1500)
+        }
+        override fun onPosition(index: Int, positionMs: Long, durationMs: Long) {
+            _ui.update { it.copy(positionMs = positionMs, durationMs = durationMs) }
+        }
+        override fun onTrackDecoded(index: Int, item: QueueItem, md5: Md5Status) {
+            _ui.update { if (it.index == index || it.index == -1) it.copy(md5 = md5) else it }
+        }
+        override fun onError(index: Int, item: QueueItem?, error: Throwable) {
+            _ui.update { it.copy(error = "${item?.title ?: "Track"}: ${error.message}") }
+        }
+    }
+
+    private fun scheduleVerify(delayMs: Long) {
+        verifyHandler.removeCallbacksAndMessages(null)
+        verifyHandler.postDelayed({
+            val plan = _ui.value.plan ?: return@postDelayed
+            if (_ui.value.state != PlayState.PLAYING) return@postDelayed
+            val status = verifier.assess(plan)
+            _ui.update { it.copy(output = status, dumpGranted = verifier.dumpGranted()) }
+            // Keep watching: routing or the mixer can change under us (other apps, unplug).
+            scheduleVerify(10_000)
+        }, delayMs)
+    }
+
+    // ---- focus, noisy, device changes --------------------------------------------------------
+    private fun requestFocus(): Boolean {
+        val req = focusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+            .setAudioAttributes(MEDIA_ATTRS)
+            .setOnAudioFocusChangeListener { change ->
+                // Never duck: lowering volume would alter the samples. Pause instead.
+                if (change == AudioManager.AUDIOFOCUS_LOSS || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT ||
+                    change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) engine.pause()
+            }
+            .setWillPauseWhenDucked(true)
+            .build().also { focusRequest = it }
+        return am.requestAudioFocus(req) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+    }
+    private fun abandonFocus() { focusRequest?.let { am.abandonAudioFocusRequest(it) } }
+
+    private val noisyReceiver = object : BroadcastReceiver() {
+        override fun onReceive(c: Context, i: Intent) { engine.pause() } // DAC/headphones unplugged
+    }
+
+    private val deviceCallback = object : AudioDeviceCallback() {
+        override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>) {
+            if (removed.any { it.type == AudioDeviceInfo.TYPE_USB_HEADSET || it.type == AudioDeviceInfo.TYPE_USB_DEVICE }) {
+                // Never fall through to the phone speaker at full digital level: pause, re-plan.
+                engine.pause(); engine.reopen()
+                _ui.update { it.copy(output = null) }
+            }
+        }
+        override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>) {
+            if (added.any { it.type == AudioDeviceInfo.TYPE_USB_HEADSET || it.type == AudioDeviceInfo.TYPE_USB_DEVICE }) {
+                // Re-negotiate for the new DAC at the current position; the user presses play.
+                if (_ui.value.index >= 0) { engine.pause(); engine.reopen() }
+            }
+        }
+    }
+
+    // ---- session + notification ---------------------------------------------------------------
+    private val sessionCallback = object : MediaSession.Callback() {
+        override fun onPlay() { if (requestFocus()) engine.play() }
+        override fun onPause() = engine.pause()
+        override fun onSkipToNext() = engine.next()
+        override fun onSkipToPrevious() = engine.previous()
+        override fun onSeekTo(pos: Long) = engine.seekTo(pos)
+        override fun onStop() = engine.stop()
+    }
+
+    private fun updateSession() {
+        val s = _ui.value
+        val item = s.queue.getOrNull(s.index)
+        session.setMetadata(MediaMetadata.Builder()
+            .putString(MediaMetadata.METADATA_KEY_TITLE, item?.title ?: "")
+            .putString(MediaMetadata.METADATA_KEY_ARTIST, item?.artist ?: "")
+            .putString(MediaMetadata.METADATA_KEY_ALBUM, item?.album ?: "")
+            .putLong(MediaMetadata.METADATA_KEY_DURATION, s.durationMs)
+            .build())
+        val st = when (s.state) { PlayState.PLAYING -> PlaybackState.STATE_PLAYING; PlayState.PAUSED -> PlaybackState.STATE_PAUSED; PlayState.ERROR -> PlaybackState.STATE_ERROR; else -> PlaybackState.STATE_STOPPED }
+        session.setPlaybackState(PlaybackState.Builder()
+            .setActions(PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or
+                PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS or PlaybackState.ACTION_SEEK_TO or PlaybackState.ACTION_STOP)
+            .setState(st, s.positionMs, if (s.state == PlayState.PLAYING) 1f else 0f)
+            .build())
+    }
+
+    private fun updateForeground() {
+        val s = _ui.value
+        val item = s.queue.getOrNull(s.index)
+        val playing = s.state == PlayState.PLAYING
+        val n = Notification.Builder(this, CHANNEL)
+            .setSmallIcon(R.drawable.ic_note)
+            .setContentTitle(item?.title ?: "Fidelis")
+            .setContentText(listOfNotNull(item?.artist, s.plan?.source?.toString()).joinToString(" · "))
+            .setContentIntent(session.controller.sessionActivity)
+            .setStyle(Notification.MediaStyle().setMediaSession(session.sessionToken))
+            .setOngoing(playing)
+            .build()
+        if (playing) {
+            startForegroundService(Intent(this, PlayerService::class.java))
+            startForeground(NOTIFICATION_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+            foreground = true
+        } else if (foreground) {
+            stopForeground(STOP_FOREGROUND_DETACH)
+            getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, n)
+            foreground = false
+        }
+    }
+
+    companion object {
+        private const val CHANNEL = "playback"
+        private const val NOTIFICATION_ID = 1
+    }
+}
