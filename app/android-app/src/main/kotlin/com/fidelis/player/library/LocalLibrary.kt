@@ -4,23 +4,17 @@ import android.content.ContentUris
 import android.content.Context
 import android.net.Uri
 import android.provider.MediaStore
+import app.cash.sqldelight.driver.android.AndroidSqliteDriver
 import com.fidelis.codec.flac.ByteSource
 import com.fidelis.codec.flac.ChannelSource
+import com.fidelis.library.Library
+import com.fidelis.library.LibraryEntry
+import com.fidelis.library.ScanReport
+import com.fidelis.library.db.AllReleases
+import com.fidelis.library.db.AllTracks
+import com.fidelis.library.db.LibraryDatabase
 import com.fidelis.playback.QueueItem
 import java.io.FileInputStream
-
-data class LocalTrack(
-    val id: Long,
-    val uri: Uri,
-    val title: String,
-    val artist: String,
-    val album: String,
-    val trackNumber: Int,
-    val durationMs: Long,
-    val relativePath: String,
-) {
-    fun toQueueItem(ctx: Context) = QueueItem(uri.toString(), title, artist, album) { openSource(ctx, uri) }
-}
 
 /** Opens a content:// URI as a random-access [ByteSource] (seekable FileChannel over the fd). */
 fun openSource(ctx: Context, uri: Uri): ByteSource {
@@ -29,42 +23,51 @@ fun openSource(ctx: Context, uri: Uri): ByteSource {
     return ChannelSource(fis.channel) { fis.close(); pfd.close() }
 }
 
+/** A FLAC file MediaStore knows about. The library key is its content URI. */
+private class MediaStoreEntry(private val ctx: Context, val uri: Uri, override val size: Long, override val modifiedAt: Long, override val displayName: String) : LibraryEntry {
+    override val path: String get() = uri.toString()
+    override fun open(): ByteSource = openSource(ctx, uri)
+}
+
+data class LibrarySnapshot(val tracks: List<AllTracks>, val releases: List<AllReleases>, val report: ScanReport?)
+
+fun AllTracks.toQueueItem(ctx: Context) =
+    QueueItem(path, title, artist_name, album ?: "") { openSource(ctx, Uri.parse(path)) }
+
 /**
- * Phase 1 library: every FLAC that Android's MediaStore knows about. Phase 2 replaces this with
- * the Fidelis library (own index, identities, the hub).
+ * The phone's library: Fidelis' own index (the shared library module) over the FLAC files
+ * MediaStore lists. Tags are read by Fidelis' decoder, not MediaStore, so identities, releases and
+ * formats match what the hub computes for the same files.
  */
 object LocalLibrary {
-    private val FLAC_MIMES = arrayOf("audio/flac", "audio/x-flac")
+    @Volatile private var lib: Library? = null
 
-    fun scan(ctx: Context): List<LocalTrack> {
+    fun get(ctx: Context): Library = lib ?: synchronized(this) {
+        lib ?: Library.open(AndroidSqliteDriver(LibraryDatabase.Schema, ctx.applicationContext, "library.db")).also { lib = it }
+    }
+
+    fun snapshot(ctx: Context, report: ScanReport? = null): LibrarySnapshot {
+        val q = get(ctx).db.catalogQueries
+        return LibrarySnapshot(q.allTracks().executeAsList(), q.allReleases().executeAsList(), report)
+    }
+
+    /** Incremental: only new or changed files are read. Removed files are dropped (phone storage is the truth here). */
+    fun scan(ctx: Context): LibrarySnapshot {
+        val report = get(ctx).scan(mediaStoreFlacs(ctx), removeMissing = true)
+        return snapshot(ctx, report)
+    }
+
+    private fun mediaStoreFlacs(ctx: Context): Sequence<LibraryEntry> {
         val coll = MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
-        val proj = arrayOf(
-            MediaStore.Audio.Media._ID, MediaStore.Audio.Media.TITLE, MediaStore.Audio.Media.ARTIST,
-            MediaStore.Audio.Media.ALBUM, MediaStore.Audio.Media.CD_TRACK_NUMBER, MediaStore.Audio.Media.TRACK,
-            MediaStore.Audio.Media.DURATION, MediaStore.Audio.Media.RELATIVE_PATH, MediaStore.Audio.Media.DISPLAY_NAME,
-        )
+        val proj = arrayOf(MediaStore.Audio.Media._ID, MediaStore.Audio.Media.SIZE, MediaStore.Audio.Media.DATE_MODIFIED, MediaStore.Audio.Media.DISPLAY_NAME)
         val sel = "${MediaStore.Audio.Media.MIME_TYPE} IN (?, ?) OR ${MediaStore.Audio.Media.DISPLAY_NAME} LIKE '%.flac'"
-        val out = mutableListOf<LocalTrack>()
-        ctx.contentResolver.query(coll, proj, sel, FLAC_MIMES, null)?.use { c ->
-            val iId = c.getColumnIndexOrThrow(proj[0]); val iTitle = c.getColumnIndexOrThrow(proj[1])
-            val iArtist = c.getColumnIndexOrThrow(proj[2]); val iAlbum = c.getColumnIndexOrThrow(proj[3])
-            val iTrack = c.getColumnIndexOrThrow(proj[5]); val iDur = c.getColumnIndexOrThrow(proj[6])
-            val iPath = c.getColumnIndexOrThrow(proj[7]); val iName = c.getColumnIndexOrThrow(proj[8])
+        val out = mutableListOf<LibraryEntry>()
+        ctx.contentResolver.query(coll, proj, sel, arrayOf("audio/flac", "audio/x-flac"), null)?.use { c ->
             while (c.moveToNext()) {
-                val id = c.getLong(iId)
-                val name = c.getString(iName) ?: ""
-                out += LocalTrack(
-                    id = id,
-                    uri = ContentUris.withAppendedId(coll, id),
-                    title = c.getString(iTitle)?.takeIf { it.isNotBlank() } ?: name.substringBeforeLast('.'),
-                    artist = c.getString(iArtist)?.takeUnless { it == MediaStore.UNKNOWN_STRING } ?: "Unknown artist",
-                    album = c.getString(iAlbum) ?: "",
-                    trackNumber = c.getInt(iTrack) % 1000, // MediaStore encodes disc*1000 + track
-                    durationMs = c.getLong(iDur),
-                    relativePath = c.getString(iPath) ?: "",
-                )
+                val id = c.getLong(0)
+                out += MediaStoreEntry(ctx, ContentUris.withAppendedId(coll, id), c.getLong(1), c.getLong(2) * 1000, c.getString(3) ?: "track.flac")
             }
         }
-        return out.sortedWith(compareBy({ it.artist.lowercase() }, { it.album.lowercase() }, { it.trackNumber }, { it.title.lowercase() }))
+        return out.asSequence()
     }
 }

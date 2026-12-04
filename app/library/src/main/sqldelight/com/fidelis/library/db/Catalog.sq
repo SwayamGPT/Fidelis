@@ -1,0 +1,172 @@
+-- Recording → MasteringVariant → AudioFile (docs/architecture.md, Data model).
+-- A Recording is the performance; a MasteringVariant is a master or remaster of it; an AudioFile is
+-- one encoding of a variant. Rate and bit depth belong to files only.
+
+CREATE TABLE artists (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    sort_name TEXT NOT NULL,
+    name_key TEXT NOT NULL,             -- normalized for matching
+    mbid TEXT UNIQUE
+);
+CREATE INDEX artists_name_key ON artists(name_key);
+
+CREATE TABLE recordings (
+    id INTEGER PRIMARY KEY,
+    artist_id INTEGER NOT NULL REFERENCES artists(id),
+    title TEXT NOT NULL,
+    title_key TEXT NOT NULL,
+    duration_ms INTEGER,
+    kind TEXT NOT NULL DEFAULT 'STUDIO', -- STUDIO | LIVE | ACOUSTIC | ALTERNATE | REMIX | DEMO
+    mbid TEXT UNIQUE,
+    isrc TEXT
+);
+CREATE INDEX recordings_match ON recordings(artist_id, title_key);
+CREATE INDEX recordings_isrc ON recordings(isrc);
+
+CREATE TABLE mastering_variants (
+    id INTEGER PRIMARY KEY,
+    recording_id INTEGER NOT NULL REFERENCES recordings(id) ON DELETE CASCADE,
+    label TEXT NOT NULL,                -- 'original', 'remaster 2011', ...
+    year INTEGER,
+    UNIQUE (recording_id, label)
+);
+
+CREATE TABLE releases (
+    id INTEGER PRIMARY KEY,
+    artist_id INTEGER NOT NULL REFERENCES artists(id),
+    title TEXT NOT NULL,
+    title_key TEXT NOT NULL,
+    year INTEGER,
+    mbid TEXT UNIQUE
+);
+CREATE INDEX releases_match ON releases(artist_id, title_key);
+
+CREATE TABLE release_tracks (
+    id INTEGER PRIMARY KEY,
+    release_id INTEGER NOT NULL REFERENCES releases(id) ON DELETE CASCADE,
+    disc INTEGER NOT NULL DEFAULT 1,
+    position INTEGER NOT NULL,
+    recording_id INTEGER NOT NULL REFERENCES recordings(id),
+    -- Linked to a variant only on strong evidence; otherwise UNRESOLVED.
+    variant_id INTEGER REFERENCES mastering_variants(id),
+    resolution TEXT NOT NULL DEFAULT 'UNRESOLVED',
+    UNIQUE (release_id, disc, position)
+);
+
+-- Evidence for identities: each row is one piece (type, value, source) with its confidence.
+CREATE TABLE track_identifiers (
+    id INTEGER PRIMARY KEY,
+    recording_id INTEGER NOT NULL REFERENCES recordings(id) ON DELETE CASCADE,
+    type TEXT NOT NULL,                 -- MBID | ISRC | ACOUSTID | TAG_MATCH | MANUAL
+    value TEXT NOT NULL,
+    source TEXT NOT NULL,               -- file tag, musicbrainz, user, ...
+    confidence REAL NOT NULL,
+    manually_confirmed INTEGER NOT NULL DEFAULT 0,
+    UNIQUE (recording_id, type, value)
+);
+
+-- Artists -----------------------------------------------------------------------------------
+artistByMbid:
+SELECT * FROM artists WHERE mbid = ?;
+artistByKey:
+SELECT * FROM artists WHERE name_key = ? ORDER BY id LIMIT 1;
+insertArtist:
+INSERT INTO artists(name, sort_name, name_key, mbid) VALUES (?, ?, ?, ?);
+setArtistMbid:
+UPDATE artists SET mbid = ? WHERE id = ? AND mbid IS NULL;
+allArtists:
+SELECT a.*, (SELECT count(*) FROM recordings r WHERE r.artist_id = a.id) AS recordings
+FROM artists a ORDER BY a.sort_name COLLATE NOCASE;
+
+-- Recordings --------------------------------------------------------------------------------
+recordingById:
+SELECT * FROM recordings WHERE id = ?;
+recordingByMbid:
+SELECT * FROM recordings WHERE mbid = ?;
+recordingsByIsrc:
+SELECT * FROM recordings WHERE isrc = ?;
+recordingsByArtistTitle:
+SELECT * FROM recordings WHERE artist_id = ? AND title_key = ?;
+insertRecording:
+INSERT INTO recordings(artist_id, title, title_key, duration_ms, kind, mbid, isrc) VALUES (?, ?, ?, ?, ?, ?, ?);
+fillRecordingIds:
+UPDATE recordings SET mbid = coalesce(mbid, ?), isrc = coalesce(isrc, ?), duration_ms = coalesce(duration_ms, ?) WHERE id = ?;
+deleteOrphanRecordings:
+DELETE FROM recordings WHERE id NOT IN (SELECT recording_id FROM release_tracks)
+  AND id NOT IN (SELECT recording_id FROM mastering_variants v JOIN audio_files f ON f.variant_id = v.id)
+  AND id NOT IN (SELECT recording_id FROM playlist_entries)
+  AND id NOT IN (SELECT recording_id FROM track_identifiers WHERE manually_confirmed = 1);
+
+-- Variants ----------------------------------------------------------------------------------
+variantFor:
+SELECT * FROM mastering_variants WHERE recording_id = ? AND label = ?;
+insertVariant:
+INSERT INTO mastering_variants(recording_id, label, year) VALUES (?, ?, ?);
+variantsOf:
+SELECT * FROM mastering_variants WHERE recording_id = ? ORDER BY id;
+
+-- Releases ----------------------------------------------------------------------------------
+releaseByMbid:
+SELECT * FROM releases WHERE mbid = ?;
+releaseByKey:
+SELECT * FROM releases WHERE artist_id = ? AND title_key = ? ORDER BY id LIMIT 1;
+insertRelease:
+INSERT INTO releases(artist_id, title, title_key, year, mbid) VALUES (?, ?, ?, ?, ?);
+releasesOfArtist:
+SELECT * FROM releases WHERE artist_id = ? ORDER BY year, title COLLATE NOCASE;
+allReleases:
+SELECT r.*, a.name AS artist_name FROM releases r JOIN artists a ON a.id = r.artist_id
+ORDER BY a.sort_name COLLATE NOCASE, r.year, r.title COLLATE NOCASE;
+
+releaseTrackAt:
+SELECT * FROM release_tracks WHERE release_id = ? AND disc = ? AND position = ?;
+insertReleaseTrack:
+INSERT INTO release_tracks(release_id, disc, position, recording_id, variant_id, resolution) VALUES (?, ?, ?, ?, ?, ?);
+updateReleaseTrack:
+UPDATE release_tracks SET recording_id = ?, variant_id = ?, resolution = ? WHERE id = ?;
+deleteEmptyReleases:
+DELETE FROM releases WHERE id NOT IN (SELECT release_id FROM release_tracks);
+deleteEmptyArtists:
+DELETE FROM artists WHERE id NOT IN (SELECT artist_id FROM recordings) AND id NOT IN (SELECT artist_id FROM releases);
+
+-- Tracks as the UI and resolver see them: one row per release track with its best file.
+tracksOfRelease:
+SELECT rt.id AS release_track_id, rt.disc, rt.position, rt.resolution,
+       rec.id AS recording_id, rec.title, rec.duration_ms, a.name AS artist_name,
+       f.id AS file_id, f.path, f.sample_rate, f.bits_per_sample, f.channels, f.scan_state
+FROM release_tracks rt
+JOIN recordings rec ON rec.id = rt.recording_id
+JOIN artists a ON a.id = rec.artist_id
+LEFT JOIN audio_files f ON f.id = (
+    SELECT f2.id FROM audio_files f2 WHERE f2.release_track_id = rt.id AND f2.scan_state = 'OK'
+    ORDER BY f2.bits_per_sample DESC, f2.sample_rate DESC, f2.id LIMIT 1)
+WHERE rt.release_id = ?
+ORDER BY rt.disc, rt.position;
+
+-- Identifiers -------------------------------------------------------------------------------
+upsertIdentifier:
+INSERT INTO track_identifiers(recording_id, type, value, source, confidence, manually_confirmed)
+VALUES (?, ?, ?, ?, ?, ?)
+ON CONFLICT (recording_id, type, value) DO UPDATE SET
+  confidence = max(confidence, excluded.confidence),
+  manually_confirmed = max(manually_confirmed, excluded.manually_confirmed);
+identifiersOf:
+SELECT * FROM track_identifiers WHERE recording_id = ? ORDER BY confidence DESC;
+
+lastInsertId:
+SELECT last_insert_rowid();
+
+-- Every playable local file with its catalog context, in library order.
+allTracks:
+SELECT f.id AS file_id, f.path, rec.id AS recording_id, rec.title, a.name AS artist_name,
+       rel.id AS release_id, rel.title AS album, rt.disc, rt.position,
+       f.sample_rate, f.bits_per_sample, f.total_samples
+FROM audio_files f
+JOIN mastering_variants v ON v.id = f.variant_id
+JOIN recordings rec ON rec.id = v.recording_id
+JOIN artists a ON a.id = rec.artist_id
+LEFT JOIN release_tracks rt ON rt.id = f.release_track_id
+LEFT JOIN releases rel ON rel.id = rt.release_id
+WHERE f.scan_state = 'OK'
+ORDER BY a.sort_name COLLATE NOCASE, rel.year, rel.title COLLATE NOCASE, rt.disc, rt.position, rec.title COLLATE NOCASE;

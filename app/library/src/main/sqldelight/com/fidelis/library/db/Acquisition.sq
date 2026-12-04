@@ -1,0 +1,50 @@
+-- Acquisition (Phase 4) state lives in the same DB so imports and the catalog commit together.
+CREATE TABLE downloads (
+    id TEXT PRIMARY KEY,                -- stable import id
+    state TEXT NOT NULL,                -- Searching | CandidatesFound | AwaitingSelection | Downloading | Verifying | MetadataMatching | Importing | Available | NotFound | Rejected | Failed
+    artist TEXT NOT NULL,
+    title TEXT NOT NULL,
+    album TEXT,
+    mb_recording_id TEXT,
+    duration_ms INTEGER,
+    candidate TEXT,                     -- JSON of the chosen candidate
+    destination TEXT,
+    error TEXT,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    next_attempt_at INTEGER,
+    requested_by TEXT NOT NULL,         -- device id
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+CREATE INDEX downloads_state ON downloads(state);
+
+CREATE TABLE import_journal (
+    import_id TEXT NOT NULL REFERENCES downloads(id) ON DELETE CASCADE,
+    step TEXT NOT NULL,                 -- downloaded | verified | metadata | promoted | committed | complete
+    at INTEGER NOT NULL,
+    detail TEXT,
+    PRIMARY KEY (import_id, step)
+);
+
+insertDownload:
+INSERT INTO downloads(id, state, artist, title, album, mb_recording_id, duration_ms, requested_by, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+downloadById:
+SELECT * FROM downloads WHERE id = ?;
+allDownloads:
+SELECT * FROM downloads ORDER BY created_at DESC;
+downloadsInState:
+SELECT * FROM downloads WHERE state = ? ORDER BY created_at;
+setDownloadState:
+UPDATE downloads SET state = ?, error = ?, updated_at = ? WHERE id = ?;
+setDownloadCandidate:
+UPDATE downloads SET candidate = ?, destination = ?, updated_at = ? WHERE id = ?;
+scheduleRetry:
+UPDATE downloads SET state = 'Searching', attempts = attempts + 1, next_attempt_at = ?, error = ?, updated_at = ? WHERE id = ?;
+deleteDownload:
+DELETE FROM downloads WHERE id = ?;
+
+journal:
+INSERT OR REPLACE INTO import_journal(import_id, step, at, detail) VALUES (?, ?, ?, ?);
+journalOf:
+SELECT * FROM import_journal WHERE import_id = ? ORDER BY at;

@@ -12,14 +12,14 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.mutableStateOf
 import com.fidelis.player.library.LocalLibrary
-import com.fidelis.player.library.LocalTrack
+import com.fidelis.player.library.LibrarySnapshot
 import com.fidelis.player.service.PlayerService
 import com.fidelis.player.ui.FidelisApp
 import kotlin.concurrent.thread
 
 class MainActivity : ComponentActivity() {
     private val service = mutableStateOf<PlayerService?>(null)
-    private val tracks = mutableStateOf<List<LocalTrack>?>(null)
+    private val library = mutableStateOf<LibrarySnapshot?>(null)
     private val permissionDenied = mutableStateOf(false)
 
     private val conn = object : ServiceConnection {
@@ -39,7 +39,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             FidelisApp(
                 service = service.value,
-                tracks = tracks.value,
+                library = library.value,
                 permissionDenied = permissionDenied.value,
                 onRescan = ::scan,
             )
@@ -48,7 +48,11 @@ class MainActivity : ComponentActivity() {
 
     private fun scan() {
         permissionDenied.value = false
-        thread(name = "library-scan") { tracks.value = LocalLibrary.scan(applicationContext) }
+        thread(name = "library-scan") {
+            // Show what is indexed at once, then rescan changes.
+            if (library.value == null) library.value = LocalLibrary.snapshot(applicationContext).takeIf { it.tracks.isNotEmpty() }
+            library.value = LocalLibrary.scan(applicationContext)
+        }
     }
 
     override fun onDestroy() {

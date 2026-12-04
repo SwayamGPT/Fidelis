@@ -1,0 +1,55 @@
+-- Change log for device sync: every catalog/file/playlist change gets a sequence number.
+-- Clients pull GET /sync/changes?cursor=N; cursors older than the retained window get 410.
+CREATE TABLE library_changes (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    entity TEXT NOT NULL,               -- artist | recording | release | release_track | file | playlist
+    entity_id INTEGER NOT NULL,
+    op TEXT NOT NULL,                   -- upsert | delete
+    at INTEGER NOT NULL DEFAULT (CAST(strftime('%s','now') AS INTEGER) * 1000)
+);
+
+CREATE TABLE device_sync (
+    device_id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    cursor INTEGER NOT NULL DEFAULT 0,
+    last_seen_at INTEGER,
+    pinned TEXT NOT NULL DEFAULT '[]'   -- JSON array of recording ids kept on the device
+);
+
+CREATE TRIGGER artists_ai AFTER INSERT ON artists BEGIN INSERT INTO library_changes(entity, entity_id, op) VALUES ('artist', new.id, 'upsert'); END;
+CREATE TRIGGER artists_au AFTER UPDATE ON artists BEGIN INSERT INTO library_changes(entity, entity_id, op) VALUES ('artist', new.id, 'upsert'); END;
+CREATE TRIGGER artists_ad AFTER DELETE ON artists BEGIN INSERT INTO library_changes(entity, entity_id, op) VALUES ('artist', old.id, 'delete'); END;
+CREATE TRIGGER recordings_ai AFTER INSERT ON recordings BEGIN INSERT INTO library_changes(entity, entity_id, op) VALUES ('recording', new.id, 'upsert'); END;
+CREATE TRIGGER recordings_au AFTER UPDATE ON recordings BEGIN INSERT INTO library_changes(entity, entity_id, op) VALUES ('recording', new.id, 'upsert'); END;
+CREATE TRIGGER recordings_ad AFTER DELETE ON recordings BEGIN INSERT INTO library_changes(entity, entity_id, op) VALUES ('recording', old.id, 'delete'); END;
+CREATE TRIGGER releases_ai AFTER INSERT ON releases BEGIN INSERT INTO library_changes(entity, entity_id, op) VALUES ('release', new.id, 'upsert'); END;
+CREATE TRIGGER releases_au AFTER UPDATE ON releases BEGIN INSERT INTO library_changes(entity, entity_id, op) VALUES ('release', new.id, 'upsert'); END;
+CREATE TRIGGER releases_ad AFTER DELETE ON releases BEGIN INSERT INTO library_changes(entity, entity_id, op) VALUES ('release', old.id, 'delete'); END;
+CREATE TRIGGER release_tracks_ai AFTER INSERT ON release_tracks BEGIN INSERT INTO library_changes(entity, entity_id, op) VALUES ('release_track', new.id, 'upsert'); END;
+CREATE TRIGGER release_tracks_au AFTER UPDATE ON release_tracks BEGIN INSERT INTO library_changes(entity, entity_id, op) VALUES ('release_track', new.id, 'upsert'); END;
+CREATE TRIGGER release_tracks_ad AFTER DELETE ON release_tracks BEGIN INSERT INTO library_changes(entity, entity_id, op) VALUES ('release_track', old.id, 'delete'); END;
+CREATE TRIGGER audio_files_ai AFTER INSERT ON audio_files BEGIN INSERT INTO library_changes(entity, entity_id, op) VALUES ('file', new.id, 'upsert'); END;
+CREATE TRIGGER audio_files_au AFTER UPDATE ON audio_files BEGIN INSERT INTO library_changes(entity, entity_id, op) VALUES ('file', new.id, 'upsert'); END;
+CREATE TRIGGER audio_files_ad AFTER DELETE ON audio_files BEGIN INSERT INTO library_changes(entity, entity_id, op) VALUES ('file', old.id, 'delete'); END;
+CREATE TRIGGER playlists_ai AFTER INSERT ON playlists BEGIN INSERT INTO library_changes(entity, entity_id, op) VALUES ('playlist', new.id, 'upsert'); END;
+CREATE TRIGGER playlists_au AFTER UPDATE ON playlists BEGIN INSERT INTO library_changes(entity, entity_id, op) VALUES ('playlist', new.id, 'upsert'); END;
+CREATE TRIGGER playlists_ad AFTER DELETE ON playlists BEGIN INSERT INTO library_changes(entity, entity_id, op) VALUES ('playlist', old.id, 'delete'); END;
+
+changesSince:
+SELECT * FROM library_changes WHERE seq > ? ORDER BY seq LIMIT ?;
+oldestRetained:
+SELECT min(seq) AS seq FROM library_changes;
+latestSeq:
+SELECT coalesce(max(seq), 0) AS seq FROM library_changes;
+pruneChanges:
+DELETE FROM library_changes WHERE seq < ?;
+
+upsertDevice:
+INSERT INTO device_sync(device_id, name, last_seen_at) VALUES (?, ?, ?)
+ON CONFLICT (device_id) DO UPDATE SET name = excluded.name, last_seen_at = excluded.last_seen_at;
+setDeviceCursor:
+UPDATE device_sync SET cursor = ?, last_seen_at = ? WHERE device_id = ?;
+setPinned:
+UPDATE device_sync SET pinned = ? WHERE device_id = ?;
+device:
+SELECT * FROM device_sync WHERE device_id = ?;

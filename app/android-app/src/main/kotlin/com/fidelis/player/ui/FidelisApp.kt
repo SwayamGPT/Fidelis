@@ -43,22 +43,27 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.fidelis.audio.api.AudioOutputStatus
 import com.fidelis.codec.flac.Md5Status
-import com.fidelis.player.library.LocalTrack
+import com.fidelis.library.db.AllReleases
+import com.fidelis.library.db.AllTracks
+import com.fidelis.player.library.LibrarySnapshot
+import com.fidelis.player.library.toQueueItem
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.lazy.items
 import com.fidelis.player.service.PlayerService
 import com.fidelis.player.service.PlayerUiState
 import com.fidelis.playback.PlayState
 
 @Composable
-fun FidelisApp(service: PlayerService?, tracks: List<LocalTrack>?, permissionDenied: Boolean, onRescan: () -> Unit) {
+fun FidelisApp(service: PlayerService?, library: LibrarySnapshot?, permissionDenied: Boolean, onRescan: () -> Unit) {
     val dark = isSystemInDarkTheme()
     MaterialTheme(colorScheme = if (dark) darkColorScheme() else lightColorScheme()) {
         Surface(Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize().safeDrawingPadding()) {
                 val ui by (service?.ui ?: remember { kotlinx.coroutines.flow.MutableStateFlow(PlayerUiState()) }).collectAsState()
                 Box(Modifier.weight(1f)) {
-                    Library(tracks, permissionDenied, onRescan, ui.queue.getOrNull(ui.index)?.id) { list, i ->
-                        val ctx = service ?: return@Library
-                        ctx.playQueue(list.map { it.toQueueItem(ctx) }, i)
+                    Library(library, permissionDenied, onRescan, ui.queue.getOrNull(ui.index)?.id) { list, i ->
+                        val svc = service ?: return@Library
+                        svc.playQueue(list.map { it.toQueueItem(svc) }, i)
                     }
                 }
                 if (service != null && ui.index >= 0) NowPlaying(ui, service)
@@ -67,35 +72,86 @@ fun FidelisApp(service: PlayerService?, tracks: List<LocalTrack>?, permissionDen
     }
 }
 
+private enum class Tab { ALBUMS, TRACKS }
+
 @Composable
-private fun Library(tracks: List<LocalTrack>?, denied: Boolean, onRescan: () -> Unit, playingId: String?, onPlay: (List<LocalTrack>, Int) -> Unit) {
+private fun Library(library: LibrarySnapshot?, denied: Boolean, onRescan: () -> Unit, playingId: String?, onPlay: (List<AllTracks>, Int) -> Unit) {
     var query by remember { mutableStateOf("") }
+    var tab by remember { mutableStateOf(Tab.ALBUMS) }
+    var album by remember { mutableStateOf<AllReleases?>(null) }
+    BackHandler(enabled = album != null) { album = null }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(16.dp, 12.dp, 8.dp, 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Fidelis", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
             TextButton(onClick = onRescan) { Text("Rescan") }
         }
+        val tracks = library?.tracks
         when {
             denied -> Message("Fidelis needs access to your music files to play them.", "Allow", onRescan)
-            tracks == null -> Message("Scanning your FLAC library…")
+            tracks == null -> Message("Indexing your FLAC library…")
             tracks.isEmpty() -> Message("No FLAC files found. Copy music to the phone (for example Music/), then rescan.", "Rescan", onRescan)
-            else -> {
-                OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp), placeholder = { Text("Search ${tracks.size} tracks") }, singleLine = true)
-                val shown = remember(tracks, query) {
-                    if (query.isBlank()) tracks else query.lowercase().let { q -> tracks.filter { q in it.title.lowercase() || q in it.artist.lowercase() || q in it.album.lowercase() } }
+            album != null -> {
+                val a = album!!
+                val albumTracks = remember(tracks, a.id) { tracks.filter { it.release_id == a.id } }
+                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = { album = null }) { Text("‹ Albums") }
                 }
-                LazyColumn(Modifier.fillMaxSize().padding(top = 8.dp)) {
-                    itemsIndexed(shown, key = { _, t -> t.id }) { i, t ->
-                        val playing = t.uri.toString() == playingId
-                        Column(Modifier.fillMaxWidth().clickable { onPlay(shown, i) }.padding(16.dp, 10.dp)) {
-                            Text(t.title, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                fontWeight = if (playing) FontWeight.Bold else FontWeight.Normal,
-                                color = if (playing) MaterialTheme.colorScheme.primary else Color.Unspecified)
-                            Text(listOf(t.artist, t.album).filter { it.isNotBlank() }.joinToString(" · "), maxLines = 1,
-                                overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(a.title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 16.dp))
+                Text(listOfNotNull(a.artist_name, a.year?.toString()).joinToString(" · "), style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp))
+                TrackList(albumTracks, playingId, numbered = true, onPlay)
+            }
+            else -> {
+                Row(Modifier.padding(horizontal = 8.dp)) {
+                    Tab.entries.forEach { t ->
+                        TextButton(onClick = { tab = t }) {
+                            Text(t.name.lowercase().replaceFirstChar { it.uppercase() }, fontWeight = if (tab == t) FontWeight.Bold else FontWeight.Normal)
                         }
                     }
                 }
+                OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    placeholder = { Text(if (tab == Tab.TRACKS) "Search ${tracks.size} tracks" else "Search ${library.releases.size} albums") }, singleLine = true)
+                val q = query.trim().lowercase()
+                if (tab == Tab.TRACKS) {
+                    val shown = remember(tracks, q) {
+                        if (q.isEmpty()) tracks else tracks.filter { q in it.title.lowercase() || q in it.artist_name.lowercase() || q in (it.album ?: "").lowercase() }
+                    }
+                    TrackList(shown, playingId, numbered = false, onPlay)
+                } else {
+                    val shown = remember(library.releases, q) {
+                        if (q.isEmpty()) library.releases else library.releases.filter { q in it.title.lowercase() || q in it.artist_name.lowercase() }
+                    }
+                    LazyColumn(Modifier.fillMaxSize().padding(top = 8.dp)) {
+                        items(shown, key = { it.id }) { r ->
+                            Column(Modifier.fillMaxWidth().clickable { album = r }.padding(16.dp, 10.dp)) {
+                                Text(r.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(listOfNotNull(r.artist_name, r.year?.toString()).joinToString(" · "), maxLines = 1,
+                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TrackList(tracks: List<AllTracks>, playingId: String?, numbered: Boolean, onPlay: (List<AllTracks>, Int) -> Unit) {
+    LazyColumn(Modifier.fillMaxSize().padding(top = 8.dp)) {
+        itemsIndexed(tracks, key = { _, t -> t.file_id }) { i, t ->
+            val playing = t.path == playingId
+            Row(Modifier.fillMaxWidth().clickable { onPlay(tracks, i) }.padding(16.dp, 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (numbered) Text(t.position?.toString() ?: "", style = MaterialTheme.typography.bodySmall, modifier = Modifier.width(28.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(t.title, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        fontWeight = if (playing) FontWeight.Bold else FontWeight.Normal,
+                        color = if (playing) MaterialTheme.colorScheme.primary else Color.Unspecified)
+                    Text(listOfNotNull(t.artist_name, t.album?.takeIf { !numbered }).joinToString(" · "), maxLines = 1,
+                        overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Text("${t.bits_per_sample}/${"%.1f".format(t.sample_rate / 1000.0).removeSuffix(".0")}",
+                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }

@@ -1,0 +1,54 @@
+CREATE TABLE playlists (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+
+-- Entries point at recordings, never files: the resolver picks the copy at play time.
+CREATE TABLE playlist_entries (
+    playlist_id INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL,
+    recording_id INTEGER NOT NULL REFERENCES recordings(id),
+    added_at INTEGER NOT NULL,
+    PRIMARY KEY (playlist_id, position)
+);
+
+CREATE TABLE playback_history (
+    id INTEGER PRIMARY KEY,
+    recording_id INTEGER NOT NULL REFERENCES recordings(id) ON DELETE CASCADE,
+    file_id INTEGER REFERENCES audio_files(id) ON DELETE SET NULL,
+    device TEXT NOT NULL,
+    played_at INTEGER NOT NULL,
+    ms_played INTEGER NOT NULL,
+    output_mode TEXT                    -- BIT_PERFECT, DSP, ... as reported then
+);
+CREATE INDEX playback_history_time ON playback_history(played_at);
+
+insertPlaylist:
+INSERT INTO playlists(name, created_at, updated_at) VALUES (?, ?, ?);
+renamePlaylist:
+UPDATE playlists SET name = ?, updated_at = ? WHERE id = ?;
+touchPlaylist:
+UPDATE playlists SET updated_at = ? WHERE id = ?;
+deletePlaylist:
+DELETE FROM playlists WHERE id = ?;
+allPlaylists:
+SELECT p.*, (SELECT count(*) FROM playlist_entries e WHERE e.playlist_id = p.id) AS entries FROM playlists p ORDER BY name COLLATE NOCASE;
+entriesOf:
+SELECT e.position, r.id AS recording_id, r.title, a.name AS artist_name, r.duration_ms
+FROM playlist_entries e JOIN recordings r ON r.id = e.recording_id JOIN artists a ON a.id = r.artist_id
+WHERE e.playlist_id = ? ORDER BY e.position;
+maxPosition:
+SELECT max(position) AS pos FROM playlist_entries WHERE playlist_id = ?;
+insertEntry:
+INSERT INTO playlist_entries(playlist_id, position, recording_id, added_at) VALUES (?, ?, ?, ?);
+deleteEntries:
+DELETE FROM playlist_entries WHERE playlist_id = ?;
+
+recordPlay:
+INSERT INTO playback_history(recording_id, file_id, device, played_at, ms_played, output_mode) VALUES (?, ?, ?, ?, ?, ?);
+recentPlays:
+SELECT h.*, r.title, a.name AS artist_name FROM playback_history h
+JOIN recordings r ON r.id = h.recording_id JOIN artists a ON a.id = r.artist_id
+ORDER BY h.played_at DESC LIMIT ?;

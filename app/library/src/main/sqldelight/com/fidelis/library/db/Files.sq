@@ -1,0 +1,76 @@
+-- One row per physical audio file. Rate/bits/channels are file facts.
+CREATE TABLE audio_files (
+    id INTEGER PRIMARY KEY,
+    path TEXT NOT NULL UNIQUE,          -- canonical path (hub) or content URI (Android)
+    variant_id INTEGER REFERENCES mastering_variants(id),
+    release_track_id INTEGER REFERENCES release_tracks(id),
+    file_size INTEGER NOT NULL,
+    modified_at INTEGER NOT NULL,
+    sample_rate INTEGER NOT NULL,
+    bits_per_sample INTEGER NOT NULL,
+    channels INTEGER NOT NULL,
+    total_samples INTEGER NOT NULL,
+    streaminfo_md5 TEXT,                -- hex; NULL when the encoder left it unset
+    content_sha256 TEXT,                -- whole-file hash, for sync transfers
+    scan_state TEXT NOT NULL,           -- OK | MISSING | CORRUPT | UNREADABLE
+    last_verified_at INTEGER,
+    audio_fingerprint TEXT,             -- similarity evidence only, never identity on its own
+    metadata_source TEXT NOT NULL,      -- TAGS | MUSICBRAINZ | MANUAL | FILENAME
+    -- AudioVerification: three separate facts, never merged into one "verified" flag.
+    container_valid INTEGER,            -- NULL = not checked; 1 = full decode + MD5/CRC ok
+    identity_confidence REAL NOT NULL DEFAULT 0,
+    suspicious_transcode TEXT,          -- NULL = not analysed; NONE | PADDED_BITS | ...
+    source_authenticity TEXT NOT NULL DEFAULT 'UNKNOWN', -- UNKNOWN | CLAIMED_LOSSLESS | VERIFIED_FROM_TRUSTED_SOURCE
+    added_at INTEGER NOT NULL
+);
+CREATE INDEX audio_files_variant ON audio_files(variant_id);
+CREATE INDEX audio_files_release_track ON audio_files(release_track_id);
+CREATE INDEX audio_files_md5 ON audio_files(streaminfo_md5);
+
+fileByPath:
+SELECT * FROM audio_files WHERE path = ?;
+fileById:
+SELECT * FROM audio_files WHERE id = ?;
+allFilePaths:
+SELECT id, path, scan_state FROM audio_files;
+insertFile:
+INSERT INTO audio_files(path, variant_id, release_track_id, file_size, modified_at, sample_rate, bits_per_sample,
+    channels, total_samples, streaminfo_md5, scan_state, metadata_source, identity_confidence, source_authenticity, added_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+updateFileScan:
+UPDATE audio_files SET variant_id = ?, release_track_id = ?, file_size = ?, modified_at = ?, sample_rate = ?,
+    bits_per_sample = ?, channels = ?, total_samples = ?, streaminfo_md5 = ?, scan_state = ?, metadata_source = ?,
+    identity_confidence = ?, container_valid = NULL, suspicious_transcode = NULL, last_verified_at = NULL, content_sha256 = NULL
+WHERE id = ?;
+setScanState:
+UPDATE audio_files SET scan_state = ? WHERE id = ?;
+setVerification:
+UPDATE audio_files SET container_valid = ?, suspicious_transcode = ?, last_verified_at = ?, content_sha256 = coalesce(?, content_sha256),
+    scan_state = CASE WHEN ? = 0 THEN 'CORRUPT' ELSE scan_state END
+WHERE id = ?;
+setAuthenticity:
+UPDATE audio_files SET source_authenticity = ? WHERE id = ?;
+deleteFile:
+DELETE FROM audio_files WHERE id = ?;
+filesNeedingVerification:
+SELECT * FROM audio_files WHERE scan_state = 'OK' AND (container_valid IS NULL OR last_verified_at < ?) ORDER BY id LIMIT ?;
+
+-- Files of one recording (all variants), best first: what the resolver chooses from.
+filesOfRecording:
+SELECT f.* FROM audio_files f JOIN mastering_variants v ON v.id = f.variant_id
+WHERE v.recording_id = ? ORDER BY (f.scan_state = 'OK') DESC, f.bits_per_sample DESC, f.sample_rate DESC, f.id;
+
+-- Same audio content twice (identical STREAMINFO MD5 + length): true duplicates.
+duplicateGroups:
+SELECT streaminfo_md5, total_samples, count(*) AS copies, group_concat(id) AS file_ids
+FROM audio_files WHERE streaminfo_md5 IS NOT NULL AND scan_state = 'OK'
+GROUP BY streaminfo_md5, total_samples HAVING count(*) > 1;
+
+stats:
+SELECT
+  (SELECT count(*) FROM audio_files WHERE scan_state = 'OK') AS files,
+  (SELECT count(*) FROM audio_files WHERE scan_state != 'OK') AS problem_files,
+  (SELECT count(*) FROM recordings) AS recordings,
+  (SELECT count(*) FROM releases) AS releases,
+  (SELECT count(*) FROM artists) AS artists,
+  (SELECT coalesce(sum(file_size), 0) FROM audio_files WHERE scan_state = 'OK') AS bytes;

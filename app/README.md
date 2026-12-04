@@ -7,7 +7,8 @@ This is the production Gradle build. Phase 0 spikes stay in `android/`, `windows
 | `codec-flac` | Kotlin/JVM | Own FLAC decoder (RFC 9639): 4–24 bit, up to 8 ch, any rate. CRC-8/CRC-16 on every frame; STREAMINFO MD5 check after a full decode proves the decode is bit-exact. Seeking uses the SEEKTABLE or bisection. Pictures and Vorbis comments. |
 | `audio-api` | Kotlin/JVM | Output model shared by Android and Windows: `OutputPlanner` (choose BIT_PERFECT / BIT_PERFECT_PADDED / DSP / SHARED), `OutputAssessor` (verification level + reasons from evidence), audio_flinger and USB descriptor parsers. |
 | `core-playback` | Kotlin/JVM | `PlaybackEngine`: one engine thread and a command queue. Gapless when the format matches; drain and reopen when it changes; seek, repeat, skip broken files, re-plan the device on plug/unplug. `PcmPacker` places integer samples MSB-aligned with zero padding. |
-| `android-app` | Android | The player (replaces Poweramp). Bit-perfect USB output via `setPreferredMixerAttributes` with `MIXER_BEHAVIOR_BIT_PERFECT`, foreground media service, media session, focus (pauses, never ducks), FLAC library from MediaStore, Now Playing with the output badge. |
+| `library` | Kotlin/JVM | The library database (SQLDelight, SQLite): Recording → MasteringVariant → AudioFile, releases, playlists, history, downloads + import journal, and a trigger-fed change log for sync. Incremental scanner, confidence-based identity matcher (MBID > ISRC > name + duration; live/remix/acoustic never merge into studio), verification (frame CRCs + MD5, padded-bit detection, SHA-256), duplicate detection, symlink-escape protection. `FlacTagWriter` retags atomically after verifying the copy. |
+| `android-app` | Android | The player (replaces Poweramp). Bit-perfect USB output via `setPreferredMixerAttributes` with `MIXER_BEHAVIOR_BIT_PERFECT`, foreground media service, media session, focus (pauses, never ducks), Fidelis' own library index over the FLACs MediaStore lists (albums, tracks), Now Playing with the output badge. |
 
 ## Audio honesty
 The badge says `BIT-PERFECT` only when the evidence reaches `FRAMEWORK_CONFIRMED` (audio_flinger shows a bit-perfect output thread at the source's rate and format on the USB device) with no problem found. Reading audio_flinger needs the DUMP permission, granted once from a computer:
@@ -27,7 +28,7 @@ Requirements: JDK 17+, Android SDK (platform 36, build-tools 36) in `local.prope
 
 ```bash
 cd app
-./gradlew test                              # decoder, output model, engine
+./gradlew test                              # decoder, output model, engine, library
 ./gradlew :android-app:assembleDebug        # → android-app/build/outputs/apk/debug/android-app-debug.apk
 ```
 

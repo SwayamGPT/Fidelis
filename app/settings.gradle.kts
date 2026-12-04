@@ -20,5 +20,6 @@ rootProject.name = "fidelis"
 include(":codec-flac")    // bit-exact FLAC decoder with STREAMINFO MD5 verification
 include(":audio-api")     // formats, negotiation, output status + verification levels
 include(":core-playback") // queue + playback state machine (generation ids)
+include(":library")       // library DB (SQLDelight), indexer, identity, verification
 // Android app (Phase 1: the audio engine that replaces Poweramp).
 include(":android-app")
