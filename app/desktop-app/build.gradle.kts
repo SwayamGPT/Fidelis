@@ -17,6 +17,7 @@ kotlin {
 dependencies {
     implementation(project(":core-playback"))
     implementation(project(":hub-control"))
+    implementation(project(":spotify"))
     implementation(compose.desktop.currentOs)
     implementation(compose.material3)
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.9.0")

@@ -44,6 +44,9 @@ jobs:
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "$ANDROID_PLATFORM" "build-tools;$ANDROID_BUILD_TOOLS" > /dev/null
 
+      - name: Fetch the Spotify App Remote SDK (SHA-256 pinned)
+        run: android-app/fetch-spotify-sdk.sh
+
       - name: Build the native audio engine (desktop tests use its simulated device)
         working-directory: windows/fidelis-audio
         run: cargo build --release
@@ -267,8 +270,9 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v6
 
-      - name: Install Android SDK packages
+      - name: Install Android SDK packages and the Spotify App Remote SDK
         run: |
+          android-app/fetch-spotify-sdk.sh
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "$ANDROID_PLATFORM" "build-tools;$ANDROID_BUILD_TOOLS" > /dev/null
 

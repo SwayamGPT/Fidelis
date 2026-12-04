@@ -1,3 +1,5 @@
+val appRemoteAar = file("libs/spotify-app-remote-release-0.8.0.aar")
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -16,6 +18,8 @@ android {
         targetSdk = 36
         versionCode = (findProperty("appVersionCode") as String?)?.toInt() ?: 1
         versionName = (findProperty("appVersionName") as String?) ?: "0.0.0-dev"
+        // Optional default for the Spotify Client ID (the user can also enter it in the app).
+        buildConfigField("String", "SPOTIFY_CLIENT_ID", "\"${(findProperty("spotifyClientId") as String?) ?: ""}\"")
     }
 
     val releaseKeystore = System.getenv("FIDELIS_KEYSTORE_PATH")
@@ -45,7 +49,11 @@ android {
         }
     }
 
-    buildFeatures { compose = true }
+    buildFeatures { compose = true; buildConfig = true }
+
+    // Spotify App Remote (not on Maven Central): compiled in only when ./fetch-spotify-sdk.sh has
+    // downloaded the AAR (CI does). Without it Spotify is controlled through Connect.
+    if (appRemoteAar.exists()) sourceSets.getByName("main").java.srcDir("src/appremote/kotlin")
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -57,6 +65,11 @@ android {
 dependencies {
     implementation(project(":core-playback"))
     implementation(project(":library"))
+    implementation(project(":spotify"))
+    if (appRemoteAar.exists()) {
+        implementation(files(appRemoteAar))
+        implementation("com.google.code.gson:gson:2.11.0") // App Remote's protocol serializer
+    }
     implementation("app.cash.sqldelight:android-driver:2.0.2")
     implementation(platform("androidx.compose:compose-bom:2024.12.01"))
     implementation("androidx.compose.material3:material3")

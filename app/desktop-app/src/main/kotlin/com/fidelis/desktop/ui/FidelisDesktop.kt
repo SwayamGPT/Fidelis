@@ -44,6 +44,10 @@ import com.fidelis.desktop.library.DesktopAlbum
 import com.fidelis.desktop.player.PlayerUi
 import com.fidelis.playback.PlayState
 import com.fidelis.playback.RepeatMode
+import com.fidelis.spotify.Session
+import com.fidelis.spotify.StreamingState
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import kotlinx.coroutines.flow.MutableStateFlow
 import java.io.File
 import javax.swing.JFileChooser
@@ -58,18 +62,26 @@ fun FidelisDesktop(app: DesktopApp) {
     val st by app.state.collectAsState()
     val ui by (app.player?.ui ?: remember { MutableStateFlow(PlayerUi()) }).collectAsState()
     var selected by remember { mutableStateOf<String?>(null) }
+    var tab by remember { mutableStateOf(0) }
+    val sp by app.spotify.ui.collectAsState()
+    val spState by (app.spotify.provider?.state ?: remember { MutableStateFlow(StreamingState()) }).collectAsState()
     MaterialTheme(colorScheme = darkColorScheme()) {
         Surface(Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize()) {
                 TopBar(app, st, ui)
-                (st.engineError ?: ui.error ?: st.message)?.let { Banner(it) }
-                Row(Modifier.weight(1f).fillMaxWidth()) {
+                (st.engineError ?: ui.error ?: st.message ?: if (tab == 1) sp.message ?: spState.error else null)?.let { Banner(it) }
+                TabRow(selectedTabIndex = tab) {
+                    Tab(tab == 0, onClick = { tab = 0 }, text = { Text("Library") })
+                    Tab(tab == 1, onClick = { tab = 1 }, text = { Text("Spotify") })
+                }
+                if (tab == 0) Row(Modifier.weight(1f).fillMaxWidth()) {
                     AlbumList(st.albums, selected, Modifier.width(360.dp).fillMaxHeight()) { selected = it }
                     val album = st.albums.firstOrNull { it.key == selected } ?: st.albums.firstOrNull()
-                    TrackList(album, ui, Modifier.weight(1f).fillMaxHeight()) { i -> album?.let { app.player?.playQueue(it.tracks, i) } }
-                }
+                    TrackList(album, ui, Modifier.weight(1f).fillMaxHeight()) { i -> album?.let { app.playLocal(it.tracks, i) } }
+                } else SpotifyPane(app, sp, Modifier.weight(1f).fillMaxWidth())
                 HorizontalDivider()
-                NowPlaying(app, ui)
+                // Spotify gets its own surface with attribution; it never shares the local Now Playing.
+                if (st.session == Session.SPOTIFY && spState.item != null) SpotifyNowPlaying(app, spState) else NowPlaying(app, ui)
             }
         }
     }
@@ -150,7 +162,7 @@ private fun NowPlaying(app: DesktopApp, ui: PlayerUi) {
                 Text(ui.current?.let { "${it.artist} · ${it.album}" } ?: "", style = MaterialTheme.typography.bodySmall, maxLines = 1)
             }
             OutlinedButton(onClick = { p?.previous() }, enabled = p != null) { Text("⏮") }
-            Button(onClick = { p?.toggle() }, enabled = p != null && ui.queue.isNotEmpty()) { Text(if (ui.state == PlayState.PLAYING) "Pause" else "Play") }
+            Button(onClick = { app.toggleLocal() }, enabled = p != null && ui.queue.isNotEmpty()) { Text(if (ui.state == PlayState.PLAYING) "Pause" else "Play") }
             OutlinedButton(onClick = { p?.next() }, enabled = p != null) { Text("⏭") }
             TextButton(onClick = { p?.setRepeat(RepeatMode.entries[(ui.repeat.ordinal + 1) % RepeatMode.entries.size]) }) {
                 Text("Repeat: " + ui.repeat.name.lowercase())

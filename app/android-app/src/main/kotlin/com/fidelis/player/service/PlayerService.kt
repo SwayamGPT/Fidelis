@@ -5,6 +5,8 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import com.fidelis.player.spotify.AndroidSpotify
+import com.fidelis.spotify.LocalSession
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -78,8 +80,16 @@ class PlayerService : Service() {
     private var focusRequest: AudioFocusRequest? = null
     private var foreground = false
 
+    /** Spotify (optional). Local and Spotify playback never overlap: local starts go through its arbiter. */
+    lateinit var spotify: AndroidSpotify; private set
+
     override fun onCreate() {
         super.onCreate()
+        spotify = AndroidSpotify(this, object : LocalSession {
+            override fun pauseLocal() = engine.pause()
+            override fun localAudible() = _ui.value.state == PlayState.PLAYING
+        })
+        pendingSpotifyRedirect?.let { pendingSpotifyRedirect = null; spotify.completeLogin(it) }
         am = getSystemService(AudioManager::class.java)
         output = AndroidAudioOutput(this)
         verifier = OutputVerifier(this, output)
@@ -99,6 +109,7 @@ class PlayerService : Service() {
     override fun onBind(intent: Intent?): IBinder = LocalBinder()
 
     override fun onDestroy() {
+        spotify.close()
         engine.close()
         output.releasePreference()
         session.release()
@@ -110,14 +121,20 @@ class PlayerService : Service() {
     }
 
     // ---- commands from the UI ----------------------------------------------------------------
-    fun playQueue(items: List<QueueItem>, start: Int) {
-        if (!requestFocus()) return
+    fun playQueue(items: List<QueueItem>, start: Int) = startLocal {
+        if (!requestFocus()) return@startLocal
         _ui.update { it.copy(queue = items, index = start, error = null, md5 = null, output = null) }
         engine.setQueue(items, start, play = true)
     }
     fun toggle() {
-        if (_ui.value.state == PlayState.PLAYING) engine.pause() else if (requestFocus()) engine.play()
+        if (_ui.value.state == PlayState.PLAYING) engine.pause() else startLocal { if (requestFocus()) engine.play() }
     }
+
+    /** Starts local audio only after Spotify confirmed it stopped (frozen decision 8). */
+    private fun startLocal(block: () -> Unit) =
+        spotify.beforeLocal({ why -> _ui.update { it.copy(error = why) } }) { main.post(block) }
+
+    fun handleSpotifyRedirect(uri: android.net.Uri) = spotify.completeLogin(uri)
     fun pause() = engine.pause()
     fun next() = engine.next()
     fun previous() = engine.previous()
@@ -200,7 +217,7 @@ class PlayerService : Service() {
 
     // ---- session + notification ---------------------------------------------------------------
     private val sessionCallback = object : MediaSession.Callback() {
-        override fun onPlay() { if (requestFocus()) engine.play() }
+        override fun onPlay() = startLocal { if (requestFocus()) engine.play() }
         override fun onPause() = engine.pause()
         override fun onSkipToNext() = engine.next()
         override fun onSkipToPrevious() = engine.previous()
@@ -249,6 +266,8 @@ class PlayerService : Service() {
     }
 
     companion object {
+        /** A Spotify login redirect that arrived before the service was bound. */
+        @Volatile var pendingSpotifyRedirect: android.net.Uri? = null
         private const val CHANNEL = "playback"
         private const val NOTIFICATION_ID = 1
     }

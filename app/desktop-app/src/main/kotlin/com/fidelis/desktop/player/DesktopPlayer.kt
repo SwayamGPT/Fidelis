@@ -94,6 +94,10 @@ class DesktopPlayer(
         }
     }
 
+    fun pause() = playback.pause()
+    /** Local audio can be heard: playing, or a pause not yet applied by the engine thread. */
+    fun audible(): Boolean = _ui.value.state == PlayState.PLAYING
+
     fun next() = playback.next()
     fun previous() = playback.previous()
     fun seek(ms: Long) = playback.seekTo(ms)

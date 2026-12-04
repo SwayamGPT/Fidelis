@@ -23,7 +23,11 @@ class MainActivity : ComponentActivity() {
     private val permissionDenied = mutableStateOf(false)
 
     private val conn = object : ServiceConnection {
-        override fun onServiceConnected(name: ComponentName, binder: IBinder) { service.value = (binder as PlayerService.LocalBinder).service }
+        override fun onServiceConnected(name: ComponentName, binder: IBinder) {
+            service.value = (binder as PlayerService.LocalBinder).service
+            deliverSpotifyRedirect()
+            service.value?.spotify?.setVisible(true)
+        }
         override fun onServiceDisconnected(name: ComponentName) { service.value = null }
     }
 
@@ -44,6 +48,28 @@ class MainActivity : ComponentActivity() {
                 onRescan = ::scan,
             )
         }
+    }
+
+    /** The Spotify login redirect lands in SpotifyAuthActivity, which brings us back here. */
+    private fun deliverSpotifyRedirect() {
+        val svc = service.value ?: return
+        PlayerService.pendingSpotifyRedirect?.let { PlayerService.pendingSpotifyRedirect = null; svc.handleSpotifyRedirect(it) }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        deliverSpotifyRedirect()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        deliverSpotifyRedirect()
+        service.value?.spotify?.setVisible(true)
+    }
+
+    override fun onStop() {
+        service.value?.spotify?.setVisible(false)
+        super.onStop()
     }
 
     private fun scan() {

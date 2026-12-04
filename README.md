@@ -29,6 +29,7 @@ app/                        production Gradle build (see app/README.md)
   library/                  library DB (SQLDelight), scanner, identity matching, verification
   hub-api/, hub-server/     the Windows hub service: HTTPS API, pairing, sync, control pipe
   hub-control/              control-pipe client (desktop app, CLI)
+  spotify/                  Spotify provider: PKCE, Connect control, search, session arbiter (policy-gated)
   desktop-app/              the Windows player (Compose Desktop, WASAPI exclusive via the Rust engine)
   android-app/              the Android player (bit-perfect USB output)
 android/                    Phase 0 Android spike (Gradle project)

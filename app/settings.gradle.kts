@@ -23,6 +23,7 @@ include(":core-playback") // queue + playback state machine (generation ids)
 include(":library")       // library DB (SQLDelight), indexer, identity, verification
 include(":hub-api")       // hub HTTP API: DTOs + client (shared by Android and desktop)
 include(":acquisition")   // acquisition engine: MusicBrainz identity, slskd, verify-then-promote imports
+include(":spotify")         // Spotify provider (policy-gated): PKCE, Connect control, live search, session arbiter
 include(":hub-control")    // client of the hub's local control pipe (desktop app, CLI)
 include(":hub-server")    // Windows hub service: Ktor HTTPS API, pairing, sync, downloads, control pipe
 // Android app (Phase 1: the audio engine that replaces Poweramp).

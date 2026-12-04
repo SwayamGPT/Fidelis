@@ -8,7 +8,21 @@ import com.fidelis.desktop.library.HubLibrarySource
 import com.fidelis.desktop.library.LibrarySource
 import com.fidelis.desktop.player.DesktopPlayer
 import com.fidelis.desktop.player.PlaybackReporter
+import com.fidelis.desktop.library.DesktopTrack
+import com.fidelis.desktop.spotify.DesktopSpotify
 import com.fidelis.hub.control.ControlClient
+import com.fidelis.spotify.LocalSession
+import com.fidelis.spotify.Session
+import com.fidelis.spotify.SessionArbiter
+import com.fidelis.spotify.SpotifyItem
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -32,6 +46,8 @@ data class AppState(
     val devices: List<OutputDevice> = emptyList(),
     val engineError: String? = null,
     val message: String? = null,
+    /** Which session owns the output: local and Spotify never overlap. */
+    val session: Session = Session.NONE,
 )
 
 data class Options(val folder: File? = null, val device: String? = null, val noHub: Boolean = false, val play: Boolean = false)
@@ -80,6 +96,63 @@ class DesktopApp(private val options: Options) : AutoCloseable {
         io.execute { connect() }
     }
 
+    // ---- sessions: local bit-perfect playback vs Spotify (never both) --------------------------------
+
+    val spotify = DesktopSpotify(System.getenv("FIDELIS_SPOTIFY_CLIENT_ID") ?: prefs.get("spotifyClientId", null))
+    private val sessions = Executors.newSingleThreadExecutor { r -> Thread(r, "fidelis-desktop-session").apply { isDaemon = true } }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val arbiter = SessionArbiter(object : LocalSession {
+        override fun pauseLocal() { player?.pause() }
+        override fun localAudible() = player?.audible() == true
+    }, { spotify.provider })
+
+    init { watchSpotify() }
+
+    private fun setSession() = update { it.copy(session = arbiter.active) }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private fun watchSpotify() {
+        // Spotify started from its own app while local audio plays: pause local, never overlap.
+        spotify.ui.flatMapLatest { spotify.provider?.state ?: flowOf(null) }.onEach { st ->
+            if (st?.playing == true && arbiter.active != Session.SPOTIFY) sessions.execute { arbiter.onSpotifyObservedPlaying(); setSession() }
+        }.launchIn(scope)
+    }
+
+    private fun startLocal(block: () -> Unit) = sessions.execute {
+        val h = arbiter.beginLocal()
+        setSession()
+        if (h.ok) block() else update { it.copy(message = h.reason) }
+    }
+
+    fun playLocal(tracks: List<DesktopTrack>, start: Int) = startLocal { player?.playQueue(tracks, start) }
+
+    fun toggleLocal() {
+        val p = player ?: return
+        if (p.audible()) p.pause() else startLocal { p.toggle() }
+    }
+
+    fun playSpotify(item: SpotifyItem) = sessions.execute {
+        val h = arbiter.beginSpotify()
+        setSession()
+        if (h.ok) spotify.provider?.play(item.uri) else update { it.copy(message = h.reason) }
+    }
+
+    fun toggleSpotify() = sessions.execute {
+        val p = spotify.provider ?: return@execute
+        if (p.state.value.playing) p.pause()
+        else { val h = arbiter.beginSpotify(); setSession(); if (h.ok) p.resume() else update { it.copy(message = h.reason) } }
+    }
+
+    fun spotifyAction(block: (com.fidelis.spotify.ConnectProvider) -> Unit) = sessions.execute { spotify.provider?.let(block) }
+
+    fun setSpotifyClientId(id: String) {
+        prefs.put("spotifyClientId", id.trim())
+        spotify.configure(id)
+    }
+
+    fun spotifyLogin() = sessions.execute { spotify.login() }
+    fun spotifySearch(q: String) = sessions.execute { spotify.search(q) }
+
     private fun <T> hubCall(block: (ControlClient) -> T): T? = synchronized(this) {
         val c = hub ?: return null
         runCatching { block(c) }.onFailure {
@@ -111,7 +184,7 @@ class DesktopApp(private val options: Options) : AutoCloseable {
     private fun load(src: LibrarySource) {
         update { it.copy(loading = true, source = src.label) }
         val albums = runCatching { src.load() }
-        if (options.play) albums.getOrNull()?.firstOrNull()?.let { player?.playQueue(it.tracks, 0) }
+        if (options.play) albums.getOrNull()?.firstOrNull()?.let { playLocal(it.tracks, 0) }
         update { it.copy(loading = false, albums = albums.getOrDefault(emptyList()),
             message = albums.exceptionOrNull()?.let { e -> "Could not load ${src.label}: ${e.message}" } ?: if (albums.getOrNull().isNullOrEmpty()) "No FLAC files found in ${src.label}" else null) }
     }
@@ -131,6 +204,9 @@ class DesktopApp(private val options: Options) : AutoCloseable {
     }
 
     override fun close() {
+        scope.cancel()
+        sessions.shutdownNow()
+        spotify.close()
         player?.close()
         native?.close()
         synchronized(this) { runCatching { hub?.close() } }

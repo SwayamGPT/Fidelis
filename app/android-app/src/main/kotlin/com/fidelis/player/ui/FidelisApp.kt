@@ -60,13 +60,22 @@ fun FidelisApp(service: PlayerService?, library: LibrarySnapshot?, permissionDen
         Surface(Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize().safeDrawingPadding()) {
                 val ui by (service?.ui ?: remember { kotlinx.coroutines.flow.MutableStateFlow(PlayerUiState()) }).collectAsState()
+                var showSpotify by remember { mutableStateOf(false) }
+                BackHandler(enabled = showSpotify) { showSpotify = false }
                 Box(Modifier.weight(1f)) {
-                    Library(library, permissionDenied, onRescan, ui.queue.getOrNull(ui.index)?.id) { list, i ->
+                    if (showSpotify && service != null) SpotifyScreen(service.spotify) { showSpotify = false }
+                    else Library(library, permissionDenied, onRescan, { showSpotify = true }, ui.queue.getOrNull(ui.index)?.id) { list, i ->
                         val svc = service ?: return@Library
                         svc.playQueue(list.map { it.toQueueItem(svc) }, i)
                     }
                 }
-                if (service != null && ui.index >= 0) NowPlaying(ui, service)
+                // Spotify has its own attributed surface; it never shares the local Now Playing.
+                val sp = service?.spotify
+                val spUi = sp?.ui?.collectAsState()?.value
+                val spState = sp?.state?.collectAsState(null)?.value
+                val meta = spUi?.nowPlaying
+                if (sp != null && spUi?.session == com.fidelis.spotify.Session.SPOTIFY && spState != null && meta != null) SpotifyNowPlaying(sp, spState, meta)
+                else if (service != null && ui.index >= 0) NowPlaying(ui, service)
             }
         }
     }
@@ -75,7 +84,7 @@ fun FidelisApp(service: PlayerService?, library: LibrarySnapshot?, permissionDen
 private enum class Tab { ALBUMS, TRACKS }
 
 @Composable
-private fun Library(library: LibrarySnapshot?, denied: Boolean, onRescan: () -> Unit, playingId: String?, onPlay: (List<AllTracks>, Int) -> Unit) {
+private fun Library(library: LibrarySnapshot?, denied: Boolean, onRescan: () -> Unit, onSpotify: () -> Unit, playingId: String?, onPlay: (List<AllTracks>, Int) -> Unit) {
     var query by remember { mutableStateOf("") }
     var tab by remember { mutableStateOf(Tab.ALBUMS) }
     var album by remember { mutableStateOf<AllReleases?>(null) }
@@ -83,6 +92,7 @@ private fun Library(library: LibrarySnapshot?, denied: Boolean, onRescan: () -> 
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(16.dp, 12.dp, 8.dp, 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Fidelis", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            TextButton(onClick = onSpotify) { Text("Spotify") }
             TextButton(onClick = onRescan) { Text("Rescan") }
         }
         val tracks = library?.tracks

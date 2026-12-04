@@ -10,6 +10,7 @@ This is the production Gradle build. Phase 0 spikes stay in `android/`, `windows
 | `library` | Kotlin/JVM | The library database (SQLDelight, SQLite): Recording → MasteringVariant → AudioFile, releases, playlists, history, downloads + import journal, and a trigger-fed change log for sync. Incremental scanner, confidence-based identity matcher (MBID > ISRC > name + duration; live/remix/acoustic never merge into studio), verification (frame CRCs + MD5, padded-bit detection, SHA-256), duplicate detection, symlink-escape protection. `FlacTagWriter` retags atomically after verifying the copy. |
 | `hub-api` | Kotlin/JVM | Hub API v1 wire types (shared by phone, desktop and hub). |
 | `acquisition` | Kotlin/JVM | The acquisition engine (replaces the Soulseek client): MusicBrainz identity, slskd search/transfer, two-stage ranking, durable state machine with retries, full-decode verification, verify-then-promote imports with a journal and crash recovery. |
+| `spotify` | Kotlin/JVM | Spotify, within `docs/spotify-policy-review.md`. PKCE login (no client secret), Connect control over the Web API, live search capped at the dev-mode limit, `SessionArbiter` (local and Spotify never overlap; each start waits for the other side to *confirm* it stopped), in-memory TTL caches only. Android adds an App Remote backend when `android-app/fetch-spotify-sdk.sh` has fetched the SDK. |
 | `hub-control` | Kotlin/JVM | Client of the hub's local control pipe (named pipe on Windows, Unix socket elsewhere): status, library snapshot, file resolution, playback status reports. |
 | `hub-server` | Kotlin/JVM (Windows service) | The hub: Ktor HTTPS API (pairing, scoped tokens, Range audio, sync feed, downloads, SSE), SQLite sole writer, backups, ACL'd control pipe. See [hub-server/README.md](hub-server/README.md). |
 | `desktop-app` | Compose Desktop (Windows) | The Windows player. `PlaybackEngine` over `WasapiSink`, a JNA binding to the Rust WASAPI exclusive-mode engine (`windows/fidelis-audio`, ABI 2: pause without underruns, exact per-generation position). `WasapiNegotiator` tries the source's own format, then lossless wider containers; it never resamples, so a device that refuses them all is an explicit error. Library from the hub over the control pipe (files opened directly) or from a folder. Reports what it plays to the hub. |
@@ -48,3 +49,9 @@ cd app
 ```
 
 CI (`.github/workflows/app.yml`) runs the same on every push and attaches a signed `fidelis-<version>.apk` to the GitHub Release on `v*` tags.
+
+## Spotify (optional)
+1. Create an app at developer.spotify.com (Web API, Android). Development mode allows 5 users, and the owner needs Premium.
+2. Redirect URIs: `http://127.0.0.1/callback` (desktop) and `fidelis-player://spotify-auth` (Android). For App Remote, also add the package `com.fidelis.player` (or `.debug`) and its signing SHA-1.
+3. Enter the Client ID in the app's Spotify screen. Alternatively, set `FIDELIS_SPOTIFY_CLIENT_ID` (desktop) or `-PspotifyClientId=` (Android build).
+4. Fidelis stores only the OAuth token: `%APPDATA%\Fidelis\spotify-token.json` on Windows, or app-private storage on Android. Disconnect deletes it.
