@@ -1,0 +1,36 @@
+-- Hub-only state (never synced to devices): paired devices, their tokens, pairing codes.
+CREATE TABLE devices (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    token_hash TEXT NOT NULL UNIQUE,     -- SHA-256 of the token; the token itself is never stored
+    scopes TEXT NOT NULL,                -- space-separated
+    created_at INTEGER NOT NULL,
+    last_seen_at INTEGER,
+    revoked_at INTEGER
+);
+
+CREATE TABLE pairing_codes (
+    code_hash TEXT PRIMARY KEY,
+    scopes TEXT NOT NULL,
+    expires_at INTEGER NOT NULL,
+    used_at INTEGER,
+    failed_attempts INTEGER NOT NULL DEFAULT 0
+);
+
+insertDevice:
+INSERT INTO devices(id, name, token_hash, scopes, created_at) VALUES (?, ?, ?, ?, ?);
+deviceByTokenHash:
+SELECT * FROM devices WHERE token_hash = ? AND revoked_at IS NULL;
+touchDevice:
+UPDATE devices SET last_seen_at = ? WHERE id = ?;
+allDevices:
+SELECT * FROM devices ORDER BY created_at;
+activeDeviceCount:
+SELECT count(*) FROM devices WHERE revoked_at IS NULL;
+
+insertCode:
+INSERT INTO pairing_codes(code_hash, scopes, expires_at) VALUES (?, ?, ?);
+codeByHash:
+SELECT * FROM pairing_codes WHERE code_hash = ?;
+purgeCodes:
+DELETE FROM pairing_codes WHERE expires_at < ? OR used_at IS NOT NULL;

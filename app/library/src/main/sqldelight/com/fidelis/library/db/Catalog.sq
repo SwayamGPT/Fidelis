@@ -170,3 +170,16 @@ LEFT JOIN release_tracks rt ON rt.id = f.release_track_id
 LEFT JOIN releases rel ON rel.id = rt.release_id
 WHERE f.scan_state = 'OK'
 ORDER BY a.sort_name COLLATE NOCASE, rel.year, rel.title COLLATE NOCASE, rt.disc, rt.position, rec.title COLLATE NOCASE;
+
+-- Recordings that have files but sit on no release (loose tracks).
+recordingsWithoutRelease:
+SELECT DISTINCT rec.* FROM recordings rec
+JOIN mastering_variants v ON v.recording_id = rec.id
+JOIN audio_files f ON f.variant_id = v.id
+WHERE f.release_track_id IS NULL AND f.scan_state = 'OK'
+ORDER BY rec.title COLLATE NOCASE;
+
+artistById:
+SELECT * FROM artists WHERE id = ?;
+releaseById:
+SELECT * FROM releases WHERE id = ?;

@@ -65,6 +65,101 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
+  hub-windows:
+    name: Hub service on Windows (named pipe, service bundle)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: app
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v6
+
+      - name: Hub tests on Windows (control channel is the real ACL'd named pipe here)
+        run: ./gradlew --no-daemon :hub-server:test :hub-server:installDist
+
+      - name: Bundle a Java runtime (jlink)
+        run: |
+          $dist = "hub-server/build/install/fidelis-hub"
+          jlink --add-modules java.base,java.logging,java.management,java.naming,java.sql,java.xml,java.security.jgss,jdk.crypto.ec,jdk.unsupported,jdk.zipfs `
+            --strip-debug --no-header-files --no-man-pages --compress=2 --output "$dist/runtime"
+          & "$dist/runtime/bin/java" -version
+
+      - name: Check the service scripts parse
+        run: |
+          foreach ($f in Get-ChildItem hub-server/windows/*.ps1) {
+            $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$null, [ref]$errors) | Out-Null
+            if ($errors) { $errors | ForEach-Object { Write-Error "$($f.Name): $_" }; exit 1 }
+          }
+
+      - name: Smoke test with the bundled runtime (HTTPS + pairing over the named pipe)
+        run: |
+          $dist = (Resolve-Path "hub-server/build/install/fidelis-hub").Path
+          $env:JAVA_HOME = "$dist/runtime"
+          $env:FIDELIS_HUB_DATA = "$env:RUNNER_TEMP/hub-data"
+          New-Item -ItemType Directory -Force "$env:FIDELIS_HUB_DATA", "$env:RUNNER_TEMP/music" | Out-Null
+          "music.dir=$($env:RUNNER_TEMP -replace '\\','/')/music`nport=18443" | Set-Content "$env:FIDELIS_HUB_DATA/hub.properties"
+          $p = Start-Process -FilePath "$dist/bin/fidelis-hub.bat" -ArgumentList run -PassThru -NoNewWindow -RedirectStandardOutput "$env:RUNNER_TEMP/hub.log"
+          $ok = $false
+          for ($i = 0; $i -lt 60; $i++) {
+            try { $h = Invoke-RestMethod -Uri https://127.0.0.1:18443/health -SkipCertificateCheck; $ok = $true; break } catch { Start-Sleep 1 }
+          }
+          if (-not $ok) { Get-Content "$env:RUNNER_TEMP/hub.log"; throw "hub did not start" }
+          "health: $($h.status)"
+          $pair = & "$dist/bin/fidelis-hub.bat" pair
+          $pair | Select-String "Certificate"
+          $code = ($pair | Select-String "Pairing code: (\S+)").Matches[0].Groups[1].Value
+          $resp = Invoke-RestMethod -Method Post -Uri https://127.0.0.1:18443/pair -SkipCertificateCheck -ContentType application/json -Body (@{ code = $code; deviceName = "ci" } | ConvertTo-Json)
+          if ($resp.token.Length -lt 40) { throw "no token" }
+          $lib = Invoke-RestMethod -Uri https://127.0.0.1:18443/library -SkipCertificateCheck -Headers @{ Authorization = "Bearer $($resp.token)" }
+          "library cursor: $($lib.cursor)"
+          Stop-Process -Id $p.Id -Force
+          Get-CimInstance Win32_Process -Filter "Name='java.exe'" | Where-Object { $_.CommandLine -like "*fidelis*" } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+
+      - name: Upload hub bundle
+        uses: actions/upload-artifact@v7
+        with:
+          name: fidelis-hub-windows-${{ github.sha }}
+          path: app/hub-server/build/install/fidelis-hub
+          retention-days: 14
+
+  hub-release:
+    name: Attach hub bundle to the release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: hub-windows
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: fidelis-hub-windows-${{ github.sha }}
+          path: fidelis-hub
+
+      - name: Zip and attach
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          name="fidelis-hub-windows-${TAG#v}.zip"
+          (cd fidelis-hub && zip -qr "../$name" .)
+          sha256sum "$name" > "$name.sha256"
+          if ! gh release view "$TAG" -R "$REPO" > /dev/null 2>&1; then
+            gh release create "$TAG" -R "$REPO" --title "Fidelis $TAG" --generate-notes --verify-tag || sleep 10
+          fi
+          gh release upload "$TAG" "$name" "$name.sha256" -R "$REPO" --clobber
+
   release:
     name: Sign and attach release APK
     if: startsWith(github.ref, 'refs/tags/v')

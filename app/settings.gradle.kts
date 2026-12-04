@@ -21,5 +21,7 @@ include(":codec-flac")    // bit-exact FLAC decoder with STREAMINFO MD5 verifica
 include(":audio-api")     // formats, negotiation, output status + verification levels
 include(":core-playback") // queue + playback state machine (generation ids)
 include(":library")       // library DB (SQLDelight), indexer, identity, verification
+include(":hub-api")       // hub HTTP API: DTOs + client (shared by Android and desktop)
+include(":hub-server")    // Windows hub service: Ktor HTTPS API, pairing, sync, downloads, control pipe
 // Android app (Phase 1: the audio engine that replaces Poweramp).
 include(":android-app")

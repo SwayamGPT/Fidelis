@@ -74,3 +74,9 @@ SELECT
   (SELECT count(*) FROM releases) AS releases,
   (SELECT count(*) FROM artists) AS artists,
   (SELECT coalesce(sum(file_size), 0) FROM audio_files WHERE scan_state = 'OK') AS bytes;
+
+-- Files of a recording with their mastering label (for the hub API).
+filesWithVariant:
+SELECT f.*, v.label AS mastering FROM audio_files f JOIN mastering_variants v ON v.id = f.variant_id
+WHERE v.recording_id = ? AND f.scan_state = 'OK'
+ORDER BY f.bits_per_sample DESC, f.sample_rate DESC, f.id;

@@ -26,6 +26,8 @@ app/                        production Gradle build (see app/README.md)
   codec-flac/               own FLAC decoder with MD5-verified bit-exact output
   audio-api/                output planning + verification model (shared Android/Windows)
   core-playback/            playback engine: gapless, format changes, seek, device re-plan
+  library/                  library DB (SQLDelight), scanner, identity matching, verification
+  hub-api/, hub-server/     the Windows hub service: HTTPS API, pairing, sync, control pipe
   android-app/              the Android player (bit-perfect USB output)
 android/                    Phase 0 Android spike (Gradle project)
   core-diag/                pure-Kotlin parsers + pass/fail verdict logic (JVM unit tests)
