@@ -78,4 +78,5 @@ CI (`.github/workflows/app.yml`) runs the same on every push and attaches a sign
   2. a stream from the hub (not on metered networks unless allowed);
   3. if you enabled it, a prompt to search Spotify (never spliced into the local queue);
   4. otherwise unavailable, with the reason.
+- **Get FLACs:** under **Hub**, ask the hub for a recording by artist and title. The Windows player has the same thing as its **Acquire** tab. The hub runs the acquisition: identity from MusicBrainz, then slskd, verification and import. Uncertain matches wait in `AwaitingSelection` until you choose a file or cancel. A new file plays after the next sync.
 - **Keep on phone:** downloads an album's best files and pins them. Unpinned copies may be evicted. With no hub reachable, the phone still plays everything kept on it.

@@ -40,18 +40,24 @@ private fun AlbumDto.bestFileIds() = tracks.mapNotNull { at -> at.track.files.fi
 fun HubScreen(repo: HubRepository, onBack: () -> Unit, onPlay: (List<QueueItem>, Int) -> Unit) {
     val ui by repo.ui.collectAsState()
     var album by remember { mutableStateOf<AlbumDto?>(null) }
+    var acquire by remember { mutableStateOf(false) }
     BackHandler(enabled = album != null) { album = null }
+    BackHandler(enabled = acquire) { acquire = false }
     LaunchedEffect(ui.paired?.deviceId) { if (ui.paired != null) repo.syncNow() }
     Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = { if (album != null) album = null else onBack() }) { Text(if (album != null) "‹ Hub" else "‹ Library") }
+            TextButton(onClick = { if (album != null) album = null else if (acquire) acquire = false else onBack() }) { Text(if (album != null || acquire) "‹ Hub" else "‹ Library") }
             Text(ui.paired?.hubName ?: "Hub", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f), maxLines = 1)
-            if (ui.paired != null && album == null) TextButton(onClick = { repo.syncNow() }, enabled = ui.busy == null) { Text("Sync") }
+            if (ui.paired != null && album == null && !acquire) {
+                TextButton(onClick = { acquire = true }) { Text("Get FLACs") }
+                TextButton(onClick = { repo.syncNow() }, enabled = ui.busy == null) { Text("Sync") }
+            }
         }
         (ui.busy ?: ui.message)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = if (ui.busy != null) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error) }
         when {
             ui.paired == null -> PairPanel(repo)
             album != null -> AlbumPanel(repo, ui, album!!, onPlay)
+            acquire -> AcquirePanel(repo, ui)
             else -> {
                 StatusLine(ui)
                 LazyColumn(Modifier.weight(1f)) {
@@ -124,4 +130,45 @@ private fun Settings(repo: HubRepository, ui: HubScreenState) {
         Switch(ui.spotifyFallback, repo::setSpotifyFallback)
     }
     TextButton(onClick = { repo.unpair() }) { Text("Unpair this phone") }
+}
+
+/** Ask the hub for a FLAC. Identity comes from MusicBrainz; uncertain matches wait for your pick. */
+@Composable
+private fun AcquirePanel(repo: HubRepository, ui: HubScreenState) {
+    LaunchedEffect(Unit) { while (true) { repo.refreshDownloads(); kotlinx.coroutines.delay(3000) } }
+    var artist by remember { mutableStateOf("") }
+    var title by remember { mutableStateOf("") }
+    var albumName by remember { mutableStateOf("") }
+    OutlinedTextField(artist, { artist = it }, Modifier.fillMaxWidth(), label = { Text("Artist") }, singleLine = true)
+    OutlinedTextField(title, { title = it }, Modifier.fillMaxWidth(), label = { Text("Title") }, singleLine = true)
+    OutlinedTextField(albumName, { albumName = it }, Modifier.fillMaxWidth(), label = { Text("Album (optional)") }, singleLine = true)
+    Button(onClick = { repo.requestDownload(artist, title, albumName); title = "" }, enabled = artist.isNotBlank() && title.isNotBlank()) { Text("Ask the hub") }
+    Text("The hub finds, verifies (frame CRCs, MD5, duration) and imports it; it appears after the next sync. Only acquire music you have the right to.",
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    val list = ui.downloads
+    if (list == null) { Text("Loading the hub's queue…", style = MaterialTheme.typography.bodySmall); return }
+    LazyColumn {
+        items(list.sortedByDescending { it.updatedAt }, key = { it.id }) { d ->
+            Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("${d.artist} — ${d.title}", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(d.state + (d.error?.let { " · $it" } ?: ""), style = MaterialTheme.typography.bodySmall,
+                            color = if (d.state in setOf("NotFound", "Rejected", "Failed")) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    if (d.state !in setOf("Available", "NotFound", "Rejected", "Failed")) TextButton(onClick = { repo.cancelDownload(d.id) }) { Text("Cancel") }
+                }
+                if (d.state == "AwaitingSelection") d.candidates.forEach { c ->
+                    Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(c.filename.substringAfterLast('\\').substringAfterLast('/'), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(listOfNotNull(c.format, "score %.2f".format(java.util.Locale.ROOT, c.score)).joinToString(" · ") +
+                                (if (c.reasons.isNotEmpty()) " · " + c.reasons.joinToString(", ") else ""), style = MaterialTheme.typography.labelSmall)
+                        }
+                        TextButton(onClick = { repo.selectCandidate(d.id, c.id) }) { Text("Use") }
+                    }
+                }
+            }
+        }
+    }
 }

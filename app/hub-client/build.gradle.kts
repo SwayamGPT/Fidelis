@@ -19,6 +19,7 @@ dependencies {
     api(project(":codec-flac"))
     testImplementation(project(":hub-server"))
     testImplementation(project(":library"))
+    testImplementation(project(":acquisition"))
     testImplementation("io.ktor:ktor-server-netty:3.0.3")
     testImplementation("app.cash.sqldelight:sqlite-driver:2.0.2")
     testImplementation(kotlin("test"))

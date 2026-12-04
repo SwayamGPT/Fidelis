@@ -1,6 +1,10 @@
 package com.fidelis.hub.client
 
+import com.fidelis.hub.api.ApiError
 import com.fidelis.hub.api.ChangesDto
+import com.fidelis.hub.api.DownloadDto
+import com.fidelis.hub.api.DownloadRequest
+import com.fidelis.hub.api.SelectCandidate
 import com.fidelis.hub.api.Health
 import com.fidelis.hub.api.HubJson
 import com.fidelis.hub.api.LibraryDto
@@ -82,6 +86,27 @@ class HubClient(private val pairing: HubPairing, private val connectTimeoutMs: I
             return HubJson.decodeFromString(s, c.inputStream.use { it.readBytes().toString(Charsets.UTF_8) })
         } finally { c.disconnect() }
     }
+
+    private fun <B, T> send(path: String, method: String, body: B?, bs: KSerializer<B>?, s: KSerializer<T>?): T? {
+        val bytes = if (body != null && bs != null) HubJson.encodeToString(bs, body).toByteArray() else null
+        val c = open(path, method, body = bytes)
+        try {
+            val code = c.responseCode
+            if (code !in 200..299) {
+                val detail = runCatching { c.errorStream?.use { it.readBytes().toString(Charsets.UTF_8) }?.let { HubJson.decodeFromString(ApiError.serializer(), it) } }.getOrNull()
+                throw HubHttpException(code, "$method $path -> HTTP $code" + (detail?.let { ": ${it.detail ?: it.error}" } ?: ""))
+            }
+            return if (s == null || code == 204) null else HubJson.decodeFromString(s, c.inputStream.use { it.readBytes().toString(Charsets.UTF_8) })
+        } finally { c.disconnect() }
+    }
+
+    // ---- acquisition (user-initiated; the hub runs it) -------------------------------------------
+    fun downloads(): List<DownloadDto> = get("/downloads", kotlinx.serialization.builtins.ListSerializer(DownloadDto.serializer()))
+    fun requestDownload(req: DownloadRequest): DownloadDto = send("/downloads", "POST", req, DownloadRequest.serializer(), DownloadDto.serializer())!!
+    fun selectCandidate(downloadId: String, candidateId: String): DownloadDto =
+        send("/downloads/${enc(downloadId)}/select", "POST", SelectCandidate(candidateId), SelectCandidate.serializer(), DownloadDto.serializer())!!
+    fun cancelDownload(downloadId: String) { send<Unit, Unit>("/downloads/${enc(downloadId)}", "DELETE", null, null, null) }
+    private fun enc(s: String) = java.net.URLEncoder.encode(s, Charsets.UTF_8).replace("+", "%20")
 
     fun health(): Health = get("/health", Health.serializer())
     fun library(): LibraryDto = get("/library", LibraryDto.serializer())

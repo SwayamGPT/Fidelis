@@ -41,6 +41,8 @@ data class HubScreenState(
     val offlineBytes: Long = 0,
     val streamOnMetered: Boolean = false,
     val spotifyFallback: Boolean = false,
+    /** The hub's acquisition queue; null until fetched (or when the hub is unreachable). */
+    val downloads: List<com.fidelis.hub.api.DownloadDto>? = null,
 )
 
 /** Resolution refused playback: the engine reports it and moves on (nothing is spliced in). */
@@ -149,6 +151,26 @@ class HubRepository(private val ctx: Context) {
             _ui.update { it.copy(busy = null) }
         }
     }
+
+    // ---- acquisition: the phone asks, the hub searches, verifies and imports ---------------------
+    fun refreshDownloads() = exec.execute {
+        val c = client ?: return@execute
+        runCatching { c.downloads() }.onSuccess { l -> _ui.update { it.copy(downloads = l) } }
+            .onFailure { e -> _ui.update { it.copy(downloads = null, message = "Hub: ${e.message}") } }
+    }
+
+    private fun downloadAction(block: (HubClient) -> Unit) = exec.execute {
+        val c = client ?: return@execute
+        runCatching { block(c) }.onFailure { e -> _ui.update { it.copy(message = e.message) } }
+            .onSuccess { _ui.update { it.copy(message = null) } }
+        runCatching { c.downloads() }.onSuccess { l -> _ui.update { it.copy(downloads = l) } }
+    }
+
+    fun requestDownload(artist: String, title: String, album: String?) = downloadAction {
+        it.requestDownload(com.fidelis.hub.api.DownloadRequest(artist.trim(), title.trim(), album?.trim()?.ifBlank { null }))
+    }
+    fun selectCandidate(downloadId: String, candidateId: String) = downloadAction { it.selectCandidate(downloadId, candidateId) }
+    fun cancelDownload(downloadId: String) = downloadAction { it.cancelDownload(downloadId) }
 
     fun close() { exec.shutdownNow(); downloads.shutdownNow() }
 }

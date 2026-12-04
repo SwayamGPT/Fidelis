@@ -48,6 +48,9 @@ data class AppState(
     val message: String? = null,
     /** Which session owns the output: local and Spotify never overlap. */
     val session: Session = Session.NONE,
+    /** The hub's acquisition queue (null = hub not connected, so acquisition is unavailable). */
+    val downloads: List<com.fidelis.hub.api.DownloadDto>? = null,
+    val downloadError: String? = null,
 )
 
 data class Options(val folder: File? = null, val device: String? = null, val noHub: Boolean = false, val play: Boolean = false)
@@ -201,6 +204,31 @@ class DesktopApp(private val options: Options) : AutoCloseable {
         if (hub == null) connect() else load(HubLibrarySource({ id -> hubCall { it.resolveFile(id) } ?: error("hub unavailable") }, { hubCall { it.library() } ?: error("hub unavailable") }))
     }
 
+    // ---- acquisition: requested here, run by the hub (slskd + MusicBrainz), never from Spotify data ----
+
+    private val poller = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "fidelis-desktop-downloads").apply { isDaemon = true } }
+    init { poller.scheduleWithFixedDelay({ refreshDownloads() }, 1, 3, java.util.concurrent.TimeUnit.SECONDS) }
+
+    fun refreshDownloads() {
+        val list = if (synchronized(this) { hub } != null) hubCall { it.downloads() } else null
+        update { it.copy(downloads = list) }
+    }
+
+    private fun downloadAction(block: (ControlClient) -> Unit) = io.execute {
+        val err = synchronized(this) {
+            val c = hub ?: return@synchronized "Hub not connected"
+            runCatching { block(c) }.exceptionOrNull()?.let { it.message ?: it.javaClass.simpleName }
+        }
+        update { it.copy(downloadError = err) }
+        refreshDownloads()
+    }
+
+    fun requestDownload(artist: String, title: String, album: String?, mbid: String?) = downloadAction {
+        it.requestDownload(com.fidelis.hub.api.DownloadRequest(artist.trim(), title.trim(), album?.trim()?.ifBlank { null }, null, mbid?.trim()?.ifBlank { null }))
+    }
+    fun selectCandidate(downloadId: String, candidateId: String) = downloadAction { it.selectCandidate(downloadId, candidateId) }
+    fun cancelDownload(downloadId: String) = downloadAction { it.cancelDownload(downloadId) }
+
     fun selectDevice(d: OutputDevice) {
         prefs.put("device", d.id)
         player?.setDevice(d.id, d.name)
@@ -208,6 +236,7 @@ class DesktopApp(private val options: Options) : AutoCloseable {
 
     override fun close() {
         scope.cancel()
+        poller.shutdownNow()
         sessions.shutdownNow()
         spotify.close()
         player?.close()

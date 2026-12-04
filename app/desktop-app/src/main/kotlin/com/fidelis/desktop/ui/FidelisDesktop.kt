@@ -74,13 +74,15 @@ fun FidelisDesktop(app: DesktopApp) {
                     Tab(tab == 0, onClick = { tab = 0 }, text = { Text("Library") })
                     Tab(tab == 1, onClick = { tab = 1 }, text = { Text("Spotify") })
                     Tab(tab == 2, onClick = { tab = 2 }, text = { Text("Sound") })
+                    Tab(tab == 3, onClick = { tab = 3 }, text = { Text("Acquire") })
                 }
                 if (tab == 0) Row(Modifier.weight(1f).fillMaxWidth()) {
                     AlbumList(st.albums, selected, Modifier.width(360.dp).fillMaxHeight()) { selected = it }
                     val album = st.albums.firstOrNull { it.key == selected } ?: st.albums.firstOrNull()
                     TrackList(album, ui, Modifier.weight(1f).fillMaxHeight()) { i -> album?.let { app.playLocal(it.tracks, i) } }
                 } else if (tab == 1) SpotifyPane(app, sp, Modifier.weight(1f).fillMaxWidth())
-                else DspPane(app, ui, Modifier.weight(1f).fillMaxWidth())
+                else if (tab == 2) DspPane(app, ui, Modifier.weight(1f).fillMaxWidth())
+                else AcquirePane(app, st, Modifier.weight(1f).fillMaxWidth())
                 HorizontalDivider()
                 // Spotify gets its own surface with attribution; it never shares the local Now Playing.
                 if (st.session == Session.SPOTIFY && spState.item != null) SpotifyNowPlaying(app, spState) else NowPlaying(app, ui)

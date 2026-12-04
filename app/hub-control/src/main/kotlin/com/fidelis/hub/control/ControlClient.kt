@@ -65,6 +65,19 @@ class ControlClient(input: InputStream, private val output: OutputStream, privat
         call("UpdatePlaybackDeviceStatus", p).error?.let { throw HubCallException(it) }
     }
 
+    // ---- acquisition (the hub runs it; the desktop only asks and chooses) ------------------------
+    fun downloads(): List<com.fidelis.hub.api.DownloadDto> =
+        call("GetDownloadQueue", kotlinx.serialization.builtins.ListSerializer(com.fidelis.hub.api.DownloadDto.serializer()))
+    fun requestDownload(r: com.fidelis.hub.api.DownloadRequest): com.fidelis.hub.api.DownloadDto =
+        call("RequestDownload", com.fidelis.hub.api.DownloadDto.serializer(), buildMap {
+            put("artist", r.artist); put("title", r.title)
+            r.album?.let { put("album", it) }; r.durationMs?.let { put("durationMs", it.toString()) }; r.mbRecordingId?.let { put("mbRecordingId", it) }
+        })
+    fun selectCandidate(downloadId: String, candidateId: String): com.fidelis.hub.api.DownloadDto =
+        call("SelectCandidate", com.fidelis.hub.api.DownloadDto.serializer(), mapOf("downloadId" to downloadId, "candidateId" to candidateId))
+    fun cancelDownload(downloadId: String): Boolean =
+        call("CancelDownload", kotlinx.serialization.json.JsonPrimitive.serializer(), mapOf("downloadId" to downloadId)).content == "true"
+
     override fun close() = closer.close()
 
     companion object {
