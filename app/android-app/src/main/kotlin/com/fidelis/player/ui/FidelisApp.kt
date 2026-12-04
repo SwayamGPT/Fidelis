@@ -61,10 +61,13 @@ fun FidelisApp(service: PlayerService?, library: LibrarySnapshot?, permissionDen
             Column(Modifier.fillMaxSize().safeDrawingPadding()) {
                 val ui by (service?.ui ?: remember { kotlinx.coroutines.flow.MutableStateFlow(PlayerUiState()) }).collectAsState()
                 var showSpotify by remember { mutableStateOf(false) }
+                var showHub by remember { mutableStateOf(false) }
                 BackHandler(enabled = showSpotify) { showSpotify = false }
+                BackHandler(enabled = showHub) { showHub = false }
                 Box(Modifier.weight(1f)) {
                     if (showSpotify && service != null) SpotifyScreen(service.spotify) { showSpotify = false }
-                    else Library(library, permissionDenied, onRescan, { showSpotify = true }, ui.queue.getOrNull(ui.index)?.id) { list, i ->
+                    else if (showHub && service != null) HubScreen(service.hub, { showHub = false }) { items, i -> service.playQueue(items, i) }
+                    else Library(library, permissionDenied, onRescan, { showSpotify = true }, { showHub = true }, ui.queue.getOrNull(ui.index)?.id) { list, i ->
                         val svc = service ?: return@Library
                         svc.playQueue(list.map { it.toQueueItem(svc) }, i)
                     }
@@ -84,7 +87,7 @@ fun FidelisApp(service: PlayerService?, library: LibrarySnapshot?, permissionDen
 private enum class Tab { ALBUMS, TRACKS }
 
 @Composable
-private fun Library(library: LibrarySnapshot?, denied: Boolean, onRescan: () -> Unit, onSpotify: () -> Unit, playingId: String?, onPlay: (List<AllTracks>, Int) -> Unit) {
+private fun Library(library: LibrarySnapshot?, denied: Boolean, onRescan: () -> Unit, onSpotify: () -> Unit, onHub: () -> Unit, playingId: String?, onPlay: (List<AllTracks>, Int) -> Unit) {
     var query by remember { mutableStateOf("") }
     var tab by remember { mutableStateOf(Tab.ALBUMS) }
     var album by remember { mutableStateOf<AllReleases?>(null) }
@@ -92,6 +95,7 @@ private fun Library(library: LibrarySnapshot?, denied: Boolean, onRescan: () -> 
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(16.dp, 12.dp, 8.dp, 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Fidelis", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            TextButton(onClick = onHub) { Text("Hub") }
             TextButton(onClick = onSpotify) { Text("Spotify") }
             TextButton(onClick = onRescan) { Text("Rescan") }
         }

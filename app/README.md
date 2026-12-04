@@ -11,6 +11,7 @@ This is the production Gradle build. Phase 0 spikes stay in `android/`, `windows
 | `hub-api` | Kotlin/JVM | Hub API v1 wire types (shared by phone, desktop and hub). |
 | `acquisition` | Kotlin/JVM | The acquisition engine (replaces the Soulseek client): MusicBrainz identity, slskd search/transfer, two-stage ranking, durable state machine with retries, full-decode verification, verify-then-promote imports with a journal and crash recovery. |
 | `spotify` | Kotlin/JVM | Spotify, within `docs/spotify-policy-review.md`. PKCE login (no client secret), Connect control over the Web API, live search capped at the dev-mode limit, `SessionArbiter` (local and Spotify never overlap; each start waits for the other side to *confirm* it stopped), in-memory TTL caches only. Android adds an App Remote backend when `android-app/fetch-spotify-sdk.sh` has fetched the SDK. |
+| `hub-client` | Kotlin/JVM (Android-safe) | The phone's side of the hub:<br>• Pairing from a `fidelis-pair:` link, with a certificate-pinned `HttpsURLConnection` and fallback across LAN and Tailscale addresses.<br>• Cursor-based sync into an atomically replaced mirror. A 410 response falls back to the snapshot.<br>• `HubStreamSource`: Range-backed random access for the decoder.<br>• `OfflineStore`: resumable downloads, promoted only after size, SHA-256 and FLAC MD5 checks; pinned copies are kept, unpinned ones are evicted least recently used first.<br>• `PlaybackResolver`: device copy, then hub stream (if the network policy allows), then a user-confirmed Spotify suggestion, then unavailable. |
 | `hub-control` | Kotlin/JVM | Client of the hub's local control pipe (named pipe on Windows, Unix socket elsewhere): status, library snapshot, file resolution, playback status reports. |
 | `hub-server` | Kotlin/JVM (Windows service) | The hub: Ktor HTTPS API (pairing, scoped tokens, Range audio, sync feed, downloads, SSE), SQLite sole writer, backups, ACL'd control pipe. See [hub-server/README.md](hub-server/README.md). |
 | `desktop-app` | Compose Desktop (Windows) | The Windows player. `PlaybackEngine` over `WasapiSink`, a JNA binding to the Rust WASAPI exclusive-mode engine (`windows/fidelis-audio`, ABI 2: pause without underruns, exact per-generation position). `WasapiNegotiator` tries the source's own format, then lossless wider containers; it never resamples, so a device that refuses them all is an explicit error. Library from the hub over the control pipe (files opened directly) or from a folder. Reports what it plays to the hub. |
@@ -55,3 +56,16 @@ CI (`.github/workflows/app.yml`) runs the same on every push and attaches a sign
 2. Redirect URIs: `http://127.0.0.1/callback` (desktop) and `fidelis-player://spotify-auth` (Android). For App Remote, also add the package `com.fidelis.player` (or `.debug`) and its signing SHA-1.
 3. Enter the Client ID in the app's Spotify screen. Alternatively, set `FIDELIS_SPOTIFY_CLIENT_ID` (desktop) or `-PspotifyClientId=` (Android build).
 4. Fidelis stores only the OAuth token: `%APPDATA%\Fidelis\spotify-token.json` on Windows, or app-private storage on Android. Disconnect deletes it.
+
+## Phone ↔ hub (Phase 7)
+- **Pair:** paste the link from `fidelis-hub pair` under **Hub** in the app.
+- **Sync:**
+  - Runs when the Hub screen opens or on **Sync**.
+  - The change log decides whether anything changed since the committed cursor. The catalog is then re-read as one consistent document.
+  - If the hub has pruned past the phone's cursor, sync takes the snapshot.
+- **Play:** resolved when the engine opens each track, in this order:
+  1. a verified copy on the phone;
+  2. a stream from the hub (not on metered networks unless allowed);
+  3. if you enabled it, a prompt to search Spotify (never spliced into the local queue);
+  4. otherwise unavailable, with the reason.
+- **Keep on phone:** downloads an album's best files and pins them. Unpinned copies may be evicted. With no hub reachable, the phone still plays everything kept on it.

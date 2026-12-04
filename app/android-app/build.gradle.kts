@@ -66,6 +66,7 @@ dependencies {
     implementation(project(":core-playback"))
     implementation(project(":library"))
     implementation(project(":spotify"))
+    implementation(project(":hub-client"))
     if (appRemoteAar.exists()) {
         implementation(files(appRemoteAar))
         implementation("com.google.code.gson:gson:2.11.0") // App Remote's protocol serializer

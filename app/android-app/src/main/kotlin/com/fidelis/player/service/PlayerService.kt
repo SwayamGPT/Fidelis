@@ -82,6 +82,8 @@ class PlayerService : Service() {
 
     /** Spotify (optional). Local and Spotify playback never overlap: local starts go through its arbiter. */
     lateinit var spotify: AndroidSpotify; private set
+    /** The paired hub: synced catalog, offline copies, play-time resolution. */
+    lateinit var hub: com.fidelis.player.hub.HubRepository; private set
 
     override fun onCreate() {
         super.onCreate()
@@ -89,6 +91,7 @@ class PlayerService : Service() {
             override fun pauseLocal() = engine.pause()
             override fun localAudible() = _ui.value.state == PlayState.PLAYING
         })
+        hub = com.fidelis.player.hub.HubRepository(this)
         pendingSpotifyRedirect?.let { pendingSpotifyRedirect = null; spotify.completeLogin(it) }
         am = getSystemService(AudioManager::class.java)
         output = AndroidAudioOutput(this)
@@ -109,6 +112,7 @@ class PlayerService : Service() {
     override fun onBind(intent: Intent?): IBinder = LocalBinder()
 
     override fun onDestroy() {
+        hub.close()
         spotify.close()
         engine.close()
         output.releasePreference()

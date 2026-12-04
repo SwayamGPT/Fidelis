@@ -128,3 +128,28 @@ object Scopes {
 
 @Serializable data class PlaybackDeviceStatus(val sessionId: String?, val device: String?, val mode: String?, val verification: String?, val format: String?, val updatedAt: Long?)
 @Serializable data class DesktopSession(val sessionId: String, val user: String, val pid: Long)
+
+/**
+ * Everything a phone needs to pair, in one pasteable link printed by `fidelis-hub pair`:
+ * fidelis-pair:?code=…&fp=<cert SHA-256>&a=host:port,host:port
+ * The certificate fingerprint is pinned: the phone trusts only that certificate.
+ */
+data class PairingLink(val code: String, val certificateSha256: String, val addresses: List<String>) {
+    fun format(): String = "fidelis-pair:?code=" + enc(code) + "&fp=" + enc(certificateSha256) + "&a=" + enc(addresses.joinToString(","))
+
+    companion object {
+        private fun enc(s: String) = java.net.URLEncoder.encode(s, Charsets.UTF_8)
+        fun parse(link: String): PairingLink? {
+            val t = link.trim()
+            if (!t.startsWith("fidelis-pair:")) return null
+            val q = t.substringAfter('?', "").split('&').filter { '=' in it }.associate {
+                it.substringBefore('=') to java.net.URLDecoder.decode(it.substringAfter('='), Charsets.UTF_8)
+            }
+            val code = q["code"]?.takeIf { it.isNotBlank() } ?: return null
+            val fp = q["fp"]?.uppercase()?.takeIf { Regex("([0-9A-F]{2}:){31}[0-9A-F]{2}").matches(it) } ?: return null
+            val addrs = q["a"].orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() }
+            if (addrs.isEmpty()) return null
+            return PairingLink(code, fp, addrs)
+        }
+    }
+}

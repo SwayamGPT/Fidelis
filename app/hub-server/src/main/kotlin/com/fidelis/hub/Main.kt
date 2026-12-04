@@ -35,6 +35,8 @@ fun main(args: Array<String>) {
             println("Pairing code: ${p.code}   (valid 5 minutes, single use)")
             println("Hub addresses: ${p.addresses.joinToString { "${it}:${p.port}" }}")
             println("Certificate SHA-256 (check it matches on the phone): ${p.certificateSha256}")
+            println("Pairing link (paste into Fidelis on the phone):")
+            println("  " + com.fidelis.hub.api.PairingLink(p.code, p.certificateSha256, p.addresses.map { "$it:${p.port}" }).format())
         }
         "status" -> control(dataDir, "GetHubStatus") { println(it) }
         "devices" -> control(dataDir, "ListDevices") { println(it) }

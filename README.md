@@ -28,6 +28,7 @@ app/                        production Gradle build (see app/README.md)
   core-playback/            playback engine: gapless, format changes, seek, device re-plan
   library/                  library DB (SQLDelight), scanner, identity matching, verification
   hub-api/, hub-server/     the Windows hub service: HTTPS API, pairing, sync, control pipe
+  hub-client/               phone side of the hub: pinned HTTPS, sync, offline copies, resolver
   hub-control/              control-pipe client (desktop app, CLI)
   spotify/                  Spotify provider: PKCE, Connect control, search, session arbiter (policy-gated)
   desktop-app/              the Windows player (Compose Desktop, WASAPI exclusive via the Rust engine)

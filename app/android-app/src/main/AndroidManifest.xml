@@ -15,6 +15,8 @@
 
     <!-- Spotify Web API (search, Connect control) and cover art. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Hub streaming policy: no streaming over metered (mobile) data unless the user allows it. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
     <uses-feature android:name="android.hardware.usb.host" android:required="false" />
 

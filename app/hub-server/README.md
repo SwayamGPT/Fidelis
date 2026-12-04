@@ -21,7 +21,7 @@ The desktop player talks to it over an ACL-restricted named pipe.
    ```powershell
    & "C:\Program Files\Fidelis Hub\bin\fidelis-hub.bat" pair
    ```
-   Enter the code on the phone and check that the certificate fingerprint shown there matches. Codes last 5 minutes and work once.
+   It prints a `fidelis-pair:?code=…&fp=…&a=…` link. Paste it into the phone (Fidelis, then Hub). The link carries the certificate fingerprint, so the phone pins that certificate from its first connection and refuses any other. Codes last 5 minutes and work once.
 
 To uninstall, run `windows\uninstall-service.ps1`. It keeps the data folder unless you pass `-RemoveData`, and it never touches your music.
 
