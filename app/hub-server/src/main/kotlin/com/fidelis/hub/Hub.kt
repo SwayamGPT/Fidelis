@@ -1,6 +1,12 @@
 package com.fidelis.hub
 
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
+import com.fidelis.acquisition.Acquisition
+import com.fidelis.acquisition.AcquisitionEngine
+import com.fidelis.acquisition.EngineConfig
+import com.fidelis.acquisition.MusicBrainzClient
+import com.fidelis.acquisition.SlskdClient
+import com.fidelis.acquisition.StoredAcquisition
 import com.fidelis.codec.flac.ChannelSource
 import com.fidelis.hub.api.AlbumDto
 import com.fidelis.hub.api.AlbumTrackDto
@@ -8,8 +14,6 @@ import com.fidelis.hub.api.ArtistDto
 import com.fidelis.hub.api.AudioFormat
 import com.fidelis.hub.api.ChangeDto
 import com.fidelis.hub.api.ChangesDto
-import com.fidelis.hub.api.DownloadDto
-import com.fidelis.hub.api.DownloadRequest
 import com.fidelis.hub.api.FileDto
 import com.fidelis.hub.api.HubEvent
 import com.fidelis.hub.api.LibraryDto
@@ -46,6 +50,10 @@ data class HubConfig(
     val pipeName: String = "fidelis-hub",
     /** SID (Windows) of the interactive user allowed on the control pipe; null = owner only. */
     val pipeUserSid: String? = null,
+    /** slskd on this machine (must listen on localhost only). */
+    val slskdUrl: String = "http://127.0.0.1:5030",
+    val slskdApiKey: String? = null,
+    val slskdDownloads: File? = null,
 ) {
     companion object {
         /** Reads `hub.properties` in [dataDir] if present; env vars override (FIDELIS_HUB_*). */
@@ -63,23 +71,12 @@ data class HubConfig(
                 backupKeep = v("backup.keep")?.toInt() ?: 7,
                 downloadsPerDevicePerDay = v("downloads.per.device.per.day")?.toInt() ?: 200,
                 pipeUserSid = v("pipe.user.sid"),
+                slskdUrl = v("slskd.url") ?: "http://127.0.0.1:5030",
+                slskdApiKey = v("slskd.api.key"),
+                slskdDownloads = v("slskd.downloads.dir")?.let(::File),
             )
         }
     }
-}
-
-/** Phase 4 provides the slskd engine; until then requests are stored and wait. */
-interface Acquisition {
-    val status: String
-    fun request(req: DownloadRequest, deviceId: String): DownloadDto
-    fun list(): List<DownloadDto>
-    fun get(id: String): DownloadDto?
-    fun cancel(id: String): Boolean
-    fun select(id: String, candidateId: String): DownloadDto?
-    fun requestsToday(deviceId: String): Int
-    /** Called by the hub after it starts; the engine reports changes through [publish]. */
-    fun start(publish: (DownloadDto) -> Unit) {}
-    fun stop() {}
 }
 
 fun openSqlite(file: File): JdbcSqliteDriver {
@@ -114,7 +111,18 @@ class Hub(
     private var scheduler: ScheduledExecutorService? = null
 
     companion object {
-        fun open(config: HubConfig, acquisitionFactory: (Library) -> Acquisition = { StoredAcquisition(it.db, System::currentTimeMillis) }): Hub {
+        /** slskd configured → the real engine; otherwise requests are stored until it is. */
+        fun defaultAcquisition(config: HubConfig): (Library) -> Acquisition = { lib ->
+            val key = config.slskdApiKey
+            val dl = config.slskdDownloads
+            val loopback = runCatching { java.net.URI(config.slskdUrl).host in setOf("127.0.0.1", "localhost", "::1", "[::1]") }.getOrDefault(false)
+            if (!loopback) Log.warn("slskd.url must point at this machine (localhost); acquisition disabled")
+            if (key.isNullOrBlank() || dl == null || !loopback) StoredAcquisition(lib.db)
+            else AcquisitionEngine(lib, SlskdClient(config.slskdUrl, key), MusicBrainzClient(userAgent = "Fidelis/${Hub::class.java.`package`?.implementationVersion ?: "dev"} ( https://github.com/SwayamGPT/Fidelis )"),
+                EngineConfig(slskdDownloads = dl, musicDir = config.musicDir))
+        }
+
+        fun open(config: HubConfig, acquisitionFactory: (Library) -> Acquisition = defaultAcquisition(config)): Hub {
             config.dataDir.mkdirs()
             val lib = Library.open(openSqlite(File(config.dataDir, "library.db")))
             val hubDriver = openSqlite(File(config.dataDir, "hub.db"))
@@ -256,21 +264,5 @@ object Log {
     }
 }
 
-/** Phase 3 acquisition: requests are stored durably; nothing searches until the Phase 4 engine is plugged in. */
-class StoredAcquisition(private val db: com.fidelis.library.db.LibraryDatabase, private val clock: () -> Long) : Acquisition {
-    override val status = "not configured"
-    private val q get() = db.acquisitionQueries
-    override fun request(req: DownloadRequest, deviceId: String): DownloadDto {
-        val id = java.util.UUID.randomUUID().toString()
-        val now = clock()
-        q.insertDownload(id, "Searching", req.artist, req.title, req.album, req.mbRecordingId, req.durationMs, deviceId, now, now)
-        return get(id)!!
-    }
-    override fun list() = q.allDownloads().executeAsList().map { it.dto() }
-    override fun get(id: String) = q.downloadById(id).executeAsOneOrNull()?.dto()
-    override fun cancel(id: String): Boolean { if (get(id) == null) return false; q.setDownloadState("Rejected", "cancelled", clock(), id); return true }
-    override fun select(id: String, candidateId: String): DownloadDto? = null
-    override fun requestsToday(deviceId: String) = q.allDownloads().executeAsList().count { it.requested_by == deviceId && it.created_at > clock() - 86_400_000 }
-}
 
-fun com.fidelis.library.db.Downloads.dto() = DownloadDto(id, state, artist, title, album, error, attempts.toInt(), emptyList(), created_at, updated_at)
+fun com.fidelis.library.db.Downloads.dto() = com.fidelis.hub.api.DownloadDto(id, state, artist, title, album, error, attempts.toInt(), emptyList(), created_at, updated_at)

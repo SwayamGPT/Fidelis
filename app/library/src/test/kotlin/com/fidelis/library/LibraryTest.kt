@@ -187,4 +187,16 @@ class LibraryTest {
         assertEquals(Keys.artist("Simon & Garfunkel"), Keys.artist("Simon and Garfunkel"))
         assertEquals(Keys.artist("Beyoncé"), Keys.artist("Beyonce"))
     }
+
+    @Test fun upgradesVersion1Databases() {
+        val f = File(root, "v1.db")
+        File("src/main/sqldelight/databases/1.db").copyTo(f)
+        JdbcSqliteDriver("jdbc:sqlite:${f.path}").use { it.execute(null, "PRAGMA user_version = 1", 0) }
+        val lib = Library.open(JdbcSqliteDriver("jdbc:sqlite:${f.path}"))
+        lib.db.acquisitionQueries.insertDownload("d1", "Searching", "A", "T", null, null, null, "dev", 1, 1)
+        lib.db.acquisitionQueries.setWork("{}", 2, "d1")
+        assertEquals("{}", lib.db.acquisitionQueries.downloadById("d1").executeAsOne().work)
+        val v = lib.driver.executeQuery(null, "PRAGMA user_version", { c -> app.cash.sqldelight.db.QueryResult.Value(c.next().value.let { c.getLong(0) }) }, 0).value
+        assertEquals(com.fidelis.library.db.LibraryDatabase.Schema.version, v)
+    }
 }

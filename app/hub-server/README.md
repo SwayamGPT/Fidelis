@@ -80,3 +80,30 @@ cd app
 printf 'music.dir=/path/to/music\nport=8443\n' > ~/.fidelis/hub/hub.properties
 hub-server/build/install/fidelis-hub/bin/fidelis-hub run
 ```
+
+## Acquisition (slskd)
+The hub drives a local [slskd](https://github.com/slskd/slskd) through its REST API. slskd must listen on localhost only. Add these lines to `hub.properties`:
+```properties
+slskd.url=http://127.0.0.1:5030
+slskd.api.key=<slskd API key>          # hub.properties is readable by the service and Administrators only
+slskd.downloads.dir=D:/slskd/downloads  # slskd's directories.downloads
+```
+Each request runs this state machine:
+
+`Searching → CandidatesFound → AwaitingSelection / Downloading → Verifying → MetadataMatching → Importing → Available`
+
+The side exits are `NotFound`, `Rejected` and `Failed`. A request is retried after 1 h, then 6 h, then 24 h before it ends.
+- **Identity:** comes from MusicBrainz, by MBID or by a confident search for a studio recording of agreeing length. It is never taken from Spotify data.
+- **Candidate choice:**
+  - Candidates are ranked in two stages: hard checks, then a weighted score (identity 65, release 15, integrity 10, format 5, availability 5).
+  - The best candidate starts on its own only when it is clearly good.
+  - Live, acoustic and remix suspects, and durations that disagree, go to `AwaitingSelection` for you to pick.
+- **Verification:** every frame CRC and the STREAMINFO MD5 must pass, and the duration must be within ±3 s. Otherwise the next candidate is tried.
+- **Import:** verify-then-promote.
+  - The file is copied into a staging folder inside the library and tagged there with MusicBrainz ids and `FIDELIS_IMPORT_ID`. The tag rewrite is itself verified and atomic.
+  - It is then renamed atomically to `<Album artist>/<Album (Year)>/<NN> <Title>.flac`.
+  - Finally it is committed to the database with `source_authenticity = CLAIMED_LOSSLESS`.
+  - Each step is recorded in `import_journal`. On restart, orphaned staging files are removed and half-finished imports resume from the last recorded step.
+- **Duplicates:** identical audio that already exists is not imported twice.
+
+Only acquire music you have the right to.

@@ -57,7 +57,7 @@ class ControlHandler(private val hub: Hub, private val port: () -> Int) {
     private fun dispatch(req: PipeRequest): JsonElement = when (req.method) {
         "GetHubStatus" -> HubJson.encodeToJsonElement(HubStatus(
             hub.config.name, hub.version, port(), hub.certificateSha256, hubAddresses(), hub.stats(),
-            hub.auth.activeDevices().toInt(), hub.acquisition.list().count { it.state !in TERMINAL }, hub.acquisition.status, hub.problems.toList(),
+            hub.auth.activeDevices().toInt(), hub.acquisition.list().count { it.state !in com.fidelis.acquisition.States.TERMINAL }, hub.acquisition.status, hub.problems.toList(),
         ))
         "GetLibrarySnapshot" -> HubJson.encodeToJsonElement(hub.libraryDto())
         "GetDownloadQueue" -> HubJson.encodeToJsonElement(hub.acquisition.list())
@@ -79,12 +79,17 @@ class ControlHandler(private val hub: Hub, private val port: () -> Int) {
         }
         "ListDevices" -> HubJson.encodeToJsonElement(hub.auth.devices())
         "RevokeDevice" -> JsonPrimitive(hub.auth.revoke(str(req, "deviceId") ?: error("deviceId required")))
+        "RequestDownload" -> HubJson.encodeToJsonElement(hub.acquisition.request(
+            com.fidelis.hub.api.DownloadRequest(str(req, "artist") ?: error("artist required"), str(req, "title") ?: error("title required"),
+                str(req, "album"), str(req, "durationMs")?.toLongOrNull(), str(req, "mbRecordingId")), "desktop").also { hub.publish(com.fidelis.hub.api.HubEvent.Download(it)) })
+        "SelectCandidate" -> hub.acquisition.select(str(req, "downloadId") ?: error("downloadId required"), str(req, "candidateId") ?: error("candidateId required"))
+            ?.let { HubJson.encodeToJsonElement(it) } ?: error("download is not awaiting a selection")
+        "CancelDownload" -> JsonPrimitive(hub.acquisition.cancel(str(req, "downloadId") ?: error("downloadId required")))
         "Rescan" -> { val r = hub.rescan(); JsonPrimitive("+${r.added} ~${r.updated} missing ${r.missing} unreadable ${r.unreadable}") }
         "Backup" -> JsonPrimitive(hub.backup().name)
         else -> error("unknown method ${req.method}")
     }
 
-    companion object { val TERMINAL = setOf("Available", "NotFound", "Rejected", "Failed") }
 }
 
 interface ControlServer : AutoCloseable { fun start() }
@@ -138,9 +143,12 @@ class WindowsControlServer(private val name: String, private val userSid: String
     fun sddl(): String = "D:P(A;;GA;;;SY)(A;;GA;;;BA)" + (userSid?.let { "(A;;GRGW;;;$it)" } ?: "(A;;GRGW;;;OW)")
 
     override fun start() {
+        // The first instance exists before start() returns, so a client can connect immediately.
+        var first: WinNT.HANDLE? = createInstance()
         thread(name = "control-pipe", isDaemon = true) {
             while (running) {
-                val h = createInstance()
+                val h = first ?: createInstance()
+                first = null
                 if (h == WinBase.INVALID_HANDLE_VALUE) { Log.warn("CreateNamedPipe failed", "error" to k32.GetLastError()); Thread.sleep(1000); continue }
                 val connected = k32.ConnectNamedPipe(h, null) || k32.GetLastError() == WinError.ERROR_PIPE_CONNECTED
                 if (!connected) { k32.CloseHandle(h); continue }
@@ -205,7 +213,13 @@ class ControlClient(private val input: InputStream, private val output: OutputSt
     companion object {
         fun connect(dataDir: File, pipeName: String = "fidelis-hub"): ControlClient =
             if (isWindows()) {
-                val raf = java.io.RandomAccessFile("\\\\.\\pipe\\$pipeName", "rw")
+                // The pipe can be momentarily absent (service starting) or busy (between instances): retry briefly.
+                val deadline = System.currentTimeMillis() + 5_000
+                var raf: java.io.RandomAccessFile? = null
+                while (raf == null) {
+                    try { raf = java.io.RandomAccessFile("\\\\.\\pipe\\$pipeName", "rw") }
+                    catch (e: java.io.FileNotFoundException) { if (System.currentTimeMillis() > deadline) throw e; Thread.sleep(50) }
+                }
                 ControlClient(Channels.newInputStream(raf.channel), Channels.newOutputStream(raf.channel), raf)
             } else {
                 val ch = java.nio.channels.SocketChannel.open(UnixDomainSocketAddress.of(File(dataDir, "control.sock").toPath()))

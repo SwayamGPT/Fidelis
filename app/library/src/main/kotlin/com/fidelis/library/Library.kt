@@ -79,7 +79,10 @@ class Library(val driver: SqlDriver, private val clock: () -> Long = System::cur
      * (re)read; files no longer listed become MISSING (kept, so identities and playlists survive a
      * disconnected drive). Each file commits in its own transaction.
      */
-    fun scan(entries: Sequence<LibraryEntry>, removeMissing: Boolean = false): ScanReport {
+    /**
+     * @param markMissing false for a partial scan (e.g. one imported file): files not listed are left alone.
+     */
+    fun scan(entries: Sequence<LibraryEntry>, removeMissing: Boolean = false, markMissing: Boolean = true): ScanReport {
         var added = 0; var updated = 0; var unchanged = 0; var unreadable = 0
         val errors = mutableListOf<String>()
         val seen = HashSet<String>()
@@ -120,7 +123,7 @@ class Library(val driver: SqlDriver, private val clock: () -> Long = System::cur
             }
         }
         var missing = 0
-        db.transaction {
+        if (markMissing) db.transaction {
             for (f in files.allFilePaths().executeAsList()) {
                 if (f.path in seen) continue
                 if (removeMissing) files.deleteFile(f.id)

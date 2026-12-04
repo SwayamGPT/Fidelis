@@ -30,6 +30,7 @@ sqldelight {
 val ktor = "3.0.3"
 dependencies {
     implementation(project(":library"))
+    implementation(project(":acquisition"))
     implementation(project(":hub-api"))
     implementation("app.cash.sqldelight:sqlite-driver:2.0.2")
     implementation("io.ktor:ktor-server-core:$ktor")

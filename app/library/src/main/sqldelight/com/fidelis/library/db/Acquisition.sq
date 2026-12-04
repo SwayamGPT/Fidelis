@@ -13,6 +13,7 @@ CREATE TABLE downloads (
     attempts INTEGER NOT NULL DEFAULT 0,
     next_attempt_at INTEGER,
     requested_by TEXT NOT NULL,         -- device id
+    work TEXT,                          -- engine state (JSON): search id, candidates, selection, transfer
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
 );
@@ -48,3 +49,8 @@ journal:
 INSERT OR REPLACE INTO import_journal(import_id, step, at, detail) VALUES (?, ?, ?, ?);
 journalOf:
 SELECT * FROM import_journal WHERE import_id = ? ORDER BY at;
+
+setWork:
+UPDATE downloads SET work = ?, updated_at = ? WHERE id = ?;
+activeDownloads:
+SELECT * FROM downloads WHERE state NOT IN ('Available', 'NotFound', 'Rejected', 'Failed') ORDER BY created_at;

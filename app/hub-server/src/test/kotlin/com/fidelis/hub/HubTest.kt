@@ -218,6 +218,8 @@ class HubTest {
                 cc.call("RegisterDesktopSession", mapOf("sessionId" to "s1", "user" to "me", "pid" to "42"))
                 cc.call("UpdatePlaybackDeviceStatus", mapOf("device" to "DAC", "mode" to "BIT_PERFECT", "format" to "24/96"))
                 assertEquals("DAC", hub.playback.get().device); assertEquals("s1", hub.playback.get().sessionId)
+                val dl = HubJson.decodeFromJsonElement(com.fidelis.hub.api.DownloadDto.serializer(), cc.call("RequestDownload", mapOf("artist" to "A", "title" to "T")).result!!)
+                assertEquals("true", cc.call("CancelDownload", mapOf("downloadId" to dl.id)).result.toString())
             }
         } finally { server.close() }
         repeat(3) { hub.backup(); Thread.sleep(1100) }
