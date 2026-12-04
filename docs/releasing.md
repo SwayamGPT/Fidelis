@@ -9,7 +9,7 @@ CI lives in `.github/workflows/android.yml` (diagnostics APK) and `.github/workf
 | Push of a tag, signing secrets **not** set | The same release, but the APKs are **test builds** signed with CI's throwaway debug key, named `*-debug.apk`, and the release is always a pre-release. The Windows player MSI and hub bundle need no secrets and are attached either way. |
 
 ## One-time setup: signing secrets
-Add these in the repo under **Settings → Secrets and variables → Actions → New repository secret**. The values are in `fidelis-signing-secrets.txt`.
+Add these in the repo under **Settings → Secrets and variables → Actions → New repository secret**. The keystore was made with `keytool -genkeypair -storetype PKCS12 -keystore fidelis-release.jks -alias fidelis -keyalg RSA -keysize 4096 -validity 10000`; keep it and its password backed up outside the repo.
 
 | Secret | Value |
 |---|---|
@@ -29,7 +29,7 @@ Once the secrets are added, the next tag publishes signed APKs as described belo
 
 Public certificate fingerprint (SHA-256), for checking downloads:
 ```
-8A:87:B3:92:67:0A:CF:1E:4A:58:31:1B:70:A0:CE:66:14:A3:1D:32:17:53:71:A5:6E:83:AE:E8:A6:BE:27:B4
+88:78:F0:83:5C:1C:A2:A9:10:C6:0C:20:A3:20:C5:20:AB:2E:3C:6E:8F:CA:DB:DA:22:67:7C:74:F1:4B:60:A0
 ```
 
 ## Cutting a release
