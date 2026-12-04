@@ -105,7 +105,9 @@ Notes:
 ## Spotify (policy-gated)
 - **Android:** App Remote SDK. **Windows:** Web API Connect controls the Spotify desktop app.
 - Acquisition never consumes Spotify API data directly. The identity comes from MusicBrainz, using the visible artist and title or a manual search.
-- Batch "get lossless for a whole playlist" is deferred until the policy review is done.
+- Batch "get lossless for a whole playlist" is **dropped**: the policy review (`docs/spotify-policy-review.md`) found it conflicts with the Developer Policy and Terms.
+- Spotify metadata is fetched live and cached only briefly; it is never stored in the library DB.
+- Every Spotify playback surface shows cover art, metadata, attribution and a link back.
 - Spotify metadata is attributed and linked back to Spotify.
 
 ## Acquisition (slskd)

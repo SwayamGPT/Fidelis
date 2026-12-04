@@ -41,14 +41,30 @@ jobs:
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "$ANDROID_PLATFORM" "build-tools;$ANDROID_BUILD_TOOLS" > /dev/null
 
-      - name: Unit tests, lint, debug build
-        run: ./gradlew --no-daemon :core-diag:test :audio-diagnostics:lintDebug :audio-diagnostics:assembleDebug
+      - name: Fetch Spotify App Remote SDK (SHA-256 pinned)
+        run: spotify-remote/fetch-sdk.sh
+
+      - name: Unit tests, lint, debug builds
+        env:
+          # The client id is not a secret; set it as a repository variable to get a working D1 APK.
+          SPOTIFY_CLIENT_ID: ${{ vars.SPOTIFY_CLIENT_ID }}
+        run: >-
+          ./gradlew --no-daemon -PspotifyClientId="$SPOTIFY_CLIENT_ID"
+          :core-diag:test :audio-diagnostics:lintDebug :audio-diagnostics:assembleDebug
+          :spotify-remote:lintDebug :spotify-remote:assembleDebug
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v7
         with:
           name: fidelis-diagnostics-debug-${{ github.sha }}
           path: android/audio-diagnostics/build/outputs/apk/debug/*.apk
+          retention-days: 14
+
+      - name: Upload Spotify App Remote spike APK (D1)
+        uses: actions/upload-artifact@v7
+        with:
+          name: fidelis-spotify-remote-debug-${{ github.sha }}
+          path: android/spotify-remote/build/outputs/apk/debug/*.apk
           retention-days: 14
 
       - name: Upload test and lint reports
@@ -59,6 +75,7 @@ jobs:
           path: |
             android/core-diag/build/reports/tests/
             android/audio-diagnostics/build/reports/lint-results-debug.*
+            android/spotify-remote/build/reports/lint-results-debug.*
           retention-days: 14
           if-no-files-found: ignore
 

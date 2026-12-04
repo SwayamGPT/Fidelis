@@ -76,9 +76,11 @@ Built: `acquisition/slskd-spike`. How to run it is in `acquisition/README.md`. C
 |---|---|---|
 | C1 | slskd API | Search, download, cancel and resume all work through the REST API; the file passes `flac -t`; the import is atomic and journaled |
 
-## D. Spotify (`spotify/`, not built yet)
-| Test | Pass |
-|---|---|
-| App Remote (Android) | Connects, controls playback, observes state, survives Spotify being killed |
-| Connect (Windows) | Controls the Spotify desktop app through the Web API |
-| Policy and account | Developer-mode limits and the developer terms reviewed against the intended integration; conclusion recorded |
+## D. Spotify (`spotify/`, `android/spotify-remote/`)
+Built. How to run them is in `spotify/README.md`; the policy review is `docs/spotify-policy-review.md`. CI covers D2 against a fake Spotify and builds the D1 APK; the verdicts need a Premium account and a registered developer app.
+
+| ID | Test | Pass |
+|---|---|---|
+| D1 | App Remote (Android) | Connects, controls playback, observes state, survives Spotify being killed |
+| D2 | Connect (Windows) | Controls the Spotify desktop app through the Web API; handoff pauses Spotify before local playback |
+| D3 | Policy and account | Developer-mode limits and the developer terms reviewed against the intended integration; conclusion recorded |

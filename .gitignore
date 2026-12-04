@@ -16,3 +16,7 @@ phase0-capture-*/
 *signing-secrets*
 # Rust
 target/
+# Spotify App Remote SDK: fetched by android/spotify-remote/fetch-sdk.sh, not committed
+android/spotify-remote/libs/
+# Non-secret debug key of the D1 spike (stable SHA-1 for the Spotify dashboard)
+!android/spotify-remote/spike-debug.keystore

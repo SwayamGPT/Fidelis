@@ -2,6 +2,7 @@
 
 [![Android](https://github.com/SwayamGPT/Fidelis/actions/workflows/android.yml/badge.svg)](https://github.com/SwayamGPT/Fidelis/actions/workflows/android.yml)
 [![Acquisition](https://github.com/SwayamGPT/Fidelis/actions/workflows/acquisition.yml/badge.svg)](https://github.com/SwayamGPT/Fidelis/actions/workflows/acquisition.yml)
+[![Spotify Connect](https://github.com/SwayamGPT/Fidelis/actions/workflows/spotify.yml/badge.svg)](https://github.com/SwayamGPT/Fidelis/actions/workflows/spotify.yml)
 [![Windows audio engine](https://github.com/SwayamGPT/Fidelis/actions/workflows/windows.yml/badge.svg)](https://github.com/SwayamGPT/Fidelis/actions/workflows/windows.yml)
 
 **Your music. Your fidelity. Your library.**
@@ -14,12 +15,15 @@ The architecture is frozen; see [`docs/architecture.md`](docs/architecture.md). 
 .github/workflows/android.yml   CI: tests + lint + debug APK on every push; signed GitHub Release on v* tags
 .github/workflows/windows.yml   CI: Rust engine tests/clippy, C ABI smoke, JNA tests on Linux + Windows, spike zip
 .github/workflows/acquisition.yml   CI: slskd spike tests (ranking, journal, C1 against a fake slskd)
+.github/workflows/spotify.yml   CI: Spotify Connect spike tests (PKCE, Web API, D2 against a fake Spotify)
 docs/
   architecture.md           frozen architecture spec
+  spotify-policy-review.md  D3: what Fidelis may do with Spotify (quoted, dated)
   releasing.md              signing secrets, cutting a release, verifying downloads
 android/                    Phase 0 Android spike (Gradle project)
   core-diag/                pure-Kotlin parsers + pass/fail verdict logic (JVM unit tests)
   audio-diagnostics/        diagnostics APK: DAC detection, direct AudioTrack bit-perfect tests, Media3 spike
+  spotify-remote/           D1 Spotify App Remote spike APK (SDK fetched by fetch-sdk.sh)
   tools/                    phase0-capture.ps1 / .sh: adb helper that installs, grants DUMP, captures evidence
 reports/
   phase-0-test-plan.md      procedures + pass conditions for every Phase 0 test
@@ -30,7 +34,8 @@ windows/                    Phase 0 Windows spike (see windows/README.md)
   jna-spike/                Kotlin/JVM control plane over JNA: FLAC decode, B1-B5 tests, CLI
 acquisition/                Phase 0 slskd spike (see acquisition/README.md)
   slskd-spike/              slskd REST client, two-stage ranking, import journal, C1 test CLI
-spotify/                    later Phase 0 spike (not built yet)
+spotify/                    Phase 0 Spotify spikes (see spotify/README.md)
+  connect-spike/            D2: OAuth PKCE + Web API Connect control, session handoff, CLI
 ```
 
 ## Get the APK
