@@ -20,9 +20,12 @@ import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
 
 data class EngineConfig(
-    /** Where slskd saves completed downloads (its `directories.downloads`). */
-    val slskdDownloads: File,
-    /** The library root; imports land here. Staging lives inside it so promotion is an atomic rename. */
+    /** Where slskd saves completed downloads (its `directories.downloads`); unused with the built-in client. */
+    val slskdDownloads: File = File("."),
+    /**
+     * The library root for [FileImportSink]; staging lives inside it so promotion is an atomic rename.
+     * With another sink (Android MediaStore) it is just the engine's working directory.
+     */
     val musicDir: File,
     val searchTimeoutMs: Int = 15_000,
     /** Auto-start the download only when the best candidate is this good and nothing needs review. */
@@ -46,6 +49,30 @@ data class Work(
     val lastProgressAt: Long? = null,
     val lastBytes: Long = 0,
     val staging: String? = null,
+    /** Cover image downloaded with the album (embedded at the metadata step). */
+    val cover: String? = null,
+    /** Picked by the user from search results: keep this source, never auto-switch. */
+    val picked: Boolean = false,
+    val size: Long? = null,
+    val trackNumber: Int? = null,
+    /** The downloaded file's own tags (direct picks without a MusicBrainz match keep them). */
+    val ownTags: Map<String, List<String>> = emptyMap(),
+)
+
+/** A file the user picked from search results. */
+data class FilePick(
+    val user: String,
+    val path: String,
+    val size: Long,
+    val bitDepth: Int? = null,
+    val sampleRate: Int? = null,
+    val lengthSec: Int? = null,
+    val artist: String? = null,
+    val album: String? = null,
+    val title: String? = null,
+    val trackNumber: Int? = null,
+    /** A cover image already downloaded for this album. */
+    val cover: File? = null,
 )
 
 @Serializable
@@ -72,11 +99,16 @@ data class StoredCandidate(
  */
 class AcquisitionEngine(
     private val library: Library,
-    private val slskd: SlskdClient,
+    private val net: PeerNetwork,
     private val identity: IdentityResolver?,
     private val cfg: EngineConfig,
+    private val sink: ImportSink = FileImportSink(cfg.musicDir),
     clock: () -> Long = System::currentTimeMillis,
 ) : StoredAcquisition(library.db, clock) {
+    /** The hub route: slskd's REST API, files under [EngineConfig.slskdDownloads]. */
+    constructor(library: Library, slskd: SlskdClient, identity: IdentityResolver?, cfg: EngineConfig, clock: () -> Long = System::currentTimeMillis) :
+        this(library, SlskdNetwork(slskd, cfg.slskdDownloads), identity, cfg, FileImportSink(cfg.musicDir), clock)
+
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = false }
     private var publish: (DownloadDto) -> Unit = {}
     private var exec: ScheduledExecutorService? = null
@@ -105,7 +137,7 @@ class AcquisitionEngine(
         if (d.state in States.TERMINAL) return true
         val w = work(d)
         w.selected?.let { sel -> w.candidates.firstOrNull { it.id == sel } }?.let { c ->
-            runCatching { slskd.findTransfer(c.user, c.filename)?.let { t -> if (!t.isCompleted) slskd.cancel(c.user, t.id) } }
+            runCatching { net.cancel(c.user, c.filename) }
         }
         w.staging?.let { File(it).delete() }
         transition(d.id, States.REJECTED, "cancelled")
@@ -124,19 +156,34 @@ class AcquisitionEngine(
 
     override fun dto(d: Downloads): DownloadDto {
         val w = work(d)
+        val sel = selected(w)
         return DownloadDto(d.id, d.state, d.artist, d.title, d.album, d.error, d.attempts.toInt(),
             w.candidates.map { CandidateDto(it.id, it.user, it.filename.split('\\', '/').last(), it.size, it.score,
                 listOfNotNull(it.bitDepth?.let { b -> "$b-bit" }, it.sampleRate?.let { r -> "${r / 1000.0} kHz" }).joinToString(" ").ifBlank { null },
                 it.lengthSec?.let { s -> s * 1000L }, it.review) },
-            d.created_at, d.updated_at)
+            d.created_at, d.updated_at,
+            bytes = w.lastBytes, sizeBytes = sel?.size,
+            source = sel?.let { "${it.user} · ${it.filename.split('\\', '/').last()}" })
     }
+
+    /** A file picked on the search screen: straight to Downloading, then the same checks as any import. */
+    fun requestFile(p: FilePick, deviceId: String): DownloadDto {
+        val g = PathGuess.parse(p.path)
+        val id = java.util.UUID.randomUUID().toString()
+        val now = clock()
+        q.insertDownload(id, States.DOWNLOADING, p.artist ?: g.artist, p.title ?: g.title, p.album ?: g.album, null, p.lengthSec?.let { it * 1000L }, deviceId, now, now)
+        save(id, Work(candidates = listOf(StoredCandidate("c0", p.user, p.path, p.size, 100.0, p.bitDepth, p.sampleRate, p.lengthSec)),
+            selected = "c0", picked = true, cover = p.cover?.path, size = p.size, trackNumber = p.trackNumber ?: g.track))
+        return get(id)!!.also { publish(it) }
+    }
+
+    fun setCover(id: String, cover: File) { q.downloadById(id).executeAsOneOrNull()?.let { save(id, work(it).copy(cover = cover.path)) } }
 
     // ---- engine ----------------------------------------------------------------------------------
 
     /** One pass over every active download. Each step is idempotent and checks the journal. */
     fun tick() {
-        slskdStatus = runCatching { slskd.application().server.let { if (it.isLoggedIn) "connected" else "slskd not logged in (${it.state})" } }
-            .getOrElse { "slskd unreachable" }
+        slskdStatus = runCatching { net.status() }.getOrElse { "network: ${it.message}" }
         if (slskdStatus != "connected") return
         for (d in q.activeDownloads().executeAsList()) {
             try {
@@ -165,12 +212,12 @@ class AcquisitionEngine(
         val ident = w.identity
         val query = TrackQuery(ident?.artist ?: d.artist, ident?.title ?: d.title, (ident?.lengthMs ?: d.duration_ms)?.let { (it / 1000).toInt() })
         if (w.searchId == null) {
-            val s = slskd.startSearch(query.searchText, cfg.searchTimeoutMs)
-            save(d.id, w.copy(searchId = s.id)); return
+            val id = net.startSearch(query.searchText, cfg.searchTimeoutMs)
+            save(d.id, w.copy(searchId = id)); return
         }
-        if (!slskd.search(w.searchId!!).isComplete) return
-        val responses = slskd.searchResponses(w.searchId!!)
-        runCatching { slskd.deleteSearch(w.searchId!!) }
+        if (!net.isSearchComplete(w.searchId!!)) return
+        val responses = net.searchResponses(w.searchId!!)
+        runCatching { net.deleteSearch(w.searchId!!) }
         val ranked = Ranking.rank(responses, query).candidates
             .filter { "${it.username}|${it.file.filename}" !in w.failedCandidates }
             .take(cfg.maxCandidates)
@@ -191,18 +238,25 @@ class AcquisitionEngine(
         val c = selected(w) ?: return nextCandidate(d, w, "no candidate selected")
         val now = clock()
         if (w.enqueuedAt == null) {
-            slskd.enqueue(c.user, listOf(EnqueueFile(c.filename, c.size)))
+            net.enqueue(c.user, c.filename, c.size)
             save(d.id, w.copy(enqueuedAt = now, lastProgressAt = now, lastBytes = 0)); return
         }
-        val t = slskd.findTransfer(c.user, c.filename) ?: return
+        val t = net.transfer(c.user, c.filename)
+        if (t == null) {
+            // The transfer was lost (e.g. the app restarted): ask again.
+            if (now - w.enqueuedAt > 30_000) save(d.id, w.copy(enqueuedAt = null))
+            return
+        }
         when {
-            t.succeeded -> {
-                journal(d.id, "downloaded", localPathFor(cfg.slskdDownloads, c.filename).path)
+            t.succeeded && t.localFile != null -> {
+                journal(d.id, "downloaded", t.localFile.path)
                 transition(d.id, States.VERIFYING, null)
             }
-            t.isCompleted -> nextCandidate(d, w, "transfer ${t.state.substringAfter(", ")}")
-            t.bytesTransferred > w.lastBytes -> save(d.id, w.copy(lastBytes = t.bytesTransferred, lastProgressAt = now))
-            now - (w.lastProgressAt ?: now) > cfg.stallTimeoutMs -> { runCatching { slskd.cancel(c.user, t.id) }; nextCandidate(d, w, "stalled") }
+            t.completed -> nextCandidate(d, w, "transfer ${t.state}")
+            t.bytes > w.lastBytes -> { save(d.id, w.copy(lastBytes = t.bytes, lastProgressAt = now)); if (d.error != t.state) q.setDownloadState(d.state, null, now, d.id) }
+            // Waiting in the sender's queue is not a stall; only a transfer that stopped moving is.
+            w.lastBytes > 0 && now - (w.lastProgressAt ?: now) > cfg.stallTimeoutMs -> { runCatching { net.cancel(c.user, c.filename) }; nextCandidate(d, w, "stalled") }
+            else -> if (d.error != t.state && w.lastBytes == 0L) q.setDownloadState(d.state, t.state, now, d.id)
         }
     }
 
@@ -251,7 +305,11 @@ class AcquisitionEngine(
 
     /** Copies into staging (same volume as the library) and writes the identity's tags there. */
     private fun metadata(d: Downloads) {
-        val w = work(d)
+        var w = work(d)
+        if (!w.identityTried) {
+            val id = runCatching { identity?.resolve(d.artist, d.title, d.duration_ms, d.mb_recording_id) }.getOrNull()
+            w = w.copy(identity = id, identityTried = true); save(d.id, w)
+        }
         val src = downloadedFile(d) ?: return fail(d, "downloaded file missing")
         stagingDir.mkdirs()
         val staged = File(stagingDir, "${d.id}.flac")
@@ -260,18 +318,37 @@ class AcquisitionEngine(
             Files.copy(src.toPath(), tmp.toPath(), StandardCopyOption.REPLACE_EXISTING)
             Files.move(tmp.toPath(), staged.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
         }
-        FlacTagWriter.rewrite(staged, tags(d, w.identity))
+        val cover = w.cover?.let(::File)?.takeIf { it.isFile && it.length() in 1..(16L shl 20) }?.let { f ->
+            f.readBytes() to (if (f.extension.lowercase() == "png") "image/png" else "image/jpeg")
+        }
+        if (w.picked && w.ownTags.isEmpty()) {
+            val own = runCatching { FlacDecoder(ChannelSource.open(staged)).use { it.comments?.tags } }.getOrNull().orEmpty()
+            if (own.isNotEmpty()) { w = w.copy(ownTags = own); save(d.id, w) }
+        }
+        FlacTagWriter.rewrite(staged, tags(d, w), frontCover = cover)
         save(d.id, w.copy(staging = staged.path))
         journal(d.id, "metadata", w.identity?.source ?: "request")
         transition(d.id, States.IMPORTING, null)
     }
 
-    private fun tags(d: Downloads, id: Identity?): Map<String, List<String>> = buildMap {
+    private fun tags(d: Downloads, w: Work): Map<String, List<String>> {
+        val id = w.identity
+        // A pick that MusicBrainz could not identify keeps the sharer's tags (filled in where missing).
+        if (id == null && w.ownTags.isNotEmpty()) return LinkedHashMap(w.ownTags).apply {
+            putIfAbsent("TITLE", listOf(d.title)); putIfAbsent("ARTIST", listOf(d.artist))
+            d.album?.let { putIfAbsent("ALBUM", listOf(it)) }
+            w.trackNumber?.let { putIfAbsent("TRACKNUMBER", listOf(it.toString())) }
+            put("FIDELIS_IMPORT_ID", listOf(d.id))
+        }
+        return tagsFor(d, id, w.trackNumber)
+    }
+
+    private fun tagsFor(d: Downloads, id: Identity?, track: Int?): Map<String, List<String>> = buildMap {
         put("TITLE", listOf(id?.title ?: d.title))
         put("ARTIST", listOf(id?.artist ?: d.artist))
         (id?.album ?: d.album)?.let { put("ALBUM", listOf(it)) }
         (id?.albumArtist)?.let { put("ALBUMARTIST", listOf(it)) }
-        id?.trackNumber?.let { put("TRACKNUMBER", listOf(it.toString())) }
+        (id?.trackNumber ?: track)?.let { put("TRACKNUMBER", listOf(it.toString())) }
         id?.trackCount?.let { put("TRACKTOTAL", listOf(it.toString())) }
         id?.disc?.let { put("DISCNUMBER", listOf(it.toString())) }
         id?.date?.let { put("DATE", listOf(it)) }
@@ -283,51 +360,40 @@ class AcquisitionEngine(
         put("FIDELIS_IMPORT_ID", listOf(d.id))
     }
 
-    /** Deterministic destination: <music>/<Album artist>/<Album (Year)>/<NN> <Title>.flac */
-    fun destination(d: Downloads, id: Identity?): File {
+    /** Deterministic placement: <Album artist>/<Album (Year)>/<NN> <Title>.flac */
+    fun placement(d: Downloads, id: Identity?): Placement {
         fun clean(s: String) = s.replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "_").trim().trimEnd('.').take(120).ifBlank { "_" }
-        val artist = clean(id?.albumArtist ?: id?.artist ?: d.artist)
-        val album = (id?.album ?: d.album)?.let { a -> clean(a + (id?.date?.take(4)?.let { " ($it)" } ?: "")) } ?: "Singles"
-        val num = id?.trackNumber?.let { "%02d ".format(it) } ?: ""
-        val disc = id?.disc?.takeIf { it > 1 }?.let { "$it-" } ?: ""
-        return File(File(File(cfg.musicDir, artist), album), "$disc$num${clean(id?.title ?: d.title)}.flac")
+        val w = work(d)
+        fun own(k: String) = if (id == null) w.ownTags[k]?.firstOrNull()?.takeIf { it.isNotBlank() } else null
+        val artist = clean(id?.albumArtist ?: id?.artist ?: own("ALBUMARTIST") ?: own("ARTIST") ?: d.artist)
+        val year = id?.date?.take(4) ?: own("DATE")?.take(4)?.takeIf { it.all(Char::isDigit) }
+        val album = (id?.album ?: own("ALBUM") ?: d.album)?.let { a -> clean(a + (year?.let { " ($it)" } ?: "")) } ?: "Singles"
+        val num = (id?.trackNumber ?: own("TRACKNUMBER")?.substringBefore('/')?.trim()?.toIntOrNull() ?: w.trackNumber)?.let { "%02d ".format(it) } ?: ""
+        val disc = (id?.disc ?: own("DISCNUMBER")?.substringBefore('/')?.trim()?.toIntOrNull())?.takeIf { it > 1 }?.let { "$it-" } ?: ""
+        return Placement(artist, album, "$disc$num${clean(id?.title ?: own("TITLE") ?: d.title)}.flac")
     }
 
     private fun import(d: Downloads) {
         val w = work(d)
         val steps = q.journalOf(d.id).executeAsList().associate { it.step to it.detail }
-        var dest = steps["promoted"]?.let(::File)
-        if (dest == null) {
+        var key = steps["promoted"]
+        if (key == null) {
             val staged = w.staging?.let(::File)?.takeIf { it.isFile } ?: run { transition(d.id, States.METADATA_MATCHING, "staging lost; redoing metadata"); return }
-            var target = destination(d, w.identity)
-            if (target.exists()) {
-                // Same audio already there (a previous import or the user's own copy): keep that one.
-                if (sameAudio(target, staged)) { staged.delete(); journal(d.id, "promoted", target.path); dest = target }
-                else target = File(target.parentFile, target.nameWithoutExtension + " [" + d.id.take(8) + "].flac")
-            }
-            if (dest == null) {
-                target.parentFile.mkdirs()
-                Files.move(staged.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE)
-                journal(d.id, "promoted", target.path)
-                dest = target
-            }
+            key = sink.promote(staged, placement(d, w.identity), d.id)
+            journal(d.id, "promoted", key)
         }
         if ("committed" !in steps) {
-            val real = dest.toPath().toRealPath().toFile()
-            library.scan(sequenceOf(FileEntry(real, real.path)), markMissing = false)
-            library.db.filesQueries.fileByPath(real.path).executeAsOneOrNull()?.let { library.db.filesQueries.setAuthenticity("CLAIMED_LOSSLESS", it.id) }
-            journal(d.id, "committed", real.path)
+            val entry = sink.entry(key) ?: run { fail(d, "imported file vanished"); return }
+            library.scan(sequenceOf(entry), markMissing = false)
+            library.db.filesQueries.fileByPath(entry.path).executeAsOneOrNull()?.let { library.db.filesQueries.setAuthenticity("CLAIMED_LOSSLESS", it.id) }
+            journal(d.id, "committed", entry.path)
         }
         journal(d.id, "complete", null)
-        // Clean up the slskd side: the downloaded copy and the transfer record.
+        // Clean up the network side: the downloaded copy and the transfer record.
         downloadedFile(d)?.delete()
-        selected(w)?.let { c -> runCatching { slskd.findTransfer(c.user, c.filename)?.let { slskd.cancel(c.user, it.id, remove = true) } } }
+        selected(w)?.let { c -> runCatching { net.cancel(c.user, c.filename, remove = true) } }
         transition(d.id, States.AVAILABLE, null)
     }
-
-    private fun sameAudio(a: File, b: File): Boolean = runCatching {
-        FlacDecoder(ChannelSource.open(a)).use { x -> FlacDecoder(ChannelSource.open(b)).use { y -> x.info.md5Known && x.info == y.info } }
-    }.getOrDefault(false)
 
     /**
      * Startup recovery: staging files without an active import are removed; imports that were

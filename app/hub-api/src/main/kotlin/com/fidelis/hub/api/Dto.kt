@@ -93,6 +93,11 @@ object Scopes {
     val candidates: List<CandidateDto> = emptyList(),
     val createdAt: Long,
     val updatedAt: Long,
+    /** Transfer progress while Downloading (absent from older hubs). */
+    val bytes: Long = 0,
+    val sizeBytes: Long? = null,
+    /** Where the file comes from: "user · file name". */
+    val source: String? = null,
 )
 
 @Serializable data class CandidateDto(val id: String, val user: String, val filename: String, val sizeBytes: Long, val score: Double, val format: String? = null, val durationMs: Long? = null, val reasons: List<String> = emptyList())

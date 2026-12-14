@@ -152,7 +152,11 @@ object FlacWriter {
  * verifies the copy (same STREAMINFO, same audio bytes), then atomically replaces the original.
  */
 object FlacTagWriter {
-    fun rewrite(file: File, tags: Map<String, List<String>>, padding: Int = 4096) {
+    /**
+     * [frontCover] (image bytes, MIME type) is embedded as a front-cover PICTURE block unless the
+     * file already carries a picture.
+     */
+    fun rewrite(file: File, tags: Map<String, List<String>>, padding: Int = 4096, frontCover: Pair<ByteArray, String>? = null) {
         val tmp = File(file.parentFile, ".${file.name}.fidelis-tmp")
         val (audioStart, vendor) = FlacDecoder(ChannelSource.open(file)).use { it.audioStart to (it.comments?.vendor ?: "Fidelis") }
         RandomAccessFile(file, "r").use { raf ->
@@ -170,6 +174,7 @@ object FlacTagWriter {
                     pos += 4 + len
                 }
                 kept.add(1, 4 to FlacWriter.vorbisComment(vendor, tags))
+                if (frontCover != null && kept.none { it.first == 6 }) kept.add(2, 6 to Picture.encode(3, frontCover.second, "", frontCover.first))
                 if (padding > 0) kept += 1 to ByteArray(padding)
                 kept.forEachIndexed { i, (t, b) -> FlacWriter.writeBlockHeader(out, i == kept.lastIndex, t, b.size); out.write(b) }
                 raf.seek(audioStart)

@@ -15,7 +15,9 @@ kotlin {
 dependencies {
     api(project(":library"))
     api(project(":hub-api"))
+    api(project(":soulseek"))
     testImplementation("app.cash.sqldelight:sqlite-driver:2.0.2")
+    testImplementation(testFixtures(project(":soulseek")))
     testImplementation(kotlin("test"))
     testImplementation("junit:junit:4.13.2")
 }

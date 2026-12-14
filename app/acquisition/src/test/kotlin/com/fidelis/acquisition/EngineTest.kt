@@ -142,7 +142,7 @@ class EngineTest {
         e1.runUntil(d.id) { it.state == States.IMPORTING }
         // Simulate a crash right after the atomic rename: file promoted + journaled, DB not committed.
         val staged = File(music, ".fidelis-staging/${d.id}.flac")
-        val dest = e1.destination(lib.db.acquisitionQueries.downloadById(d.id).executeAsOne(), songId)
+        val dest = FileImportSink(music).target(e1.placement(lib.db.acquisitionQueries.downloadById(d.id).executeAsOne(), songId))
         dest.parentFile.mkdirs(); staged.renameTo(dest)
         lib.db.acquisitionQueries.journal(d.id, "promoted", 1, dest.path)
         File(music, ".fidelis-staging/orphan-123.part").writeText("leftover")

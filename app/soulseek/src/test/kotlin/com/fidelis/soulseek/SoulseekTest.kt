@@ -75,9 +75,10 @@ class SoulseekTest {
 
     private fun until(timeoutMs: Long = 10_000, what: String, cond: () -> Boolean) {
         val end = System.currentTimeMillis() + timeoutMs
-        while (!cond()) { if (System.currentTimeMillis() > end) error("timed out waiting for $what"); Thread.sleep(20) }
+        while (!cond()) { if (System.currentTimeMillis() > end) error("timed out waiting for $what; ${lastDownload ?: ""}"); Thread.sleep(20) }
     }
 
+    private var lastDownload: Download? = null
     private val content = Random(7).nextBytes(3_000_000)
     private val remote = "@@fidelis\\Artist\\Album (2001)\\01 Artist - Song.flac"
 
@@ -137,7 +138,7 @@ class SoulseekTest {
         val me = client(srv, "me"); until(what = "login") { me.isLoggedIn }
         val dest = File(dir, "out/song.flac").apply { parentFile.mkdirs() }
         File(dest.path + ".part").writeBytes(content.copyOf(1_234_567))
-        val d = me.download("sharer", remote, content.size.toLong(), dest)
+        val d = me.download("sharer", remote, content.size.toLong(), dest).also { lastDownload = it }
         until(what = "download") { d.state.terminal }
         assertEquals(TransferState.COMPLETED, d.state, d.error)
         assertContentEquals(content, dest.readBytes())

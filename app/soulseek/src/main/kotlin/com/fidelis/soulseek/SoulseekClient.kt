@@ -125,6 +125,8 @@ class SoulseekClient(val config: SoulseekConfig) : Closeable {
         @Volatile var indirectFailed = false
     }
     private val pierce = ConcurrentHashMap<Long, Pending>()
+    /** Tokens of finished connection attempts, so a late second connection is still recognised. */
+    private val recentPierce = ConcurrentHashMap<Long, Pair<Pending, Long>>()
     private val addressWaiters = ConcurrentHashMap<String, CopyOnWriteArrayList<CompletableFuture<Server.PeerAddress>>>()
     private val peers = ConcurrentHashMap<String, PeerConn>()
     private val searches = ConcurrentHashMap<Long, SearchHandle>()
@@ -282,13 +284,21 @@ class SoulseekClient(val config: SoulseekConfig) : Closeable {
                     Socket().apply { connect(InetSocketAddress(a.ip, a.port), config.connectTimeoutMs); tcpNoDelay = true }
                         .also { s -> Frames.write(s.getOutputStream(), PeerInit.peerInit(config.username, type)) }
                 }.getOrNull()
-                if (sock != null) { if (!p.future.complete(sock)) runCatching { sock.close() } }
+                if (sock != null) { if (!p.future.complete(sock)) surplus(sock, user, type) }
                 else { p.directFailed = true; if (p.indirectFailed) p.future.completeExceptionally(IOException("$user is unreachable")) }
             }
             return try { p.future.get(config.indirectTimeoutMs, TimeUnit.MILLISECONDS) }
             catch (e: java.util.concurrent.TimeoutException) { throw IOException("$user did not answer") }
             catch (e: java.util.concurrent.ExecutionException) { throw (e.cause as? IOException) ?: IOException(e.cause) }
-        } finally { pierce.remove(token) }
+        } finally { pierce.remove(token); recentPierce[token] = p to System.currentTimeMillis() }
+    }
+
+    /**
+     * Both the direct and the indirect attempt worked. The peer may already be sending on either,
+     * so a surplus message connection stays open as an extra reader; a surplus file connection is closed.
+     */
+    private fun surplus(s: Socket, user: String, type: String) {
+        if (type == "P") PeerConn(user, s).start(primary = false) else runCatching { s.close() }
     }
 
     /** The server tells us a peer wants a connection it could not open itself: we connect to it. */
@@ -311,8 +321,13 @@ class SoulseekClient(val config: SoulseekConfig) : Closeable {
                     val r = Reader(Frames.read(s.getInputStream()))
                     when (r.u8()) {
                         PeerInit.PIERCE_FIREWALL -> {
-                            val p = pierce[r.u32()]
-                            if (p == null || !p.future.complete(s)) s.close()
+                            val token = r.u32()
+                            val p = pierce[token]
+                            when {
+                                p != null && p.future.complete(s) -> {}
+                                p != null -> surplus(s, p.user, p.type)
+                                else -> recentPierce[token]?.first?.let { surplus(s, it.user, it.type) } ?: s.close()
+                            }
                         }
                         PeerInit.PEER_INIT -> { val user = r.str(); val type = r.str(); accepted(s, user, type) }
                         else -> s.close()
@@ -325,7 +340,7 @@ class SoulseekClient(val config: SoulseekConfig) : Closeable {
     /** A connection is up (either direction) and the next bytes belong to [type]. */
     private fun accepted(s: Socket, user: String, type: String) {
         when (type) {
-            "P" -> PeerConn(user, s).also { c -> peers[user] = c; c.start() }
+            "P" -> PeerConn(user, s).start()
             "F" -> pool.execute { incomingFile(user, s) }
             "D" -> if (sharingEnabled && parent == null) DistribConn(user, s).start() else runCatching { s.close() }
             else -> runCatching { s.close() }
@@ -335,7 +350,7 @@ class SoulseekClient(val config: SoulseekConfig) : Closeable {
     private fun peer(user: String): PeerConn {
         peers[user]?.takeIf { it.open }?.let { return it }
         val c = PeerConn(user, connect(user, "P"))
-        peers[user] = c; c.start()
+        peers[user] = c; c.start(primary = false)
         return c
     }
 
@@ -343,16 +358,21 @@ class SoulseekClient(val config: SoulseekConfig) : Closeable {
         @Volatile var open = true; private set
         private val out: OutputStream = s.getOutputStream()
         fun send(body: ByteArray) = synchronized(this) { Frames.write(out, body) }
-        fun start() = pool.execute {
-            try {
-                s.soTimeout = 5 * 60_000
-                val input = s.getInputStream().buffered(64 * 1024)
-                while (open && !stopped) {
-                    val r = Reader(Frames.read(input))
-                    val code = r.u32().toInt()
-                    try { onPeer(this, code, r) } catch (_: ProtocolException) {}
-                }
-            } catch (_: Exception) {} finally { close() }
+        /** [primary]: becomes the connection we send on, unless an open one exists. */
+        fun start(primary: Boolean = true): PeerConn {
+            if (primary) peers.compute(user) { _, old -> if (old != null && old.open) old else this }
+            pool.execute {
+                try {
+                    s.soTimeout = 5 * 60_000
+                    val input = s.getInputStream().buffered(64 * 1024)
+                    while (open && !stopped) {
+                        val r = Reader(Frames.read(input))
+                        val code = r.u32().toInt()
+                        try { onPeer(this, code, r) } catch (_: ProtocolException) {}
+                    }
+                } catch (_: Exception) {} finally { close() }
+            }
+            return this
         }
         fun close() { open = false; runCatching { s.close() }; peers.remove(user, this) }
     }
@@ -363,7 +383,7 @@ class SoulseekClient(val config: SoulseekConfig) : Closeable {
             Peer.TRANSFER_REQUEST -> onTransferRequest(c, Peer.decodeTransferRequest(r))
             Peer.TRANSFER_RESPONSE -> { val t = Peer.decodeTransferResponse(r); transferWaiters.remove(t.token)?.complete(t) }
             Peer.QUEUE_UPLOAD -> onQueueUpload(c, r.str())
-            Peer.PLACE_IN_QUEUE_RESPONSE -> { val path = r.str(); val place = r.u32(); findDownload(c.user, path)?.let { it.placeInQueue = place; it.state = TransferState.QUEUED_REMOTELY; touch(it) } }
+            Peer.PLACE_IN_QUEUE_RESPONSE -> { val path = r.str(); val place = r.u32(); findDownload(c.user, path)?.let { it.placeInQueue = place; if (it.state == TransferState.REQUESTED) it.state = TransferState.QUEUED_REMOTELY; touch(it) } }
             Peer.PLACE_IN_QUEUE_REQUEST -> { val path = r.str(); val place = synchronized(uploadQueue) { uploadQueue.indexOfFirst { it.user == c.user && it.path == path } }
                 if (place >= 0) c.send(Peer.placeInQueueResponse(path, place + 1L)) }
             Peer.UPLOAD_FAILED -> { val path = r.str(); findDownload(c.user, path)?.let { if (it.state != TransferState.TRANSFERRING) failDownload(it, "the sender's upload failed") } }
@@ -404,6 +424,8 @@ class SoulseekClient(val config: SoulseekConfig) : Closeable {
 
     val activeDownloads: List<Download> get() = downloads.filter { !it.state.terminal }
     fun download(user: String, path: String): Download? = findDownload(user, path)
+    /** The newest download of this file, finished or not. */
+    fun lastDownload(user: String, path: String): Download? = downloads.lastOrNull { it.user == user && it.path == path }
     private fun findDownload(user: String, path: String) = downloads.lastOrNull { it.user == user && it.path == path && !it.state.terminal }
     private fun touch(d: Download) { d.updatedAt = System.currentTimeMillis() }
 
@@ -418,7 +440,8 @@ class SoulseekClient(val config: SoulseekConfig) : Closeable {
             val d = Download(user, path, size, dest, this)
             downloads += d
             pool.execute {
-                try { peer(user).send(Peer.queueUpload(path)); d.state = TransferState.QUEUED_REMOTELY; touch(d) }
+                // Marked queued before sending: on a fast link the whole transfer can finish before send() returns.
+                try { d.state = TransferState.QUEUED_REMOTELY; touch(d); peer(user).send(Peer.queueUpload(path)) }
                 catch (e: Exception) { failDownload(d, e.message ?: "could not reach $user") }
             }
             return d
@@ -656,5 +679,6 @@ class SoulseekClient(val config: SoulseekConfig) : Closeable {
         }
         downloads.removeIf { it.state.terminal && now - it.updatedAt > 60 * 60_000 }
         searches.values.filter { now - it.startedAt > 10 * 60_000 }.forEach { it.close() }
+        recentPierce.entries.removeIf { now - it.value.second > 120_000 }
     }
 }
