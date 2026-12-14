@@ -1,6 +1,6 @@
 # Releasing Fidelis
 
-CI lives in `.github/workflows/android.yml` (diagnostics APK) and `.github/workflows/app.yml` (player APK, Windows player MSI, hub bundle).
+CI lives in `.github/workflows/android.yml` (diagnostics APK) and `.github/workflows/app.yml` (player APK, Windows player MSI, hub bundle). `.github/workflows/release.yml` is the Release button that tags and starts them.
 
 | Trigger | What happens |
 |---|---|
@@ -33,6 +33,14 @@ Public certificate fingerprint (SHA-256), for checking downloads:
 ```
 
 ## Cutting a release
+**The Release button (recommended):** on GitHub, open **Actions → Release → Run workflow**, keep the branch on `main`, enter the version (e.g. `0.1.0`) and click **Run workflow**. It:
+1. checks that the four secrets exist and actually open the release key, and that the key's fingerprint matches the one above. If not, it stops before tagging and names the secret to fix;
+2. tags `main` as `v0.1.0`;
+3. starts the **App** and **Android** workflows on that tag. Their release jobs sign, verify and attach the APKs, the Windows player MSI and the hub bundle (15–25 min).
+
+Pushing to `main` never signs anything; only a tag does.
+
+**Or from a terminal:**
 ```bash
 git tag v0.1.0
 git push origin v0.1.0

@@ -1,0 +1,113 @@
+name: Release
+
+# The "Release" button: Actions → Release → Run workflow → version.
+# Checks that the signing secrets open the release key, tags main as v<version>, and starts the
+# App and Android workflows on that tag. Their release jobs build, sign, verify and attach the
+# APKs, the Windows player MSI and the hub bundle. See docs/releasing.md.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version without the v, e.g. 0.1.0 (0.x and -suffix versions are pre-releases)"
+        required: true
+        type: string
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    name: Check signing, tag and start the release builds
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # create the tag
+      actions: write # start the App and Android workflows on it
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Validate version and branch
+        id: version
+        env:
+          VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::Run the Release workflow on main (it ran on $GITHUB_REF)."; exit 1
+          fi
+          VERSION="${VERSION#v}"
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::'$VERSION' is not X.Y.Z or X.Y.Z-suffix"; exit 1
+          fi
+          tag="v$VERSION"
+          if gh api "repos/$REPO/git/ref/tags/$tag" > /dev/null 2>&1; then
+            echo "::error::Tag $tag already exists. Pick a new version."; exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Check the signing secrets open the release key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          FIDELIS_STORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          FIDELIS_KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          missing=""
+          [ -z "$KEYSTORE_BASE64" ] && missing="$missing ANDROID_KEYSTORE_BASE64"
+          [ -z "$FIDELIS_STORE_PASS" ] && missing="$missing ANDROID_KEYSTORE_PASSWORD"
+          [ -z "$KEY_ALIAS" ] && missing="$missing ANDROID_KEY_ALIAS"
+          [ -z "$FIDELIS_KEY_PASS" ] && missing="$missing ANDROID_KEY_PASSWORD"
+          if [ -n "$missing" ]; then
+            echo "::error::Missing or empty repository secrets:$missing. Add them under Settings → Secrets and variables → Actions → Repository secrets (not Environment secrets)."
+            exit 1
+          fi
+          ks="$RUNNER_TEMP/check.jks"
+          trap 'rm -f "$ks"' EXIT
+          if ! printf '%s' "$KEYSTORE_BASE64" | tr -d ' \r\n' | base64 --decode > "$ks" 2> /dev/null || [ ! -s "$ks" ]; then
+            echo "::error::ANDROID_KEYSTORE_BASE64 is not valid base64 of the .jks file."; exit 1
+          fi
+          if ! keytool -list -keystore "$ks" -storepass:env FIDELIS_STORE_PASS > /dev/null 2>&1; then
+            echo "::error::ANDROID_KEYSTORE_PASSWORD does not open the keystore (or ANDROID_KEYSTORE_BASE64 is not the keystore)."; exit 1
+          fi
+          if ! keytool -list -keystore "$ks" -storepass:env FIDELIS_STORE_PASS -alias "$KEY_ALIAS" > /dev/null 2>&1; then
+            echo "::error::The keystore has no key named by ANDROID_KEY_ALIAS (expected: fidelis)."; exit 1
+          fi
+          # keytool's PKCS12 keystores have one password: the key password is the store password.
+          if [ "$FIDELIS_KEY_PASS" != "$FIDELIS_STORE_PASS" ]; then
+            echo "::error::ANDROID_KEY_PASSWORD differs from ANDROID_KEYSTORE_PASSWORD. For this PKCS12 keystore they must be the same password."; exit 1
+          fi
+          cert=$(keytool -list -v -keystore "$ks" -storepass:env FIDELIS_STORE_PASS -alias "$KEY_ALIAS" | awk '/SHA256:/ {print $2; exit}')
+          expected=$(grep -Eom1 '^([0-9A-F]{2}:){31}[0-9A-F]{2}$' docs/releasing.md || true)
+          echo "Release key certificate SHA-256: $cert"
+          if [ -n "$expected" ] && [ "$cert" != "$expected" ]; then
+            echo "::error::The key in the secrets ($cert) is not the one in docs/releasing.md ($expected)."; exit 1
+          fi
+          echo "Signing secrets OK."
+
+      - name: Tag main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: gh api -X POST "repos/$REPO/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" > /dev/null
+
+      - name: Start the release builds on the tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          # A tag created with GITHUB_TOKEN does not trigger push workflows; workflow_dispatch does.
+          gh workflow run app.yml -R "$REPO" --ref "$TAG"
+          gh workflow run android.yml -R "$REPO" --ref "$TAG"
+          {
+            echo "### Release $TAG"
+            echo "- Tagged \`$GITHUB_SHA\` as \`$TAG\`; signing secrets checked."
+            echo "- Started the **App** and **Android** workflows on \`$TAG\`. Their release jobs sign, verify and attach the APKs, MSI and hub bundle."
+            echo "- Release page: $GITHUB_SERVER_URL/$REPO/releases/tag/$TAG"
+          } >> "$GITHUB_STEP_SUMMARY"
