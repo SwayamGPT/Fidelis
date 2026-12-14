@@ -23,7 +23,8 @@ include(":core-playback") // queue + playback state machine (generation ids)
 include(":dsp")           // 64-bit float PEQ (AutoEQ), dither, resampler: the labelled DSP path
 include(":library")       // library DB (SQLDelight), indexer, identity, verification
 include(":hub-api")       // hub HTTP API: DTOs + client (shared by Android and desktop)
-include(":acquisition")   // acquisition engine: MusicBrainz identity, slskd, verify-then-promote imports
+include(":soulseek")      // built-in Soulseek client (no slskd): server, peers, search, transfers, sharing
+include(":acquisition")   // acquisition engine: MusicBrainz identity, Soulseek (built-in or slskd), verify-then-promote imports
 include(":spotify")         // Spotify provider (policy-gated): PKCE, Connect control, live search, session arbiter
 include(":hub-client")     // phone side of the hub: pinned HTTPS, sync, offline copies, playback resolver
 include(":hub-control")    // client of the hub's local control pipe (desktop app, CLI)
