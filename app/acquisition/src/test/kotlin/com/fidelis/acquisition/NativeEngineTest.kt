@@ -124,5 +124,8 @@ class PathGuessTest {
         assertEquals(PathGuess("Band", "Record", "Tune", 3, "1999"), PathGuess.parse("@@x\\Band\\1999 - Record\\03. Tune.flac"))
         assertEquals(PathGuess("Björk", "Homogenic", "Jóga", 2, null), PathGuess.parse("u\\Björk - Homogenic\\02 Jóga.flac"))
         assertEquals("Song", PathGuess.parse("Song.flac").title)
+        assertEquals("Night Signal", PathGuess.parse("@@d\\Aurora Lanes\\2024 - Night Signal [24-96 FLAC]\\01 - Aurora Lanes - Static Bloom.flac").album)
+        assertEquals("Album", PathGuess.parse("u\\Artist\\Album (2001) [16bit 44.1kHz] (WEB)\\01 Song.flac").album)
+        assertEquals("Album (Deluxe Edition)", PathGuess.parse("u\\Artist\\Album (Deluxe Edition)\\01 Song.flac").album)
     }
 }

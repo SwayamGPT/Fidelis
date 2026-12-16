@@ -106,7 +106,7 @@ object AcquireController {
         }
         a.onDownload { d ->
             refreshDownloads()
-            if (d.state == States.AVAILABLE) _ui.update { it.copy(imports = it.imports + 1) }
+            if (d.state == States.AVAILABLE) { _ui.update { it.copy(imports = it.imports + 1) }; reshareSoon() }
             if (d.state !in States.TERMINAL) AcquisitionService.ensureRunning(app)
         }
         a.start()
@@ -114,6 +114,18 @@ object AcquireController {
         _ui.update { it.copy(username = user) }
         refreshDownloads()
         if (_ui.value.activeDownloads > 0) AcquisitionService.ensureRunning(app)
+    }
+
+    @Volatile private var reshareQueued = false
+    /** New imports are shared too: one rebuild a few seconds after the last import. */
+    private fun reshareSoon() {
+        if (reshareQueued) return
+        reshareQueued = true
+        scope.launch {
+            kotlinx.coroutines.delay(5000); reshareQueued = false
+            acquirer?.refreshShares { app.contentResolver.openInputStream(Uri.parse(it)) ?: error("cannot open $it") }
+            kotlinx.coroutines.delay(2000); acquirer?.let { a -> _ui.update { it.copy(sharedFiles = a.client.sharedFileCount) } }
+        }
     }
 
     /** Sharing follows Wi-Fi and battery; downloads pause on mobile data unless the user allowed it. */

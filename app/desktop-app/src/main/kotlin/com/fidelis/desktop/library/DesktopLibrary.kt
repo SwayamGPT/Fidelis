@@ -69,7 +69,7 @@ class HubLibrarySource(private val resolve: (Long) -> String, private val fetch:
 }
 
 /** A plain folder of FLAC files, read directly (no hub needed). Grouped by album artist + album tag. */
-class FolderLibrarySource(private val root: File) : LibrarySource {
+class FolderLibrarySource(val root: File) : LibrarySource {
     override val label: String = root.absolutePath
 
     override fun load(): List<DesktopAlbum> {

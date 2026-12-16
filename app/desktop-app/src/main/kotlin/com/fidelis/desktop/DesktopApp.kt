@@ -111,6 +111,17 @@ class DesktopApp(private val options: Options) : AutoCloseable {
         override fun localAudible() = player?.audible() == true
     }, { spotify.provider })
 
+    /** The music folder: the one the user opened, else ~/Music/Fidelis. Soulseek imports land here. */
+    fun musicFolder(): File = prefs.get("folder", null)?.let(::File)?.takeIf { it.isDirectory }
+        ?: options.folder ?: File(System.getProperty("user.home"), "Music${File.separator}Fidelis")
+
+    /** Soulseek on this PC (built-in client): search, verified imports into [musicFolder], sharing. */
+    val acquire = com.fidelis.desktop.acquire.DesktopAcquisition(com.fidelis.desktop.spotify.userConfigDir(), ::musicFolder) {
+        // A verified import landed: reload the folder library when that is what we show.
+        if (currentFolder?.absoluteFile == musicFolder().absoluteFile) io.execute { load(FolderLibrarySource(musicFolder())) }
+    }
+    @Volatile private var currentFolder: File? = null
+
     // Connect only once everything above exists: loading may start playback through the arbiter.
     init { watchSpotify(); io.execute { connect() } }
 
@@ -183,21 +194,24 @@ class DesktopApp(private val options: Options) : AutoCloseable {
             options.folder != null -> load(FolderLibrarySource(options.folder))
             hub != null -> load(HubLibrarySource({ id -> hubCall { it.resolveFile(id) } ?: error("hub unavailable") }, { hubCall { it.library() } ?: error("hub unavailable") }))
             folder != null && folder.isDirectory -> load(FolderLibrarySource(folder))
-            else -> update { it.copy(message = "Start the Fidelis hub service, or open a music folder.") }
+            // No hub and no folder yet: the default music folder (where Soulseek imports land).
+            else -> load(FolderLibrarySource(musicFolder().apply { mkdirs() }))
         }
     }
 
     private fun load(src: LibrarySource) {
+        currentFolder = (src as? FolderLibrarySource)?.root
         update { it.copy(loading = true, source = src.label) }
         val albums = runCatching { src.load() }
         if (options.play) albums.getOrNull()?.firstOrNull()?.let { playLocal(it.tracks, 0) }
         update { it.copy(loading = false, albums = albums.getOrDefault(emptyList()),
-            message = albums.exceptionOrNull()?.let { e -> "Could not load ${src.label}: ${e.message}" } ?: if (albums.getOrNull().isNullOrEmpty()) "No FLAC files found in ${src.label}" else null) }
+            message = albums.exceptionOrNull()?.let { e -> "Could not load ${src.label}: ${e.message}" } ?: if (albums.getOrNull().isNullOrEmpty() && (src as? FolderLibrarySource)?.root?.absoluteFile != musicFolder().absoluteFile) "No FLAC files found in ${src.label}" else null) }
     }
 
     fun openFolder(dir: File) {
         prefs.put("folder", dir.absolutePath)
         io.execute { load(FolderLibrarySource(dir)) }
+        acquire.rescan()
     }
 
     fun useHub() = io.execute {
@@ -236,6 +250,7 @@ class DesktopApp(private val options: Options) : AutoCloseable {
 
     override fun close() {
         scope.cancel()
+        acquire.close()
         poller.shutdownNow()
         sessions.shutdownNow()
         spotify.close()

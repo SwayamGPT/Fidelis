@@ -18,10 +18,14 @@ dependencies {
     implementation(project(":core-playback"))
     implementation(project(":hub-control"))
     implementation(project(":spotify"))
+    implementation(project(":acquisition")) // built-in Soulseek: search, downloads, sharing
+    implementation("app.cash.sqldelight:sqlite-driver:2.0.2")
+    implementation("net.java.dev.jna:jna-platform:5.15.0") // DPAPI for the Soulseek password
     implementation(compose.desktop.currentOs)
     implementation(compose.material3)
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.9.0")
     implementation("net.java.dev.jna:jna:5.15.0")
+    testImplementation(testFixtures(project(":soulseek")))
     testImplementation(kotlin("test"))
     testImplementation("junit:junit:4.13.2")
 }
@@ -56,7 +60,7 @@ compose.desktop {
             vendor = "Fidelis"
             // CI copies fidelis_audio.dll into native/windows/ before packaging (gitignored).
             appResourcesRootDir.set(layout.projectDirectory.dir("native"))
-            modules("java.prefs", "jdk.unsupported", "java.net.http")
+            modules("java.prefs", "jdk.unsupported", "java.net.http", "java.sql")
             windows {
                 menuGroup = "Fidelis"
                 perUserInstall = true
@@ -69,4 +73,11 @@ compose.desktop {
 
 tasks.withType<JavaExec>().configureEach {
     if (name == "run") systemProperty("jna.library.path", nativeDir)
+}
+
+// Development aid: a stand-in Soulseek network (fake server + a sharing peer) for UI tests.
+tasks.register<JavaExec>("demoSoulseek") {
+    classpath = sourceSets["test"].runtimeClasspath
+    mainClass.set("com.fidelis.desktop.DemoSoulseekKt")
+    args(layout.buildDirectory.dir("demo-share").get().asFile.absolutePath)
 }

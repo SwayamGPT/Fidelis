@@ -7,7 +7,8 @@ package com.fidelis.acquisition
  */
 data class PathGuess(val artist: String, val album: String?, val title: String, val track: Int?, val year: String?) {
     companion object {
-        private val noise = Regex("\\s*[\\[(](?:flac|web|cd|vinyl|lossless|24[- ]?bit|16[- ]?bit|\\d{2,3}(?:[.,]\\d)?\\s*khz|hi-?res|[0-9]{2,3}[- ]?(?:bit|khz))[^\\])]*[\\])]", RegexOption.IGNORE_CASE)
+        // Bracketed format notes anywhere in a folder name: "[24-96 FLAC]", "(WEB)", "[16bit 44.1kHz]", "(Hi-Res)".
+        private val noise = Regex("\\s*[\\[(][^\\])]*(?:flac|web|cd|vinyl|lossless|hi-?res|\\d{2}\\s*-?\\s*bit|khz|\\d{2}\\s*[-/]\\s*\\d{2,3}(?:[.,]\\d)?)[^\\])]*[\\])]", RegexOption.IGNORE_CASE)
         private val yearRx = Regex("[\\[(]((?:19|20)\\d{2})[\\])]")
         private val leadYear = Regex("^((?:19|20)\\d{2})\\s*[-–.]\\s*")
         private val trackRx = Regex("^(?:(?:cd|disc)\\s*\\d+\\s*[-.]?\\s*)?(\\d{1,3})(?:\\s*[-._)]\\s*|\\s+)")
