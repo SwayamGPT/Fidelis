@@ -4,7 +4,7 @@
 
 A local-first music platform for Android 14+ and Windows.
 
-**Product rule:** the library belongs to the user. Spotify, Soulseek (slskd) and the DAC are all replaceable, and none of them owns identities, history or organization.
+**Product rule:** the library belongs to the user. Spotify, Soulseek and the DAC are all replaceable, and none of them owns identities, history or organization.
 
 ## Hard constraints
 - No third-party app can decode Spotify audio. Reverse engineering its DRM is ruled out. The web player and embeds are lossy.
@@ -26,11 +26,17 @@ A local-first music platform for Android 14+ and Windows.
 ```
 ┌ Windows background service (Session 0, runs with no user logged in) ┐   ┌ Interactive session ┐
 │ Ktor Hub API · auth/pairing · Library indexer · Download worker      │◄─►│ Compose Desktop UI  │
-│ SQLite (sole writer) · Music storage · slskd (localhost only)        │pipe│ Rust WASAPI engine │
+│ SQLite (sole writer) · Music storage · slskd (optional, localhost)   │pipe│ Rust WASAPI engine │
 └──────────────────────────────▲──────────────────────────────────────┘   └─────────────────────┘
                                │ HTTPS over LAN/Tailscale, scoped device tokens, SSE
                         Android 14+ app: bit-perfect USB engine, Spotify App Remote, offline storage
 ```
+**Revision (Dec 2026): Soulseek runs on each device.** The phone and the Windows player each have
+a built-in Soulseek client (`app/soulseek`) and run acquisition themselves; neither needs the hub
+or slskd. The hub and slskd remain an optional route. Sharing and data rules:
+- **Phone:** the library is shared on unmetered Wi-Fi only, with 2 upload slots, and paused below 20% battery unless charging. On mobile data, downloads ask first (showing the size) and otherwise wait for Wi-Fi.
+- **Windows player:** the music folder is shared with 2 upload slots.
+- **Passwords:** stored in the Android Keystore (AES-GCM) on the phone and with Windows DPAPI on the PC.
 - **Service ↔ desktop:** an ACL-restricted Named Pipe with `GetHubStatus`, `GetLibrarySnapshot`, `GetDownloadQueue`, `GetPlaybackDeviceStatus` and `RegisterDesktopSession`.
 - The service runs under a dedicated account with explicit storage paths, and never touches audio devices.
 
@@ -42,7 +48,7 @@ A local-first music platform for Android 14+ and Windows.
 | `core/identity` | Confidence-based matcher: `IdentityMatch(recordingId, confidence, evidence[], manuallyConfirmed)`, where each piece of evidence records its type, value and source |
 | `core/library` | Indexing, duplicate detection, `AudioVerification` |
 | `provider/spotify` | OAuth PKCE, browsing, App Remote / Connect control behind `StreamingProvider`, with Spotify attribution |
-| `provider/local`, `provider/soulseek` | File provider; slskd REST client (acquisition only) |
+| `provider/local`, `provider/soulseek` | File provider; built-in Soulseek client (`app/soulseek`), slskd REST client as an optional route |
 | `data/database` | SQLDelight: artists, recordings, mastering_variants, releases, release_tracks, track_identifiers, audio_files, playlists, playlist_entries, downloads, import_journal, playback_history, library_changes, device_sync |
 | `data/sync` | Change-log client, Range resume, SHA-256 check, verify-then-promote |
 | `audio/api` | `AudioEngine`, `AudioFormatNegotiator`, `AudioOutputStatus{mode, verificationLevel, sourceFormat, outputFormat, device, reason}` |
@@ -110,7 +116,17 @@ Notes:
 - Every Spotify playback surface shows cover art, metadata, attribution and a link back.
 - Spotify metadata is attributed and linked back to Spotify.
 
-## Acquisition (slskd)
+## Acquisition (built-in Soulseek client; slskd optional)
+The engine talks to a `PeerNetwork`: `NativeNetwork` (the built-in client, on the phone and the Windows player) or `SlskdNetwork` (the hub). The final move goes through an `ImportSink`: a folder on the desktop and the hub, MediaStore (`Music/Fidelis`, `IS_PENDING` until complete) on the phone.
+
+The protocol follows the Nicotine+ documentation:
+- **Client version:** major version 177, which is reserved for experimental clients.
+- **Reaching peers:** direct connections plus indirect ones (PierceFirewall), so phones behind carrier NAT work.
+- **Downloads:** resumable `.part` files.
+- **Sharing:** while sharing, the device joins the distributed search network as a leaf.
+
+A file picked on the search screen enters the state machine at Downloading and gets the same checks.
+
 **State machine:** Searching → CandidatesFound → AwaitingSelection / Downloading → Verifying → MetadataMatching → Importing → Available. Side exits: NotFound, Rejected, Failed → retry with backoff.
 
 **Matching** happens in two stages:
@@ -138,7 +154,7 @@ Only acquire music you have the right to.
 - Device tokens are random, revocable and scoped: `library:read`, `audio:stream`, `downloads:read|create|cancel`, `sync:read`, `device:manage`.
 - Failed logins are rate-limited, and SSE requires authentication.
 - Paths are canonicalized and symlinks that escape the library are rejected.
-- Quotas are enforced, secrets never appear in logs, and slskd listens on localhost only.
+- Quotas are enforced, secrets never appear in logs, and slskd (when used) listens on localhost only.
 
 **Operations:**
 - SQLite runs with WAL, foreign keys, migrations, backups, restore tests and `integrity_check`.
@@ -146,7 +162,7 @@ Only acquire music you have the right to.
 - The service has auto-restart, structured logs, `/health`, graceful shutdown and disk-space monitoring.
 
 ## Acceptance criteria
-- **Library independence:** the app stays fully usable with Spotify disconnected, slskd stopped, no internet, or the hub offline when the phone has pinned music.
+- **Library independence:** the app stays fully usable with Spotify disconnected, Soulseek signed out, no internet, or the hub offline when the phone has pinned music.
 - **Data integrity:** after any interruption there is no partial file marked available, no dangling record, no duplicate import, and recovery never needs manual SQLite edits.
 - **Audio honesty:** `BIT-PERFECT` is shown only with evidence and its verification level. Unsupported configurations produce an explicit fallback or refusal.
 

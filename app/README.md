@@ -10,13 +10,14 @@ This is the production Gradle build. Phase 0 spikes stay in `android/`, `windows
 | `core-playback` | Kotlin/JVM | `PlaybackEngine`: one engine thread and a command queue. Gapless when the format matches; drain and reopen when it changes; seek, repeat, skip broken files, re-plan the device on plug/unplug. `PcmPacker` places integer samples MSB-aligned with zero padding. |
 | `library` | Kotlin/JVM | The library database (SQLDelight, SQLite): Recording → MasteringVariant → AudioFile, releases, playlists, history, downloads + import journal, and a trigger-fed change log for sync. Incremental scanner, confidence-based identity matcher (MBID > ISRC > name + duration; live/remix/acoustic never merge into studio), verification (frame CRCs + MD5, padded-bit detection, SHA-256), duplicate detection, symlink-escape protection. `FlacTagWriter` retags atomically after verifying the copy. |
 | `hub-api` | Kotlin/JVM | Hub API v1 wire types (shared by phone, desktop and hub). |
-| `acquisition` | Kotlin/JVM | The acquisition engine (replaces the Soulseek client): MusicBrainz identity, slskd search/transfer, two-stage ranking, durable state machine with retries, full-decode verification, verify-then-promote imports with a journal and crash recovery. |
+| `soulseek` | Kotlin/JVM (Android-safe) | Built-in Soulseek client (no slskd), from the Nicotine+ protocol documentation: login, direct and indirect (PierceFirewall) peer connections so devices behind NAT work, search, folder listings, resumable downloads, sharing with 2 upload slots and a switchable gate, distributed search as a leaf. A fake server in its test fixtures drives end-to-end tests. |
+| `acquisition` | Kotlin/JVM | The acquisition engine: MusicBrainz identity, the built-in client (`NativeNetwork`) or slskd (`SlskdNetwork`), two-stage ranking, durable state machine with retries, full-decode verification, verify-then-promote imports through an `ImportSink`, with a journal and crash recovery. `Acquirer` adds album cards for search results, album downloads (folder listing, cover embedded) and the share index. |
 | `spotify` | Kotlin/JVM | Spotify, within `docs/spotify-policy-review.md`. PKCE login (no client secret), Connect control over the Web API, live search capped at the dev-mode limit, `SessionArbiter` (local and Spotify never overlap; each start waits for the other side to *confirm* it stopped), in-memory TTL caches only. Android adds an App Remote backend when `android-app/fetch-spotify-sdk.sh` has fetched the SDK. |
 | `hub-client` | Kotlin/JVM (Android-safe) | The phone's side of the hub:<br>• Pairing from a `fidelis-pair:` link, with a certificate-pinned `HttpsURLConnection` and fallback across LAN and Tailscale addresses.<br>• Cursor-based sync into an atomically replaced mirror. A 410 response falls back to the snapshot.<br>• `HubStreamSource`: Range-backed random access for the decoder.<br>• `OfflineStore`: resumable downloads, promoted only after size, SHA-256 and FLAC MD5 checks; pinned copies are kept, unpinned ones are evicted least recently used first.<br>• `PlaybackResolver`: device copy, then hub stream (if the network policy allows), then a user-confirmed Spotify suggestion, then unavailable. |
 | `hub-control` | Kotlin/JVM | Client of the hub's local control pipe (named pipe on Windows, Unix socket elsewhere): status, library snapshot, file resolution, playback status reports. |
 | `hub-server` | Kotlin/JVM (Windows service) | The hub: Ktor HTTPS API (pairing, scoped tokens, Range audio, sync feed, downloads, SSE), SQLite sole writer, backups, ACL'd control pipe. See [hub-server/README.md](hub-server/README.md). |
 | `desktop-app` | Compose Desktop (Windows) | The Windows player. `PlaybackEngine` over `WasapiSink`, a JNA binding to the Rust WASAPI exclusive-mode engine (`windows/fidelis-audio`, ABI 3: pause without underruns, exact per-generation position, raw mode and what Windows granted about its own processing). `WasapiNegotiator` tries the source's own format, then lossless wider containers; it never resamples, so a device that refuses them all is an explicit error. Library from the hub over the control pipe (files opened directly) or from a folder. Reports what it plays to the hub. |
-| `android-app` | Android | The player (replaces Poweramp). Bit-perfect USB output via `setPreferredMixerAttributes` with `MIXER_BEHAVIOR_BIT_PERFECT`, foreground media service, media session, focus (pauses, never ducks), Fidelis' own library index over the FLACs MediaStore lists (albums, tracks), Now Playing with the output badge. |
+| `android-app` | Android | The player (replaces Poweramp). Bit-perfect USB output via `setPreferredMixerAttributes` with `MIXER_BEHAVIOR_BIT_PERFECT`, foreground media service, media session, focus (pauses, never ducks), Fidelis' own library index over the FLACs MediaStore lists, Soulseek search and downloads on the phone itself. UI: dark, album-art led, opening on Now Playing (accent from the cover, hi-fi readout with the bit-perfect verdict), bottom bar Now Playing / Library / Search / Downloads. |
 
 ## Audio honesty
 The badge says `BIT-PERFECT` only when the evidence reaches `FRAMEWORK_CONFIRMED` (audio_flinger shows a bit-perfect output thread at the source's rate and format on the USB device) with no problem found. Reading audio_flinger needs the DUMP permission, granted once from a computer:
@@ -72,6 +73,33 @@ CI (`.github/workflows/app.yml`) runs the same on every push and attaches a sign
 3. Enter the Client ID in the app's Spotify screen. Alternatively, set `FIDELIS_SPOTIFY_CLIENT_ID` (desktop) or `-PspotifyClientId=` (Android build).
 4. Fidelis stores only the OAuth token: `%APPDATA%\Fidelis\spotify-token.json` on Windows, or app-private storage on Android. Disconnect deletes it.
 
+## Soulseek on the phone and the Windows player
+Both apps have their own Soulseek client: no PC, no slskd, no hub.
+- **Sign in:** under **Search**. A new username and password create the account on first sign-in, and Soulseek cannot reset passwords. The password is kept in the Android Keystore (AES-GCM) or sealed with Windows DPAPI.
+- **Search:** results are grouped into album cards. Each card shows format (e.g. "FLAC 24/96"), size, track count, the source (free slot or queue, speed) and a 0–100 score. "Lossless only" is on by default. Open a card for **Download album** or single tracks.
+- **Downloads:** each file is fully decoded (frame CRCs and STREAMINFO MD5) and must match its advertised size before it's imported:
+  - The album cover from the folder is embedded.
+  - Names come from MusicBrainz when it matches, else from the file's own tags.
+  - Imports land in `Music/Fidelis` (phone, via MediaStore) or the music folder (Windows; the opened folder, else `~/Music/Fidelis`).
+  - A rejected file is never imported, and the reason is shown.
+- **Phone rules:**
+  - Sharing is on only on Wi-Fi (2 upload slots) and pauses below 20% battery unless charging.
+  - On mobile data the app asks before downloading, showing the size; "Wait for Wi-Fi" queues it.
+  - Downloads continue with the screen off (a foreground service with a progress notification).
+- **Windows:** the music folder is shared with 2 upload slots. `FIDELIS_SLSK_SERVER=host:port` points the player at another server; `./gradlew :desktop-app:demoSoulseek` starts a stand-in network for UI tests.
+- **Honesty:** a passed MD5 check proves a file is intact, genuine FLAC. It does not prove the uploader didn't make it from an MP3. Only acquire music you have the right to.
+
+## Testing on your phone without Android Studio
+1. Install Google's standalone **SDK Platform-Tools** (a zip with `adb`). Turn on Developer options and **Wireless debugging** on the phone, on the same Wi-Fi as the computer.
+2. Pair and connect:
+   - `adb pair <ip:port>` with the code from "Pair device with pairing code", once.
+   - `adb connect <ip:port>`, using the port shown on the Wireless debugging screen.
+3. Install the player with `adb install -r fidelis-<version>.apk`.
+4. Plug in the DAC and play a 24/96 file. Check two things:
+   - **The app:** Now Playing's readout should show a green bit-perfect badge and MD5 ✓.
+   - **Android itself:** run `adb shell dumpsys media.audio_flinger`. The USB output thread should show the file's sample rate, a 24- or 32-bit HAL format and `AUDIO_OUTPUT_FLAG_BIT_PERFECT`.
+5. Optional: `adb shell pm grant com.fidelis.player android.permission.DUMP` lets the app confirm this itself.
+
 ## Phone ↔ hub (Phase 7)
 - **Pair:** paste the link from `fidelis-hub pair` under **Hub** in the app.
 - **Sync:**
@@ -83,5 +111,5 @@ CI (`.github/workflows/app.yml`) runs the same on every push and attaches a sign
   2. a stream from the hub (not on metered networks unless allowed);
   3. if you enabled it, a prompt to search Spotify (never spliced into the local queue);
   4. otherwise unavailable, with the reason.
-- **Get FLACs:** under **Hub**, ask the hub for a recording by artist and title. The Windows player has the same thing as its **Acquire** tab. The hub runs the acquisition: identity from MusicBrainz, then slskd, verification and import. Uncertain matches wait in `AwaitingSelection` until you choose a file or cancel. A new file plays after the next sync.
+- **Get FLACs through the hub (optional):** under **Hub**, ask the hub for a recording by artist and title. The hub runs the acquisition with slskd. Not needed any more: both apps search Soulseek themselves (below).
 - **Keep on phone:** downloads an album's best files and pins them. Unpinned copies may be evicted. With no hub reachable, the phone still plays everything kept on it.
