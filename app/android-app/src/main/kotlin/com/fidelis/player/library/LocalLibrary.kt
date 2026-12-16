@@ -24,7 +24,7 @@ fun openSource(ctx: Context, uri: Uri): ByteSource {
 }
 
 /** A FLAC file MediaStore knows about. The library key is its content URI. */
-private class MediaStoreEntry(private val ctx: Context, val uri: Uri, override val size: Long, override val modifiedAt: Long, override val displayName: String) : LibraryEntry {
+internal class MediaStoreEntry(private val ctx: Context, val uri: Uri, override val size: Long, override val modifiedAt: Long, override val displayName: String) : LibraryEntry {
     override val path: String get() = uri.toString()
     override fun open(): ByteSource = openSource(ctx, uri)
 }
@@ -55,6 +55,14 @@ object LocalLibrary {
     fun scan(ctx: Context): LibrarySnapshot {
         val report = get(ctx).scan(mediaStoreFlacs(ctx), removeMissing = true)
         return snapshot(ctx, report)
+    }
+
+    /** The library entry for one MediaStore item (after an import), or null if it is gone. */
+    fun entryFor(ctx: Context, uri: Uri): LibraryEntry? {
+        val proj = arrayOf(MediaStore.Audio.Media.SIZE, MediaStore.Audio.Media.DATE_MODIFIED, MediaStore.Audio.Media.DISPLAY_NAME)
+        return ctx.contentResolver.query(uri, proj, null, null, null)?.use { c ->
+            if (c.moveToFirst()) MediaStoreEntry(ctx, uri, c.getLong(0), c.getLong(1) * 1000, c.getString(2) ?: "track.flac") else null
+        }
     }
 
     private fun mediaStoreFlacs(ctx: Context): Sequence<LibraryEntry> {

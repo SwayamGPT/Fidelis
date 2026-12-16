@@ -67,6 +67,7 @@ dependencies {
     implementation(project(":library"))
     implementation(project(":spotify"))
     implementation(project(":hub-client"))
+    implementation(project(":acquisition")) // built-in Soulseek search, downloads and sharing
     if (appRemoteAar.exists()) {
         implementation(files(appRemoteAar))
         implementation("com.google.code.gson:gson:2.11.0") // App Remote's protocol serializer

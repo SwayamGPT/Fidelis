@@ -1,0 +1,182 @@
+package com.fidelis.player.acquire
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import com.fidelis.acquisition.Acquirer
+import com.fidelis.acquisition.AlbumHit
+import com.fidelis.acquisition.EngineConfig
+import com.fidelis.acquisition.LiveSearch
+import com.fidelis.acquisition.MusicBrainzClient
+import com.fidelis.acquisition.States
+import com.fidelis.hub.api.DownloadDto
+import com.fidelis.player.library.LocalLibrary
+import com.fidelis.soulseek.ClientState
+import com.fidelis.soulseek.FileInfo
+import com.fidelis.soulseek.SoulseekClient
+import com.fidelis.soulseek.SoulseekConfig
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import java.io.File
+
+data class SearchUi(val query: String, val albums: List<AlbumHit> = emptyList(), val searching: Boolean = true)
+
+/** A download that would use mobile data: shown as a question before anything is fetched. */
+data class MobileDataQuestion(val hit: AlbumHit, val tracks: List<FileInfo>?, val bytes: Long)
+
+data class AcquireUi(
+    val username: String? = null,
+    val status: String = "signed out",
+    val connected: Boolean = false,
+    val loginError: String? = null,
+    val conditions: Conditions = Conditions(),
+    val sharing: Boolean = false,
+    val sharedFiles: Int = 0,
+    val downloads: List<DownloadDto> = emptyList(),
+    val search: SearchUi? = null,
+    val question: MobileDataQuestion? = null,
+    /** Mobile data allowed until the phone is back on Wi-Fi (the user said yes once). */
+    val mobileDataAllowed: Boolean = false,
+    val message: String? = null,
+    /** Bumps whenever an import lands in the library. */
+    val imports: Int = 0,
+) {
+    val activeDownloads get() = downloads.count { it.state !in States.TERMINAL }
+}
+
+/**
+ * Soulseek on the phone, for the whole process: the built-in client, the acquisition engine
+ * (imports into Music/Fidelis through MediaStore) and the Wi-Fi / mobile-data rules. The UI reads
+ * [ui]; [AcquisitionService] keeps the process alive while downloads run.
+ */
+object AcquireController {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val _ui = MutableStateFlow(AcquireUi())
+    val ui: StateFlow<AcquireUi> = _ui
+
+    private lateinit var app: Context
+    private lateinit var secrets: SecretStore
+    private lateinit var rules: NetworkRules
+    @Volatile private var acquirer: Acquirer? = null
+    @Volatile private var search: LiveSearch? = null
+    private var started = false
+
+    @Synchronized fun init(ctx: Context) {
+        if (started) return
+        started = true
+        app = ctx.applicationContext
+        secrets = SecretStore(app)
+        rules = NetworkRules(app)
+        scope.launch { rules.state.collect { c -> _ui.update { it.copy(conditions = c, mobileDataAllowed = it.mobileDataAllowed && c.metered) }; applyRules() } }
+        val user = secrets.get("slsk.user"); val pass = secrets.get("slsk.pass")
+        if (user != null && pass != null) scope.launch { connect(user, pass) }
+    }
+
+    fun signIn(user: String, pass: String) = scope.launch {
+        _ui.update { it.copy(loginError = null, status = "connecting") }
+        acquirer?.close(); acquirer = null
+        connect(user.trim(), pass)
+    }
+
+    fun signOut() = scope.launch {
+        secrets.put("slsk.user", null); secrets.put("slsk.pass", null)
+        acquirer?.close(); acquirer = null
+        _ui.update { AcquireUi(conditions = it.conditions) }
+    }
+
+    private fun connect(user: String, pass: String) {
+        val client = SoulseekClient(SoulseekConfig(user, pass, minorVersion = 1))
+        val a = Acquirer(LocalLibrary.get(app), client, File(app.filesDir, "acquire"), MediaStoreImportSink(app),
+            MusicBrainzClient(userAgent = "Fidelis/1.0 ( https://github.com/SwayamGPT/Fidelis )"), "phone",
+            EngineConfig(musicDir = File(app.filesDir, "acquire")))
+        acquirer = a
+        client.onState { s ->
+            when (s) {
+                is ClientState.LoggedIn -> { secrets.put("slsk.user", user); secrets.put("slsk.pass", pass) }
+                is ClientState.Rejected -> _ui.update { it.copy(loginError = if (s.reason.startsWith("INVALIDPASS")) "Wrong password for $user." else "Soulseek refused the login: ${s.reason}") }
+                else -> {}
+            }
+            _ui.update { it.copy(username = user, status = s.toString(), connected = s is ClientState.LoggedIn) }
+            if (s is ClientState.LoggedIn) applyRules()
+        }
+        a.onDownload { d ->
+            refreshDownloads()
+            if (d.state == States.AVAILABLE) _ui.update { it.copy(imports = it.imports + 1) }
+            if (d.state !in States.TERMINAL) AcquisitionService.ensureRunning(app)
+        }
+        a.start()
+        a.refreshShares { app.contentResolver.openInputStream(Uri.parse(it)) ?: error("cannot open $it") }
+        _ui.update { it.copy(username = user) }
+        refreshDownloads()
+        if (_ui.value.activeDownloads > 0) AcquisitionService.ensureRunning(app)
+    }
+
+    /** Sharing follows Wi-Fi and battery; downloads pause on mobile data unless the user allowed it. */
+    private fun applyRules() {
+        val a = acquirer ?: return
+        val u = _ui.value
+        val share = u.conditions.sharingAllowed
+        a.setSharing(share)
+        _ui.update { it.copy(sharing = share, sharedFiles = a.client.sharedFileCount) }
+        if (u.conditions.metered && !u.mobileDataAllowed) a.engine.pause("waiting for Wi-Fi") else a.engine.resume()
+    }
+
+    fun refreshDownloads() { acquirer?.let { a -> _ui.update { it.copy(downloads = a.downloads()) } } }
+
+    fun search(query: String) {
+        val a = acquirer ?: return
+        val q = query.trim().takeIf { it.length >= 2 } ?: return
+        search?.close()
+        _ui.update { it.copy(search = SearchUi(q)) }
+        scope.launch {
+            val s = runCatching { a.search(q) }.getOrElse { e -> _ui.update { it.copy(search = SearchUi(q, searching = false), message = e.message) }; return@launch }
+            search = s
+            s.onChange { albums -> if (search === s) _ui.update { it.copy(search = it.search?.copy(albums = albums)) } }
+            kotlinx.coroutines.delay(20_000)
+            if (search === s) _ui.update { it.copy(search = it.search?.copy(searching = false)) }
+        }
+    }
+
+    fun clearSearch() { search?.close(); search = null; _ui.update { it.copy(search = null) } }
+
+    /** Downloads an album (or some of its tracks). On mobile data this asks first. */
+    fun download(hit: AlbumHit, tracks: List<FileInfo>? = null) {
+        val u = _ui.value
+        if (u.conditions.metered && !u.mobileDataAllowed) {
+            _ui.update { it.copy(question = MobileDataQuestion(hit, tracks, (tracks ?: hit.tracks).sumOf { t -> t.size })) }
+            return
+        }
+        start(hit, tracks)
+    }
+
+    fun answer(useMobileData: Boolean) {
+        val q = _ui.value.question ?: return
+        _ui.update { it.copy(question = null, mobileDataAllowed = it.mobileDataAllowed || useMobileData) }
+        if (useMobileData) applyRules()
+        // "Wait for Wi-Fi": queued now, the engine holds it until Wi-Fi.
+        start(q.hit, q.tracks)
+    }
+
+    private fun start(hit: AlbumHit, tracks: List<FileInfo>?) {
+        val a = acquirer ?: return
+        a.downloadAlbum(hit, tracks) { n -> _ui.update { it.copy(message = "Queued $n ${if (n == 1) "track" else "tracks"} from ${hit.album}") }; refreshDownloads() }
+        AcquisitionService.ensureRunning(app)
+    }
+
+    fun cancel(id: String) = scope.launch { acquirer?.cancel(id); refreshDownloads() }
+    fun select(id: String, candidate: String) = scope.launch { acquirer?.select(id, candidate); refreshDownloads() }
+    fun dismissMessage() = _ui.update { it.copy(message = null) }
+
+    /** For the service notification. */
+    internal fun progress(): Pair<Int, Pair<Long, Long>> {
+        val active = _ui.value.downloads.filter { it.state !in States.TERMINAL }
+        return active.size to (active.sumOf { it.bytes } to active.sumOf { it.sizeBytes ?: 0 })
+    }
+
+    internal fun startIntent(ctx: Context) = Intent(ctx, AcquisitionService::class.java)
+}

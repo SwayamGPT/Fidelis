@@ -177,6 +177,29 @@ class AcquisitionEngine(
         return get(id)!!.also { publish(it) }
     }
 
+    /**
+     * Network work stops (e.g. on mobile data without the user's go-ahead): searches wait and
+     * running transfers are dropped, keeping their partial files so they resume later. Files
+     * already downloaded still get verified and imported.
+     */
+    @Volatile var paused = false; private set
+    @Volatile var pauseReason: String? = null; private set
+
+    fun pause(reason: String) {
+        pauseReason = reason
+        if (paused) return
+        paused = true
+        for (d in q.activeDownloads().executeAsList().filter { it.state == States.DOWNLOADING }) {
+            val w = work(d)
+            selected(w)?.let { c -> runCatching { net.cancel(c.user, c.filename) } }
+            save(d.id, w.copy(enqueuedAt = null))
+            q.setDownloadState(States.DOWNLOADING, reason, clock(), d.id)
+            publish(dto(q.downloadById(d.id).executeAsOne()))
+        }
+    }
+
+    fun resume() { paused = false; pauseReason = null }
+
     fun setCover(id: String, cover: File) { q.downloadById(id).executeAsOneOrNull()?.let { save(id, work(it).copy(cover = cover.path)) } }
 
     // ---- engine ----------------------------------------------------------------------------------
@@ -188,8 +211,8 @@ class AcquisitionEngine(
         for (d in q.activeDownloads().executeAsList()) {
             try {
                 when (d.state) {
-                    States.SEARCHING -> if ((d.next_attempt_at ?: 0) <= clock()) search(d)
-                    States.DOWNLOADING -> download(d)
+                    States.SEARCHING -> if (!paused && (d.next_attempt_at ?: 0) <= clock()) search(d)
+                    States.DOWNLOADING -> if (!paused) download(d)
                     States.VERIFYING -> verify(d)
                     States.METADATA_MATCHING -> metadata(d)
                     States.IMPORTING -> import(d)

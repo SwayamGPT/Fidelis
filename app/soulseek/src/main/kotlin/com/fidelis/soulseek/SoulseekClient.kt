@@ -512,6 +512,7 @@ class SoulseekClient(val config: SoulseekConfig) : Closeable {
 
     // ---- sharing ----------------------------------------------------------------------------------
 
+    val sharedFileCount get() = shares.fileCount
     fun setShares(index: ShareIndex) { shares = index; runCatching { if (isLoggedIn) announceShares() } }
 
     fun setSharing(enabled: Boolean) {

@@ -1,0 +1,88 @@
+package com.fidelis.player.ui
+
+import android.content.Context
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.util.LruCache
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.Icon
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import com.fidelis.codec.flac.ByteSource
+import com.fidelis.codec.flac.FlacDecoder
+import com.fidelis.player.library.openSource
+import com.fidelis.playback.ArtPalette
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/** Embedded FLAC cover art, decoded off the main thread and cached (null = no cover). */
+object ArtCache {
+    private val cache = LruCache<String, Any>(96)
+    private object None
+
+    fun cached(key: String): ImageBitmap? = cache.get(key) as? ImageBitmap
+
+    suspend fun load(key: String, maxPx: Int = 640, open: () -> ByteSource): ImageBitmap? {
+        cache.get(key)?.let { return it as? ImageBitmap }
+        val img = withContext(Dispatchers.IO) {
+            runCatching {
+                val pic = FlacDecoder(open()).use { d -> d.pictures.firstOrNull { it.isFrontCover } ?: d.pictures.firstOrNull() } ?: return@runCatching null
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(pic.data, 0, pic.data.size, bounds)
+                var sample = 1
+                while (bounds.outWidth / (sample * 2) >= maxPx && bounds.outHeight / (sample * 2) >= maxPx) sample *= 2
+                BitmapFactory.decodeByteArray(pic.data, 0, pic.data.size, BitmapFactory.Options().apply { inSampleSize = sample })?.asImageBitmap()
+            }.getOrNull()
+        }
+        cache.put(key, img ?: None)
+        return img
+    }
+
+    fun accentOf(img: ImageBitmap?): Color {
+        if (img == null) return Color(ArtPalette.FALLBACK)
+        val small = android.graphics.Bitmap.createScaledBitmap(img.asAndroidBitmap(), 48, 48, true)
+        val px = IntArray(48 * 48); small.getPixels(px, 0, 48, 0, 0, 48, 48)
+        return Color(ArtPalette.accent(px))
+    }
+}
+
+fun localOpener(ctx: Context, path: String): () -> ByteSource = { openSource(ctx, Uri.parse(path)) }
+
+/** Square-ish cover with a generated placeholder (colour from the [seed]) when there is none. */
+@Composable
+fun Artwork(key: String?, seed: String, shape: Shape, modifier: Modifier = Modifier, open: (() -> ByteSource)? = null) {
+    val ctx = LocalContext.current
+    val img by produceState(key?.let { ArtCache.cached(it) }, key) {
+        if (key != null) value = ArtCache.load(key) { open?.invoke() ?: openSource(ctx, Uri.parse(key)) }
+    }
+    Box(modifier.clip(shape), contentAlignment = Alignment.Center) {
+        val i = img
+        if (i != null) Image(i, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        else Placeholder(seed)
+    }
+}
+
+@Composable
+fun Placeholder(seed: String) {
+    val h = (seed.hashCode().toLong() and 0xFFFF) / 65535.0
+    val c1 = Color(ArtPalette.fromHsl(h, 0.35, 0.22)); val c2 = Color(ArtPalette.fromHsl((h + 0.08) % 1.0, 0.45, 0.10))
+    Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(c1, c2))), contentAlignment = Alignment.Center) {
+        Icon(FIcons.Disc, null, tint = Color.White.copy(alpha = 0.22f), modifier = Modifier.fillMaxWidth(0.38f))
+    }
+}

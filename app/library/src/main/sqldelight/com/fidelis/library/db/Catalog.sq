@@ -183,3 +183,14 @@ artistById:
 SELECT * FROM artists WHERE id = ?;
 releaseById:
 SELECT * FROM releases WHERE id = ?;
+
+sharedTracks:
+SELECT f.path, f.file_size, f.sample_rate, f.bits_per_sample, f.total_samples, rec.title, a.name AS artist_name,
+       rel.title AS album, rel.year, rt.disc, rt.position
+FROM audio_files f
+JOIN mastering_variants v ON v.id = f.variant_id
+JOIN recordings rec ON rec.id = v.recording_id
+JOIN artists a ON a.id = rec.artist_id
+LEFT JOIN release_tracks rt ON rt.id = f.release_track_id
+LEFT JOIN releases rel ON rel.id = rt.release_id
+WHERE f.scan_state = 'OK';

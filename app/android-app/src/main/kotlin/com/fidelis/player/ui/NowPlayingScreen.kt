@@ -1,0 +1,210 @@
+package com.fidelis.player.ui
+
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.fidelis.audio.api.AudioOutputStatus
+import com.fidelis.codec.flac.Md5Status
+import com.fidelis.player.service.PlayerService
+import com.fidelis.player.service.PlayerUiState
+import com.fidelis.player.ui.theme.Fx
+import com.fidelis.playback.PlayState
+import com.fidelis.playback.RepeatMode
+
+@Composable
+fun NowPlayingScreen(
+    service: PlayerService?, ui: PlayerUiState, art: ImageBitmap?,
+    onOverlay: (Overlay) -> Unit, onRescan: () -> Unit, onBrowse: () -> Unit, onSearch: () -> Unit,
+) {
+    val item = ui.queue.getOrNull(ui.index)
+    Box(Modifier.fillMaxSize()) {
+        // Backdrop: the cover, blurred and darkened.
+        if (art != null) {
+            Image(art, null, Modifier.fillMaxSize().blur(70.dp), contentScale = ContentScale.Crop, alpha = 0.55f)
+            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Fx.Bg.copy(alpha = 0.55f), Fx.Bg.copy(alpha = 0.85f), Fx.Bg))))
+        }
+        Column(Modifier.fillMaxSize()) {
+            Row(Modifier.fillMaxWidth().padding(20.dp, 8.dp, 4.dp, 0.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("NOW PLAYING", style = MaterialTheme.typography.labelSmall, color = Fx.TextDim, modifier = Modifier.weight(1f))
+                var menu by remember { mutableStateOf(false) }
+                Box {
+                    IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "More", tint = Fx.TextDim) }
+                    DropdownMenu(menu, { menu = false }, containerColor = Fx.SurfaceHigh) {
+                        DropdownMenuItem({ Text("Sound & EQ") }, { menu = false; onOverlay(Overlay.SOUND) })
+                        DropdownMenuItem({ Text("Hub (optional)") }, { menu = false; onOverlay(Overlay.HUB) })
+                        DropdownMenuItem({ Text("Spotify") }, { menu = false; onOverlay(Overlay.SPOTIFY) })
+                        DropdownMenuItem({ Text("Rescan library") }, { menu = false; onRescan() })
+                    }
+                }
+            }
+            val sp = service?.spotify
+            val spUi = sp?.ui?.collectAsState()?.value
+            val spState = sp?.state?.collectAsState(null)?.value
+            val meta = spUi?.nowPlaying
+            when {
+                // Spotify keeps its own attributed surface; it never shares the local player's.
+                sp != null && spUi?.session == com.fidelis.spotify.Session.SPOTIFY && spState != null && meta != null ->
+                    Box(Modifier.fillMaxSize().padding(16.dp)) { SpotifyNowPlaying(sp, spState, meta) }
+                service == null || item == null -> EmptyState("Nothing playing", "Pick something from your library, or find it on Soulseek.", "Browse library", onBrowse)
+                else -> Player(service, ui, item.title, item.artist, item.album, art)
+            }
+        }
+    }
+}
+
+@Composable
+private fun Player(svc: PlayerService, ui: PlayerUiState, title: String, artist: String, album: String, art: ImageBitmap?) {
+    var details by remember { mutableStateOf(false) }
+    var dragging by remember { mutableStateOf<Float?>(null) }
+    val accent = MaterialTheme.colorScheme.primary
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp)) {
+        Spacer(Modifier.height(12.dp))
+        Box(Modifier.fillMaxWidth().aspectRatio(1f).shadow(24.dp, RoundedCornerShape(20.dp), ambientColor = accent, spotColor = accent)) {
+            if (art != null) Image(art, title, Modifier.fillMaxSize().background(Fx.Surface, RoundedCornerShape(20.dp)), contentScale = ContentScale.Crop)
+            else Box(Modifier.fillMaxSize()) { Artwork(null, album.ifBlank { title }, RoundedCornerShape(20.dp), Modifier.fillMaxSize()) }
+        }
+        Spacer(Modifier.height(24.dp))
+        Text(title, style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(artist, style = MaterialTheme.typography.titleMedium, color = accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (album.isNotBlank()) Text(album, style = MaterialTheme.typography.bodyMedium, color = Fx.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.height(12.dp))
+        val dur = ui.durationMs.coerceAtLeast(1)
+        Slider(
+            value = dragging ?: (ui.positionMs.toFloat() / dur).coerceIn(0f, 1f),
+            onValueChange = { dragging = it },
+            onValueChangeFinished = { dragging?.let { svc.seekTo((it * dur).toLong()) }; dragging = null },
+            colors = SliderDefaults.colors(thumbColor = accent, activeTrackColor = accent, inactiveTrackColor = Fx.Line),
+        )
+        Row(Modifier.fillMaxWidth()) {
+            Text(fmtTime(dragging?.let { (it * dur).toLong() } ?: ui.positionMs), style = MaterialTheme.typography.labelMedium, color = Fx.TextDim, modifier = Modifier.weight(1f))
+            Text(fmtTime(ui.durationMs), style = MaterialTheme.typography.labelMedium, color = Fx.TextDim)
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = svc::cycleRepeat) {
+                Icon(if (ui.repeat == RepeatMode.ONE) FIcons.RepeatOne else FIcons.Repeat, "Repeat ${ui.repeat.name.lowercase()}",
+                    tint = if (ui.repeat == RepeatMode.OFF) Fx.TextFaint else accent)
+            }
+            IconButton(onClick = svc::previous, Modifier.size(56.dp)) { Icon(FIcons.Prev, "Previous", tint = Fx.Text, modifier = Modifier.size(34.dp)) }
+            Box(Modifier.size(76.dp).background(accent, CircleShape).clickable(onClick = svc::toggle), contentAlignment = Alignment.Center) {
+                Icon(if (ui.state == PlayState.PLAYING) FIcons.Pause else FIcons.Play, "Play or pause", tint = Fx.Bg, modifier = Modifier.size(40.dp))
+            }
+            IconButton(onClick = svc::next, Modifier.size(56.dp)) { Icon(FIcons.Next, "Next", tint = Fx.Text, modifier = Modifier.size(34.dp)) }
+            IconButton(onClick = { details = !details }) { Icon(FIcons.Wave, "Signal path", tint = if (details) accent else Fx.TextFaint) }
+        }
+        Spacer(Modifier.height(20.dp))
+        HiFiReadout(ui) { details = !details }
+        if (details) OutputDetails(ui, svc)
+        ui.error?.let { Text(it, color = Fx.Bad, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp)) }
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+/** The hi-fi strip: what the file is, where it goes, and whether that path is bit-perfect. */
+@Composable
+private fun HiFiReadout(ui: PlayerUiState, onClick: () -> Unit) {
+    val src = ui.plan?.source
+    val out = ui.output
+    Column(Modifier.fillMaxWidth().background(Fx.Surface.copy(alpha = 0.85f), RoundedCornerShape(16.dp)).clickable(onClick = onClick).padding(16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("SOURCE", style = MaterialTheme.typography.labelSmall, color = Fx.TextFaint)
+                Text(src?.let { "FLAC ${it.sourceBits}-bit / ${khz(it.sampleRate)} kHz" } ?: "—", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            }
+            Column(Modifier.weight(1f)) {
+                Text("OUTPUT", style = MaterialTheme.typography.labelSmall, color = Fx.TextFaint)
+                Text(out?.device ?: ui.dspDevice, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            StatusBadge(out, ui.plan?.mode?.label)
+            when (ui.md5) {
+                Md5Status.VERIFIED -> Pill("MD5 ✓", Fx.Good)
+                Md5Status.MISMATCH -> Pill("MD5 MISMATCH", Fx.Bad, filled = true)
+                else -> {}
+            }
+            if (ui.dsp.active) Pill("DSP", Fx.Warn)
+        }
+    }
+}
+
+@Composable
+private fun StatusBadge(status: AudioOutputStatus?, planLabel: String?) {
+    val text = status?.badge ?: (planLabel?.let { "$it · checking…" } ?: "Checking output…")
+    val color = when {
+        status?.showBitPerfectBadge == true -> Fx.Good
+        status?.problems?.isNotEmpty() == true -> Fx.Bad
+        else -> Fx.Warn
+    }
+    Pill(text, color, filled = status?.showBitPerfectBadge == true)
+}
+
+@Composable
+private fun OutputDetails(ui: PlayerUiState, svc: PlayerService) {
+    val ctx = LocalContext.current
+    Column(Modifier.fillMaxWidth().padding(top = 12.dp).background(Fx.Surface.copy(alpha = 0.85f), RoundedCornerShape(16.dp)).padding(16.dp)) {
+        val s = ui.output
+        if (s == null) Text("Checking the output…", style = MaterialTheme.typography.bodySmall)
+        else {
+            Text("Verification: ${s.level}", style = MaterialTheme.typography.titleSmall)
+            s.problems.forEach { Text("✗ $it", style = MaterialTheme.typography.bodySmall, color = Fx.Bad) }
+            s.reasons.forEach { Text("• $it", style = MaterialTheme.typography.bodySmall, color = Fx.TextDim) }
+            if (s.output != null) Text("Output format: ${s.output}", style = MaterialTheme.typography.bodySmall)
+        }
+        Spacer(Modifier.height(10.dp))
+        Text("SIGNAL PATH", style = MaterialTheme.typography.labelSmall, color = Fx.TextFaint)
+        SignalPathView(ui.signalPath)
+        if (!ui.dumpGranted) Text(
+            "To let Fidelis confirm bit-perfect output with Android itself, run once from a computer:\n" +
+                "adb shell pm grant ${ctx.packageName} android.permission.DUMP",
+            style = MaterialTheme.typography.bodySmall, color = Fx.TextDim, modifier = Modifier.padding(top = 6.dp))
+        if (ui.plan?.mode?.name?.startsWith("BIT_PERFECT") == true) Text(
+            "Bit-perfect output bypasses Android volume: set the level on the DAC or start low.",
+            style = MaterialTheme.typography.bodySmall, color = Fx.Warn, modifier = Modifier.padding(top = 4.dp))
+        TextButton(onClick = svc::recheckOutput) { Text("Re-check") }
+    }
+}

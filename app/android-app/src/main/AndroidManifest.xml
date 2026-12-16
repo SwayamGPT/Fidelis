@@ -6,6 +6,8 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <!-- Soulseek downloads keep running (with a progress notification) while the screen is off. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <!-- Required by AudioManager.setPreferredMixerAttributes (bit-perfect USB output). -->
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <!-- Optional, granted once over adb: lets Fidelis read audio_flinger to CONFIRM bit-perfect. -->
@@ -13,7 +15,7 @@
         android:name="android.permission.DUMP"
         tools:ignore="ProtectedPermissions" />
 
-    <!-- Spotify Web API (search, Connect control) and cover art. -->
+    <!-- Soulseek (search, downloads, sharing), MusicBrainz, Spotify Web API and cover art. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Hub streaming policy: no streaming over metered (mobile) data unless the user allows it. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
@@ -59,5 +61,10 @@
             android:name=".service.PlayerService"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
+
+        <service
+            android:name=".acquire.AcquisitionService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
     </application>
 </manifest>

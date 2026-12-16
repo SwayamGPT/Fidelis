@@ -3,12 +3,9 @@ package com.fidelis.acquisition
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
-import java.net.URI
+import java.net.HttpURLConnection
+import java.net.URL
 import java.net.URLEncoder
-import java.net.http.HttpClient
-import java.net.http.HttpRequest
-import java.net.http.HttpResponse
-import java.time.Duration
 
 /** The identity of what is being acquired. Comes from MusicBrainz, never from Spotify data. */
 @Serializable
@@ -43,7 +40,6 @@ class MusicBrainzClient(
     private val userAgent: String = "Fidelis/1.0 ( https://github.com/SwayamGPT/Fidelis )",
     private val minIntervalMs: Long = 1100,
 ) : IdentityResolver {
-    private val http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build()
     private val json = Json { ignoreUnknownKeys = true }
     private var last = 0L
 
@@ -70,15 +66,18 @@ class MusicBrainzClient(
         val wait = last + minIntervalMs - System.currentTimeMillis()
         if (wait > 0) Thread.sleep(wait)
         last = System.currentTimeMillis()
-        val req = HttpRequest.newBuilder(URI.create(base + path)).timeout(Duration.ofSeconds(20))
-            .header("User-Agent", userAgent).header("Accept", "application/json").GET().build()
-        val r = http.send(req, HttpResponse.BodyHandlers.ofString())
-        return when (r.statusCode()) {
-            200 -> r.body()
+        // HttpURLConnection, not java.net.http: this also runs on Android.
+        val c = (URL(base + path).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 10_000; readTimeout = 20_000
+            setRequestProperty("User-Agent", userAgent); setRequestProperty("Accept", "application/json")
+        }
+        val code = c.responseCode
+        return try { when (code) {
+            200 -> c.inputStream.bufferedReader().use { it.readText() }
             404 -> null
             503 -> { Thread.sleep(2000); null } // rate limited: caller retries later
-            else -> error("MusicBrainz HTTP ${r.statusCode()}")
-        }
+            else -> error("MusicBrainz HTTP $code")
+        } } finally { c.disconnect() }
     }
 
     private fun enc(s: String) = URLEncoder.encode(s, Charsets.UTF_8)
