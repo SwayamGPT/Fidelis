@@ -72,10 +72,14 @@ object AcquireController {
     @Volatile private var search: LiveSearch? = null
     private var started = false
 
+    /** Album covers for search results and downloads (MusicBrainz → Cover Art Archive), cached on disk. */
+    lateinit var art: com.fidelis.acquisition.AlbumArtLookup; private set
+
     @Synchronized fun init(ctx: Context) {
         if (started) return
         started = true
         app = ctx.applicationContext
+        art = com.fidelis.acquisition.AlbumArtLookup(com.fidelis.acquisition.CoverArt(), File(app.cacheDir, "album-art.tsv"))
         secrets = SecretStore(app)
         rules = NetworkRules(app)
         scope.launch { rules.state.collect { c -> _ui.update { it.copy(conditions = c, mobileDataAllowed = it.mobileDataAllowed && c.metered) }; applyRules() } }

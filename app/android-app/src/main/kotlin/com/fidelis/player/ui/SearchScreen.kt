@@ -108,7 +108,7 @@ fun SearchScreen(acq: AcquireUi) {
 private fun AlbumHitCard(hit: AlbumHit, onClick: () -> Unit) {
     val accent = MaterialTheme.colorScheme.primary
     Row(Modifier.fillMaxWidth().background(Fx.Surface, RoundedCornerShape(16.dp)).clickable(onClick = onClick).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(72.dp)) { Artwork(null, hit.album, RoundedCornerShape(10.dp), Modifier.size(72.dp)) }
+        Box(Modifier.size(72.dp)) { AlbumArt(hit.artist, hit.album, hit.album, RoundedCornerShape(10.dp), Modifier.size(72.dp)) }
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Text(hit.album, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -149,7 +149,7 @@ private fun AlbumHitPage(hit: AlbumHit, acq: AcquireUi, onBack: () -> Unit) {
         item {
             IconButton(onClick = onBack, Modifier.padding(4.dp)) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Fx.Text) }
             Row(Modifier.padding(20.dp, 0.dp, 20.dp, 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Artwork(null, hit.album, RoundedCornerShape(14.dp), Modifier.size(112.dp))
+                AlbumArt(hit.artist, hit.album, hit.album, RoundedCornerShape(14.dp), Modifier.size(112.dp))
                 Spacer(Modifier.width(16.dp))
                 Column {
                     Text(hit.album, style = MaterialTheme.typography.titleLarge, maxLines = 3, overflow = TextOverflow.Ellipsis)

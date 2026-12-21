@@ -53,6 +53,13 @@ data class AlbumHit(
     companion object {
         val AUDIO = setOf("flac", "wav", "aiff", "aif", "ape", "wv", "alac", "m4a", "mp3", "ogg", "opus", "aac", "wma")
         val IMAGES = setOf("jpg", "jpeg", "png")
+        /** cover/folder/front first (in the album folder before subfolders), else the largest image. */
+        fun bestCover(files: List<FileInfo>): FileInfo? {
+            val imgs = files.filter { it.extension in IMAGES }
+            val named = imgs.filter { it.basename.lowercase().substringBeforeLast('.').let { n -> n == "cover" || n == "folder" || n == "front" || n.startsWith("front") || n.startsWith("cover") } }
+            return named.minByOrNull { it.path.count { c -> c == '\\' } } ?: imgs.maxByOrNull { it.size }
+        }
+
         fun fmtRate(sr: Int) = if (sr % 1000 == 0) "${sr / 1000}" else "%.1f".format(java.util.Locale.ROOT, sr / 1000.0)
 
         /** Groups one peer's answer into album cards (one per folder that holds audio). */
@@ -60,9 +67,7 @@ data class AlbumHit(
             val tracks = files.filter { it.extension in AUDIO }.sortedBy { it.path.lowercase() }
             if (tracks.isEmpty()) return@mapNotNull null
             val g = PathGuess.parse(tracks.first().path)
-            val cover = files.filter { it.extension in IMAGES }.let { imgs ->
-                imgs.firstOrNull { it.basename.lowercase().substringBeforeLast('.') in setOf("cover", "folder", "front") } ?: imgs.maxByOrNull { it.size }
-            }
+            val cover = bestCover(files)
             val lossless = tracks.all { it.extension == "flac" }
             val speedPts = min(30.0, r.uploadSpeed / 100_000.0)   // 3 MB/s and up: full marks
             val score = ((if (r.slotFree) 30 else 0) + speedPts - min(20.0, r.queueLength.toDouble()) +
@@ -102,11 +107,13 @@ class Acquirer(
     identity: IdentityResolver?,
     private val deviceId: String,
     cfg: EngineConfig = EngineConfig(musicDir = workDir),
+    /** Fallback covers when a sharer's folder has none (Cover Art Archive). Null in tests. */
+    coverArt: CoverArt? = CoverArt(),
 ) : Closeable {
     private val coversDir = File(workDir, "covers").apply { mkdirs() }
     val network = NativeNetwork(client, File(workDir, "downloads").apply { mkdirs() })
-    val engine = AcquisitionEngine(library, network, identity, cfg, sink)
-    private val bg = Executors.newSingleThreadExecutor { Thread(it, "acquirer").apply { isDaemon = true } }
+    val engine = AcquisitionEngine(library, network, identity, cfg, sink, coverArt = coverArt)
+    private val bg = Executors.newCachedThreadPool { Thread(it, "acquirer").apply { isDaemon = true } }
     private val listeners = CopyOnWriteArrayList<(DownloadDto) -> Unit>()
 
     fun onDownload(l: (DownloadDto) -> Unit) { listeners += l }
@@ -129,34 +136,39 @@ class Acquirer(
     fun search(query: String): LiveSearch = LiveSearch(client.search(query), client.blockedPhrase(query))
 
     /**
-     * Downloads [tracks] of an album (all of them by default). The folder is listed first when the
-     * search showed only part of it, and its cover is fetched so imports carry it.
+     * Downloads [tracks] of an album (all of them by default). The folder is listed first (to find
+     * tracks the search did not show, and the cover). The cover is requested before the tracks, so
+     * it is first in the sharer's queue, but nothing waits for it: each track's metadata step
+     * waits a few minutes for it, then falls back to the Cover Art Archive.
      */
     fun downloadAlbum(hit: AlbumHit, tracks: List<FileInfo>? = null, onQueued: (Int) -> Unit = {}) = bg.execute {
         var files = tracks ?: hit.tracks
         var cover = hit.cover
-        if (tracks == null) runCatching { client.folderContents(hit.user, hit.folder) }.getOrNull()?.let { listing ->
-            val inFolder = listing.filter { it.folder == hit.folder }
-            inFolder.filter { it.extension in AlbumHit.AUDIO }.takeIf { it.size > files.size }?.let { files = it.sortedBy { f -> f.path.lowercase() } }
-            cover = cover ?: inFolder.filter { it.extension in AlbumHit.IMAGES }.maxByOrNull { it.size }
+        runCatching { client.folderContents(hit.user, hit.folder, timeoutMs = 20_000) }.getOrNull()?.let { listing ->
+            // The album folder and its subfolders (Scans, Artwork, CD1/CD2…).
+            val inFolder = listing.filter { it.folder == hit.folder || it.folder.startsWith(hit.folder + "\\") }
+            if (tracks == null) inFolder.filter { it.folder == hit.folder && it.extension in AlbumHit.AUDIO }
+                .takeIf { it.size > files.size }?.let { files = it.sortedBy { f -> f.path.lowercase() } }
+            cover = cover ?: AlbumHit.bestCover(inFolder)
         }
-        val coverFile = cover?.let { fetchCover(hit.user, it) }
-        files.filter { it.extension == "flac" }.forEach { f ->
+        val flacs = files.filter { it.extension == "flac" }
+        val coverDownload = cover?.takeIf { it.size <= 16L shl 20 }?.let { img ->
+            val dest = File(coversDir, network.localFile(hit.user, img.path).name)
+            if (dest.isFile && dest.length() == img.size) null to dest else client.download(hit.user, img.path, img.size, dest) to dest
+        }
+        val ready = coverDownload?.takeIf { it.first == null }?.second
+        val ids = flacs.map { f ->
             engine.requestFile(FilePick(hit.user, f.path, f.size, f.bitDepth, f.sampleRate, f.durationSec,
-                artist = hit.artist, album = hit.album, cover = coverFile), deviceId)
+                artist = hit.artist, album = hit.album, cover = ready, coverPending = coverDownload != null && ready == null), deviceId).id
         }
-        onQueued(files.count { it.extension == "flac" })
-    }
-
-    private fun fetchCover(user: String, img: FileInfo): File? {
-        if (img.size > 16L shl 20) return null
-        val dest = File(coversDir, network.localFile(user, img.path).name)
-        if (dest.isFile && dest.length() == img.size) return dest
-        val d = client.download(user, img.path, img.size, dest)
-        val end = System.currentTimeMillis() + 60_000
-        while (!d.state.terminal && System.currentTimeMillis() < end) Thread.sleep(200)
+        onQueued(flacs.size)
+        val d = coverDownload?.first ?: return@execute
+        // Attach the cover when it lands; give up after 30 min (the import has fallen back by then).
+        val end = System.currentTimeMillis() + 30 * 60_000
+        while (!d.state.terminal && System.currentTimeMillis() < end) Thread.sleep(500)
         if (!d.state.terminal) d.cancel()
-        return dest.takeIf { d.state == TransferState.COMPLETED && it.isFile }
+        val got = coverDownload.second.takeIf { d.state == TransferState.COMPLETED && it.isFile }
+        ids.forEach { engine.setCover(it, got) }
     }
 
     /** Rebuilds what this device shares from its library. [open] reads a library file by its path/URI. */

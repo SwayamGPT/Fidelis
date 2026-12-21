@@ -93,6 +93,8 @@ fun SpotifyScreen(spotify: AndroidSpotify, onBack: () -> Unit) {
             !ui.loggedIn -> {
                 Text("Connect your Spotify account (Premium). Fidelis remote-controls the Spotify app and stores only the login token; Spotify audio is never bit-perfect.")
                 Button(onClick = { spotify.login() }, enabled = !ui.busy, modifier = Modifier.fillMaxWidth()) { Text(if (ui.busy) "Waiting for Spotify…" else "Connect Spotify") }
+                Text(if (ui.builtIn) "Client ID: built into this release" else "Client ID: entered on this phone",
+                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 SpotifySetupCard()
             }
             else -> {

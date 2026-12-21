@@ -81,3 +81,23 @@ fun Placeholder(seed: String) {
         Icon(FIcons.Disc, null, tint = Color.White.copy(alpha = 0.22f), modifier = Modifier.fillMaxWidth(0.36f))
     }
 }
+
+private val remoteArt: MutableMap<String, ImageBitmap> = Collections.synchronizedMap(object : LinkedHashMap<String, ImageBitmap>(64, 0.75f, true) {
+    override fun removeEldestEntry(e: MutableMap.MutableEntry<String, ImageBitmap>) = size > 96
+})
+
+/** An album cover found by name (Soulseek results, downloads), looked up only while visible. */
+@Composable
+fun AlbumArt(lookup: com.fidelis.acquisition.AlbumArtLookup, artist: String?, album: String?, seed: String, shape: Shape, modifier: Modifier = Modifier) {
+    val img by produceState<ImageBitmap?>(null, artist, album) {
+        if (artist.isNullOrBlank() || album.isNullOrBlank()) return@produceState
+        val url = lookup.cached(artist, album)?.ifEmpty { null } ?: withContext(Dispatchers.IO) { lookup.thumbnailUrl(artist, album) } ?: return@produceState
+        remoteArt[url]?.let { value = it; return@produceState }
+        value = withContext(Dispatchers.IO) { lookup.image(url)?.let { b -> runCatching { ImageIO.read(ByteArrayInputStream(b))?.toComposeImageBitmap() }.getOrNull() } }
+            ?.also { remoteArt[url] = it }
+    }
+    Box(modifier.clip(shape), contentAlignment = Alignment.Center) {
+        val i = img
+        if (i != null) Image(i, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) else Placeholder(seed)
+    }
+}

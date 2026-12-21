@@ -49,6 +49,21 @@ fun main(args: Array<String>) {
     peer.setShares(ShareIndex(files.map { (p, f) -> SharedEntry(FileInfo(p, f.length(), mapOf(Attr.DURATION to 6, Attr.SAMPLE_RATE to 96000, Attr.BIT_DEPTH to 24))) { f.inputStream() } } +
         SharedEntry(FileInfo("$folder\\cover.jpg", coverFile.length())) { coverFile.inputStream() }))
     peer.setSharing(true)
+    // A stand-in MusicBrainz + Cover Art Archive with a GREEN cover (the sharer's folder cover is blue),
+    // so screenshots show where each image came from. FIDELIS_MUSICBRAINZ_BASE=<base>/ws/2, FIDELIS_COVERART_BASE=<base>/caa.
+    val green = BufferedImage(250, 250, BufferedImage.TYPE_INT_RGB).also { img ->
+        img.createGraphics().apply { paint = GradientPaint(0f, 0f, Color(0x2E, 0xC4, 0x6A), 250f, 250f, Color(0x0B, 0x3C, 0x22)); fillRect(0, 0, 250, 250); dispose() }
+    }
+    val greenJpg = ByteArrayOutputStream().also { ImageIO.write(green, "jpg", it) }.toByteArray()
+    val http = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0).apply {
+        createContext("/ws/2/release-group/") { ex ->
+            val b = """{"release-groups":[{"id":"rg-demo","score":100,"title":"Night Signal","artist-credit":[{"name":"Aurora Lanes"}]}]}""".toByteArray()
+            ex.sendResponseHeaders(200, b.size.toLong()); ex.responseBody.use { it.write(b) }
+        }
+        createContext("/caa/") { ex -> ex.sendResponseHeaders(200, greenJpg.size.toLong()); ex.responseBody.use { it.write(greenJpg) } }
+        start()
+    }
+    File(dir, "art.base").writeText("http://127.0.0.1:${http.address.port}")
     println("fake Soulseek server on 127.0.0.1:${srv.port}; peer 'aurora-fan' shares ${files.size} tracks")
     Thread.currentThread().join()
 }

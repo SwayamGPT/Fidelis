@@ -49,6 +49,12 @@ class DesktopAcquisition(private val configDir: File, private val musicDir: () -
     private val _state = MutableStateFlow(AcquireState())
     val state: StateFlow<AcquireState> = _state
     private val creds = CredentialStore(File(configDir, "soulseek.properties"))
+    // FIDELIS_MUSICBRAINZ_BASE / FIDELIS_COVERART_BASE point at other servers (development and UI tests only).
+    private fun coverArt() = com.fidelis.acquisition.CoverArt(
+        mbBase = System.getenv("FIDELIS_MUSICBRAINZ_BASE") ?: "https://musicbrainz.org/ws/2",
+        caaBase = System.getenv("FIDELIS_COVERART_BASE") ?: "https://coverartarchive.org")
+    /** Album covers for search results and downloads, cached on disk. */
+    val art = com.fidelis.acquisition.AlbumArtLookup(coverArt(), File(configDir, "album-art.tsv"))
     private val bg = Executors.newSingleThreadScheduledExecutor { Thread(it, "fidelis-acquire").apply { isDaemon = true } }
     private val library: Library by lazy { Library.open(openDb(File(configDir, "library.db"))) }
     @Volatile private var acquirer: Acquirer? = null
@@ -81,7 +87,7 @@ class DesktopAcquisition(private val configDir: File, private val musicDir: () -
             else SoulseekConfig(user, password, host = server[0], port = server[1].toInt(), listenPort = 0))
         val a = Acquirer(library, client, File(dir, ".fidelis-work"), FileImportSink(dir),
             MusicBrainzClient(userAgent = "Fidelis/1.0 ( https://github.com/SwayamGPT/Fidelis )"), "desktop",
-            EngineConfig(musicDir = dir))
+            EngineConfig(musicDir = dir), coverArt = coverArt())
         acquirer = a
         client.onState { s ->
             when (s) {

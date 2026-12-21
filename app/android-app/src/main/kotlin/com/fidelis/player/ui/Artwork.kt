@@ -86,3 +86,27 @@ fun Placeholder(seed: String) {
         Icon(FIcons.Disc, null, tint = Color.White.copy(alpha = 0.22f), modifier = Modifier.fillMaxWidth(0.38f))
     }
 }
+
+/** Downloaded cover thumbnails (by URL), decoded small. */
+private object RemoteArtCache { val images = LruCache<String, ImageBitmap>(64) }
+
+/**
+ * An album cover found by name (Soulseek results, downloads): MusicBrainz → Cover Art Archive,
+ * looked up only while visible. The generated placeholder stays when there is no match.
+ */
+@Composable
+fun AlbumArt(artist: String?, album: String?, seed: String, shape: Shape, modifier: Modifier = Modifier) {
+    val img by produceState<ImageBitmap?>(null, artist, album) {
+        if (artist.isNullOrBlank() || album.isNullOrBlank()) return@produceState
+        val lookup = com.fidelis.player.acquire.AcquireController.art
+        val url = lookup.cached(artist, album)?.ifEmpty { null } ?: withContext(Dispatchers.IO) { lookup.thumbnailUrl(artist, album) } ?: return@produceState
+        RemoteArtCache.images.get(url)?.let { value = it; return@produceState }
+        value = withContext(Dispatchers.IO) {
+            lookup.image(url)?.let { b -> BitmapFactory.decodeByteArray(b, 0, b.size, BitmapFactory.Options().apply { inSampleSize = 1 })?.asImageBitmap() }
+        }?.also { RemoteArtCache.images.put(url, it) }
+    }
+    Box(modifier.clip(shape), contentAlignment = Alignment.Center) {
+        val i = img
+        if (i != null) Image(i, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) else Placeholder(seed)
+    }
+}

@@ -69,7 +69,7 @@ CI (`.github/workflows/app.yml`) runs the same on every push and attaches a sign
 
 ## Spotify (optional)
 Setup is automatic apart from two one-time steps that only you can do:
-1. **Client ID:** add a GitHub repository variable `SPOTIFY_CLIENT_ID` (Settings → Secrets and variables → Actions → **Variables**). CI builds it into the phone and Windows apps, so they show **Connect Spotify** with nothing to paste. It's a variable, not a secret: Fidelis logs in with PKCE and never uses the client secret. Leave the secret out of the apps and the repo.
+1. **Client ID:** add a GitHub repository variable `SPOTIFY_CLIENT_ID` (a secret of that name also works; the Release run's summary says whether it was found) (Settings → Secrets and variables → Actions → **Variables**). CI builds it into the phone and Windows apps, so they show **Connect Spotify** with nothing to paste. It's a variable, not a secret: Fidelis logs in with PKCE and never uses the client secret. Leave the secret out of the apps and the repo.
 2. **Spotify dashboard** (developer.spotify.com → your app → Settings → Edit; Spotify has no API for this):
    - Add the Redirect URIs `fidelis-player://spotify-auth` (phone) and `http://127.0.0.1:48219/callback` (Windows, fixed port).
    - For controlling the Spotify app on the phone, add the Android package `com.fidelis.player` and its SHA-1. Every release's notes include the SHA-1, and so does the phone's Spotify screen.
@@ -82,7 +82,7 @@ Both apps have their own Soulseek client: no PC, no slskd, no hub.
 - **Sign in:** under **Search**. A new username and password create the account on first sign-in, and Soulseek cannot reset passwords. The password is kept in the Android Keystore (AES-GCM) or sealed with Windows DPAPI.
 - **Search:** results are grouped into album cards. Each card shows format (e.g. "FLAC 24/96"), size, track count, the source (free slot or queue, speed) and a 0–100 score. "Lossless only" is on by default. Open a card for **Download album** or single tracks.
 - **Downloads:** each file is fully decoded (frame CRCs and STREAMINFO MD5) and must match its advertised size before it's imported:
-  - The album cover from the folder is embedded.
+  - Cover art: the sharer's folder cover (cover/folder/front, also in Scans/Artwork subfolders) is requested first but never holds up the tracks. An import waits up to 5 minutes for it, then falls back to the Cover Art Archive (via MusicBrainz), then imports without art. Search results and the Downloads list show covers looked up the same way, cached on the device.
   - Names come from MusicBrainz when it matches, else from the file's own tags.
   - Imports land in `Music/Fidelis` (phone, via MediaStore) or the music folder (Windows; the opened folder, else `~/Music/Fidelis`).
   - A rejected file is never imported, and the reason is shown.

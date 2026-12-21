@@ -35,6 +35,8 @@ const val SPOTIFY_REDIRECT_URI = com.fidelis.spotify.SpotifySetup.ANDROID_REDIRE
 
 data class SpotifyScreenState(
     val clientId: String? = null,
+    /** The Client ID came with this build (CI variable SPOTIFY_CLIENT_ID), not entered by hand. */
+    val builtIn: Boolean = false,
     val loggedIn: Boolean = false,
     val busy: Boolean = false,
     val results: List<SpotifyItem> = emptyList(),
@@ -86,7 +88,9 @@ class AndroidSpotify(private val ctx: Context, local: LocalSession) : AutoClosea
     @Synchronized fun configure(clientId: String) {
         val id = clientId.trim()
         if (id.isEmpty()) return
-        prefs.edit().putString("clientId", id).apply()
+        // Only a hand-entered ID is saved: the built-in one must follow future releases.
+        val builtIn = id == BuildConfig.SPOTIFY_CLIENT_ID
+        if (builtIn) prefs.edit().remove("clientId").apply() else prefs.edit().putString("clientId", id).apply()
         control?.close(); connect?.close()
         val a = SpotifyAuth(id, FileTokenStore(tokenFile))
         auth = a
@@ -95,7 +99,7 @@ class AndroidSpotify(private val ctx: Context, local: LocalSession) : AutoClosea
         connect = c
         control = appRemote(id) ?: c
         controlFlow.value = control
-        _ui.update { it.copy(clientId = id, loggedIn = a.loggedIn(), backend = control!!.capabilities.backend, message = null) }
+        _ui.update { it.copy(clientId = id, builtIn = builtIn, loggedIn = a.loggedIn(), backend = control!!.capabilities.backend, message = null) }
     }
 
     /** App Remote backend, present only when the SDK was available at build time. */

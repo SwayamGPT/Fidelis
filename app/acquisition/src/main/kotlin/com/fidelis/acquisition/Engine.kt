@@ -34,6 +34,8 @@ data class EngineConfig(
     val stallTimeoutMs: Long = 10 * 60_000,
     val retryDelaysMs: List<Long> = listOf(60 * 60_000L, 6 * 60 * 60_000L, 24 * 60 * 60_000L),
     val tickMs: Long = 1000,
+    /** How long the metadata step waits for a folder cover that is still downloading. */
+    val coverWaitMs: Long = 5 * 60_000,
 )
 
 /** Persisted per-download engine state (downloads.work). */
@@ -51,6 +53,11 @@ data class Work(
     val staging: String? = null,
     /** Cover image downloaded with the album (embedded at the metadata step). */
     val cover: String? = null,
+    /** The folder's cover is still downloading: the metadata step waits for it (up to coverWaitMs). */
+    val coverPending: Boolean = false,
+    val coverWaitSince: Long? = null,
+    /** The Cover Art Archive was already asked (fallback when the folder has no cover). */
+    val caaTried: Boolean = false,
     /** Picked by the user from search results: keep this source, never auto-switch. */
     val picked: Boolean = false,
     val size: Long? = null,
@@ -73,6 +80,8 @@ data class FilePick(
     val trackNumber: Int? = null,
     /** A cover image already downloaded for this album. */
     val cover: File? = null,
+    /** The album's cover is being fetched separately and will be attached with [AcquisitionEngine.setCover]. */
+    val coverPending: Boolean = false,
 )
 
 @Serializable
@@ -104,6 +113,8 @@ class AcquisitionEngine(
     private val cfg: EngineConfig,
     private val sink: ImportSink = FileImportSink(cfg.musicDir),
     clock: () -> Long = System::currentTimeMillis,
+    /** Fallback covers (Cover Art Archive) when the sharer's folder has none. Null = folder covers only. */
+    private val coverArt: CoverArt? = null,
 ) : StoredAcquisition(library.db, clock) {
     /** The hub route: slskd's REST API, files under [EngineConfig.slskdDownloads]. */
     constructor(library: Library, slskd: SlskdClient, identity: IdentityResolver?, cfg: EngineConfig, clock: () -> Long = System::currentTimeMillis) :
@@ -132,7 +143,7 @@ class AcquisitionEngine(
 
     // ---- API -------------------------------------------------------------------------------------
 
-    override fun cancel(id: String): Boolean {
+    @Synchronized override fun cancel(id: String): Boolean {
         val d = q.downloadById(id).executeAsOneOrNull() ?: return false
         if (d.state in States.TERMINAL) return true
         val w = work(d)
@@ -144,7 +155,7 @@ class AcquisitionEngine(
         return true
     }
 
-    override fun select(id: String, candidateId: String): DownloadDto? {
+    @Synchronized override fun select(id: String, candidateId: String): DownloadDto? {
         val d = q.downloadById(id).executeAsOneOrNull() ?: return null
         if (d.state != States.AWAITING_SELECTION) return null
         val w = work(d)
@@ -167,13 +178,13 @@ class AcquisitionEngine(
     }
 
     /** A file picked on the search screen: straight to Downloading, then the same checks as any import. */
-    fun requestFile(p: FilePick, deviceId: String): DownloadDto {
+    @Synchronized fun requestFile(p: FilePick, deviceId: String): DownloadDto {
         val g = PathGuess.parse(p.path)
         val id = java.util.UUID.randomUUID().toString()
         val now = clock()
         q.insertDownload(id, States.DOWNLOADING, p.artist ?: g.artist, p.title ?: g.title, p.album ?: g.album, null, p.lengthSec?.let { it * 1000L }, deviceId, now, now)
         save(id, Work(candidates = listOf(StoredCandidate("c0", p.user, p.path, p.size, 100.0, p.bitDepth, p.sampleRate, p.lengthSec)),
-            selected = "c0", picked = true, cover = p.cover?.path, size = p.size, trackNumber = p.trackNumber ?: g.track))
+            selected = "c0", picked = true, cover = p.cover?.path, coverPending = p.coverPending && p.cover == null, size = p.size, trackNumber = p.trackNumber ?: g.track))
         return get(id)!!.also { publish(it) }
     }
 
@@ -185,7 +196,7 @@ class AcquisitionEngine(
     @Volatile var paused = false; private set
     @Volatile var pauseReason: String? = null; private set
 
-    fun pause(reason: String) {
+    @Synchronized fun pause(reason: String) {
         pauseReason = reason
         if (paused) return
         paused = true
@@ -200,12 +211,15 @@ class AcquisitionEngine(
 
     fun resume() { paused = false; pauseReason = null }
 
-    fun setCover(id: String, cover: File) { q.downloadById(id).executeAsOneOrNull()?.let { save(id, work(it).copy(cover = cover.path)) } }
+    /** The album's cover arrived (or [cover] is null: it will not come). Ends the metadata step's wait. */
+    @Synchronized fun setCover(id: String, cover: File?) {
+        q.downloadById(id).executeAsOneOrNull()?.let { d -> val w = work(d); save(id, w.copy(cover = cover?.path ?: w.cover, coverPending = false)) }
+    }
 
     // ---- engine ----------------------------------------------------------------------------------
 
     /** One pass over every active download. Each step is idempotent and checks the journal. */
-    fun tick() {
+    @Synchronized fun tick() {
         slskdStatus = runCatching { net.status() }.getOrElse { "network: ${it.message}" }
         if (slskdStatus != "connected") return
         for (d in q.activeDownloads().executeAsList()) {
@@ -333,6 +347,20 @@ class AcquisitionEngine(
             val id = runCatching { identity?.resolve(d.artist, d.title, d.duration_ms, d.mb_recording_id) }.getOrNull()
             w = w.copy(identity = id, identityTried = true); save(d.id, w)
         }
+        if (w.cover?.let { File(it).isFile } != true) {
+            // The folder's cover may still be on its way (a busy sharer queues it): wait a little.
+            if (w.coverPending) {
+                val since = w.coverWaitSince ?: clock().also { save(d.id, w.copy(coverWaitSince = it)) }
+                if (clock() - since < cfg.coverWaitMs) return
+            }
+            // No folder cover: the Cover Art Archive, by the identified release or by album name.
+            val ca = coverArt
+            if (ca != null && !w.caaTried) {
+                val bytes = runCatching { ca.frontFor(w.identity?.releaseId, w.identity?.albumArtist ?: w.identity?.artist ?: d.artist, w.identity?.album ?: d.album) }.getOrNull()
+                val f = bytes?.let { b -> File(stagingDir.apply { mkdirs() }, "${d.id}.cover").also { it.writeBytes(b) } }
+                w = w.copy(cover = f?.path ?: w.cover, caaTried = true); save(d.id, w)
+            }
+        }
         val src = downloadedFile(d) ?: return fail(d, "downloaded file missing")
         stagingDir.mkdirs()
         val staged = File(stagingDir, "${d.id}.flac")
@@ -342,7 +370,9 @@ class AcquisitionEngine(
             Files.move(tmp.toPath(), staged.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
         }
         val cover = w.cover?.let(::File)?.takeIf { it.isFile && it.length() in 1..(16L shl 20) }?.let { f ->
-            f.readBytes() to (if (f.extension.lowercase() == "png") "image/png" else "image/jpeg")
+            val b = f.readBytes()
+            // PNG files start with 0x89 'P' 'N' 'G'; everything else we embed is JPEG.
+            b to (if (b.size > 4 && b[0] == 0x89.toByte() && b[1] == 'P'.code.toByte()) "image/png" else "image/jpeg")
         }
         if (w.picked && w.ownTags.isEmpty()) {
             val own = runCatching { FlacDecoder(ChannelSource.open(staged)).use { it.comments?.tags } }.getOrNull().orEmpty()
@@ -412,6 +442,7 @@ class AcquisitionEngine(
             journal(d.id, "committed", entry.path)
         }
         journal(d.id, "complete", null)
+        File(stagingDir, "${d.id}.cover").delete()
         // Clean up the network side: the downloaded copy and the transfer record.
         downloadedFile(d)?.delete()
         selected(w)?.let { c -> runCatching { net.cancel(c.user, c.filename, remove = true) } }

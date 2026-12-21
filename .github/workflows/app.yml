@@ -18,7 +18,8 @@ permissions:
 
 env:
   # Built into the player apps so Spotify needs no setup on the device (PKCE: the ID is not a secret).
-  SPOTIFY_CLIENT_ID: ${{ vars.SPOTIFY_CLIENT_ID }}
+  # Read from a repository variable, or a secret of the same name if it was added there.
+  SPOTIFY_CLIENT_ID: ${{ vars.SPOTIFY_CLIENT_ID || secrets.SPOTIFY_CLIENT_ID }}
   ANDROID_PLATFORM: "platforms;android-36"
   ANDROID_BUILD_TOOLS: "36.0.0"
 

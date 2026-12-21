@@ -89,6 +89,18 @@ jobs:
           fi
           echo "Signing secrets OK."
 
+      - name: Check the Spotify Client ID
+        env:
+          SPOTIFY_CLIENT_ID: ${{ vars.SPOTIFY_CLIENT_ID || secrets.SPOTIFY_CLIENT_ID }}
+        run: |
+          if [ -n "$SPOTIFY_CLIENT_ID" ]; then
+            echo "Spotify Client ID: built in (${#SPOTIFY_CLIENT_ID} characters)."
+            echo "- Spotify Client ID: **built in**" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::warning::SPOTIFY_CLIENT_ID is not set (Settings → Secrets and variables → Actions → Variables). The apps will ask for a Client ID."
+            echo "- ⚠ Spotify Client ID: **not set**. Add SPOTIFY_CLIENT_ID under Settings → Secrets and variables → Actions → Variables; the apps will ask for it." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
       - name: Tag main
         env:
           GH_TOKEN: ${{ github.token }}

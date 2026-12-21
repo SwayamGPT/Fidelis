@@ -84,7 +84,7 @@ fun SearchPage(app: DesktopApp, acq: AcquireState) {
         })
         Row(Modifier.fillMaxSize()) {
             LazyColumn(Modifier.weight(1f).fillMaxSize(), contentPadding = PaddingValues(28.dp, 0.dp, 12.dp, 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                items(shown, key = { it.key }) { hit -> HitCard(hit, hit.key == selected?.key) { selected = hit } }
+                items(shown, key = { it.key }) { hit -> HitCard(app, hit, hit.key == selected?.key) { selected = hit } }
             }
             selected?.takeIf { sel -> shown.any { it.key == sel.key } }?.let { HitDetail(app, it, Modifier.weight(1f).fillMaxSize()) }
         }
@@ -97,11 +97,11 @@ private fun Hint(text: String) { Text(text, color = Fx.TextDim, modifier = Modif
 private fun scoreColor(s: Int) = when { s >= 70 -> Fx.Good; s >= 45 -> Fx.Warn; else -> Fx.Bad }
 
 @Composable
-private fun HitCard(hit: AlbumHit, selected: Boolean, onClick: () -> Unit) {
+private fun HitCard(app: DesktopApp, hit: AlbumHit, selected: Boolean, onClick: () -> Unit) {
     val accent = MaterialTheme.colorScheme.primary
     Row(Modifier.fillMaxWidth().background(if (selected) Fx.SurfaceHigh else Fx.Surface, RoundedCornerShape(14.dp)).clickable(onClick = onClick).padding(12.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(64.dp)) { Artwork(null, hit.album, RoundedCornerShape(10.dp), Modifier.size(64.dp)) }
+        Box(Modifier.size(64.dp)) { AlbumArt(app.acquire.art, hit.artist, hit.album, hit.album, RoundedCornerShape(10.dp), Modifier.size(64.dp)) }
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Text(hit.album, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -133,6 +133,8 @@ private fun HitDetail(app: DesktopApp, hit: AlbumHit, modifier: Modifier) {
     val accent = MaterialTheme.colorScheme.primary
     LazyColumn(modifier.padding(end = 28.dp, bottom = 16.dp).background(Fx.Surface, RoundedCornerShape(16.dp)), contentPadding = PaddingValues(20.dp)) {
         item {
+            AlbumArt(app.acquire.art, hit.artist, hit.album, hit.album, RoundedCornerShape(14.dp), Modifier.size(180.dp))
+            Spacer(Modifier.height(12.dp))
             Text(hit.album, style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(listOfNotNull(hit.artist, hit.year).joinToString(" · "), style = MaterialTheme.typography.titleMedium, color = accent)
             Spacer(Modifier.height(6.dp))
@@ -211,7 +213,7 @@ fun DownloadsPage(app: DesktopApp, acq: AcquireState, st: AppState) {
             }
         }
         if (list.isEmpty()) item { Hint("Nothing downloaded yet. Find an album in Search.") }
-        items(list, key = { it.id }) { d -> DownloadRow(d, onCancel = { app.acquire.cancel(d.id) }, onSelect = { c -> app.acquire.select(d.id, c) }) }
+        items(list, key = { it.id }) { d -> DownloadRow(app, d, onCancel = { app.acquire.cancel(d.id) }, onSelect = { c -> app.acquire.select(d.id, c) }) }
         if (st.downloads != null) item {
             Text("HUB REQUESTS (OPTIONAL)", style = MaterialTheme.typography.labelSmall, color = Fx.TextFaint, modifier = Modifier.padding(28.dp, 24.dp, 28.dp, 0.dp))
             AcquirePane(app, st, Modifier.fillMaxWidth().height(420.dp))
@@ -238,11 +240,11 @@ private fun label(d: DownloadDto): Pair<String, Color> = when (d.state) {
 }
 
 @Composable
-private fun DownloadRow(d: DownloadDto, onCancel: () -> Unit, onSelect: (String) -> Unit) {
+private fun DownloadRow(app: DesktopApp, d: DownloadDto, onCancel: () -> Unit, onSelect: (String) -> Unit) {
     val (text, color) = label(d)
     Column(Modifier.padding(28.dp, 8.dp).widthIn(max = 760.dp).fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Artwork(null, d.album ?: d.title, RoundedCornerShape(8.dp), Modifier.size(44.dp))
+            AlbumArt(app.acquire.art, d.artist, d.album, d.album ?: d.title, RoundedCornerShape(8.dp), Modifier.size(44.dp))
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(d.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)

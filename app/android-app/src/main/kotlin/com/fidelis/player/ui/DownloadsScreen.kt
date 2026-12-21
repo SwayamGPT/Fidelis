@@ -101,7 +101,7 @@ private fun DownloadRow(d: DownloadDto) {
     val active = d.state !in States.TERMINAL
     Column(Modifier.fillMaxWidth().padding(20.dp, 10.dp, 8.dp, 10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Artwork(null, d.album ?: d.title, RoundedCornerShape(8.dp), Modifier.size(44.dp))
+            AlbumArt(d.artist, d.album, d.album ?: d.title, RoundedCornerShape(8.dp), Modifier.size(44.dp))
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(d.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)

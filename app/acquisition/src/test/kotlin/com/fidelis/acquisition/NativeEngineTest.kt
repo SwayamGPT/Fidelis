@@ -53,9 +53,13 @@ class NativeEngineTest {
 
     private fun waitFor(what: String, cond: () -> Boolean) { val end = System.currentTimeMillis() + 15_000; while (!cond()) { check(System.currentTimeMillis() < end) { "timed out: $what" }; Thread.sleep(20) } }
 
-    private fun engine(me: SoulseekClient, resolver: IdentityResolver?) =
-        AcquisitionEngine(lib, NativeNetwork(me, File(base, "dl")), resolver, EngineConfig(musicDir = music, searchTimeoutMs = 1500, tickMs = 10, retryDelaysMs = emptyList()))
+    private fun engine(me: SoulseekClient, resolver: IdentityResolver?, coverWaitMs: Long = 5 * 60_000, coverArt: CoverArt? = null) =
+        AcquisitionEngine(lib, NativeNetwork(me, File(base, "dl")), resolver,
+            EngineConfig(musicDir = music, searchTimeoutMs = 1500, tickMs = 10, retryDelaysMs = emptyList(), coverWaitMs = coverWaitMs), coverArt = coverArt)
             .also { it.setPublisher { } ; it.reconcile() }
+
+    private fun picture(f: File) = FlacDecoder(ChannelSource.open(f)).use { it.pictures.singleOrNull()?.data }
+    private val jpg = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 4, 5, 6, 0xFF.toByte(), 0xD9.toByte())
 
     private fun AcquisitionEngine.finish(id: String): DownloadDto {
         val end = System.currentTimeMillis() + 30_000
@@ -71,7 +75,7 @@ class NativeEngineTest {
         val good = flac("good.flac", 1)
         val s = sharer(mapOf("@@f\\Artist\\Album\\01 Artist - Song.flac" to good))
         val me = client("me"); waitFor("logins") { s.isLoggedIn && me.isLoggedIn }
-        val e = engine(me) { _, _, _, _ -> song }
+        val e = engine(me, resolver = { _, _, _, _ -> song })
         val d = e.finish(e.request(DownloadRequest("Artist", "Song"), "phone").id)
         assertEquals(States.AVAILABLE, d.state, d.error)
         val dest = File(music, "Artist/Album (2001)/01 Song.flac")
@@ -103,6 +107,62 @@ class NativeEngineTest {
             assertContentEquals(cover.readBytes(), dec.pictures.single().data)
             assertTrue(dec.pictures.single().isFrontCover)
         }
+    }
+
+    @Test fun coverThatArrivesAfterTheTrackIsStillEmbedded() {
+        val path = "@@f\\Band\\Record\\01 Band - Tune.flac"
+        val s = sharer(mapOf(path to flac("t.flac", 4)))
+        val me = client("me"); waitFor("logins") { s.isLoggedIn && me.isLoggedIn }
+        val e = engine(me, null)
+        val d = e.requestFile(FilePick("sharer", path, File(src, "t.flac").length(), coverPending = true), "phone")
+        // The track downloads and is verified; the metadata step waits for the cover.
+        val end = System.currentTimeMillis() + 15_000
+        while (e.get(d.id)!!.state != States.METADATA_MATCHING) { check(System.currentTimeMillis() < end) { "stuck in ${e.get(d.id)}" }; e.tick(); Thread.sleep(20) }
+        repeat(20) { e.tick(); Thread.sleep(10) }
+        assertEquals(States.METADATA_MATCHING, e.get(d.id)!!.state)
+        e.setCover(d.id, File(base, "late.jpg").apply { writeBytes(jpg) })
+        assertEquals(States.AVAILABLE, e.finish(d.id).state)
+        assertContentEquals(jpg, picture(music.walk().first { it.extension == "flac" }))
+    }
+
+    @Test fun coverThatNeverComesDoesNotBlockTheImport() {
+        val path = "@@f\\Band\\Record\\01 Band - Tune.flac"
+        val s = sharer(mapOf(path to flac("t.flac", 5)))
+        val me = client("me"); waitFor("logins") { s.isLoggedIn && me.isLoggedIn }
+        val e = engine(me, null, coverWaitMs = 300)
+        val d = e.finish(e.requestFile(FilePick("sharer", path, File(src, "t.flac").length(), coverPending = true), "phone").id)
+        assertEquals(States.AVAILABLE, d.state, d.error)
+        assertEquals(null, picture(music.walk().first { it.extension == "flac" }))
+    }
+
+    @Test fun coverArtArchiveIsTheFallback() {
+        FakeCoverServer(jpg).use { caa ->
+            val path = "@@f\\Aurora Lanes\\Night Signal\\01 Aurora Lanes - Static Bloom.flac"
+            val s = sharer(mapOf(path to flac("t.flac", 6)))
+            val me = client("me"); waitFor("logins") { s.isLoggedIn && me.isLoggedIn }
+            val e = engine(me, null, coverArt = caa.coverArt())
+            val d = e.finish(e.requestFile(FilePick("sharer", path, File(src, "t.flac").length(), artist = "Aurora Lanes", album = "Night Signal"), "phone").id)
+            assertEquals(States.AVAILABLE, d.state, d.error)
+            assertContentEquals(jpg, picture(music.walk().first { it.extension == "flac" }))
+        }
+    }
+
+    @Test fun albumFromABusySharerGetsItsFolderCover() {
+        val folder = "@@f\\Band\\Record"
+        val cover = File(src, "cover.jpg").apply { writeBytes(jpg) }
+        val files = (1..3).associate { i -> "$folder\\0$i - Band - T$i.flac" to flac("t$i.flac", 10 + i) } + ("$folder\\Scans\\cover.jpg" to cover)
+        // One upload slot: everything is queued and sent one by one.
+        val s = SoulseekClient(SoulseekConfig("sharer", "pw", host = "127.0.0.1", port = srv.port, listenPort = 0, minSearchIntervalMs = 0, uploadSlots = 1)).also { closers += it; it.start() }
+        s.setShares(ShareIndex(files.map { (p, f) -> SharedEntry(FileInfo(p, f.length())) { f.inputStream() } })); s.setSharing(true)
+        val me = client("me"); waitFor("logins") { s.isLoggedIn && me.isLoggedIn }
+        val a = Acquirer(lib, me, File(base, "work"), FileImportSink(music), null, "phone", EngineConfig(musicDir = music, tickMs = 10, retryDelaysMs = emptyList()), coverArt = null)
+        val hit = AlbumHit("sharer", folder, "Band", "Record", null, files.keys.filter { it.endsWith(".flac") }.map { FileInfo(it, files.getValue(it).length()) },
+            null, true, 0, 1, true, 80)
+        a.downloadAlbum(hit)
+        val end = System.currentTimeMillis() + 30_000
+        while (a.downloads().size < 3 || a.downloads().any { it.state !in States.TERMINAL }) { check(System.currentTimeMillis() < end) { "timed out: ${a.downloads()}" }; a.engine.tick(); Thread.sleep(20) }
+        assertEquals(List(3) { States.AVAILABLE }, a.downloads().map { it.state })
+        music.walk().filter { it.extension == "flac" }.forEach { assertContentEquals(jpg, picture(it), it.name) }
     }
 
     @Test fun corruptPickIsRejectedNotImported() {
