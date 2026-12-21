@@ -54,6 +54,22 @@ class LibraryTest {
         assertTrue(q.catalogQueries.allArtists().executeAsList().any { it.name == "Unknown artist" })
     }
 
+    @Test fun releaseYearDoesNotDependOnScanOrder() {
+        // Only the second track carries the date, and it is scanned last.
+        flac("Alb/02.flac", tags = arrayOf("ARTIST" to "Band", "ALBUM" to "Record", "TITLE" to "Two", "TRACKNUMBER" to "2"))
+        scan()
+        assertEquals(null, q.catalogQueries.allReleases().executeAsList().single().year)
+        flac("Alb/01.flac", tags = arrayOf("ARTIST" to "Band", "ALBUM" to "Record", "TITLE" to "One", "TRACKNUMBER" to "1", "DATE" to "2004"))
+        scan()
+        assertEquals(2004L, q.catalogQueries.allReleases().executeAsList().single().year)
+    }
+
+    @Test fun walkOrderIsDeterministic() {
+        listOf("b/2.flac", "a/9.flac", "a/1.flac", "c.flac").forEach { flac(it) }
+        val paths = FileEntries.walk(root).map { it.path }.toList()
+        assertEquals(paths.sorted(), paths)
+    }
+
     @Test fun rescanIsIncrementalAndTracksMissingFiles() {
         val a = flac("a.flac", tags = arrayOf("ARTIST" to "X", "TITLE" to "One"))
         flac("b.flac", tags = arrayOf("ARTIST" to "X", "TITLE" to "Two"))

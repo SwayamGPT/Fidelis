@@ -171,6 +171,9 @@ class Library(val driver: SqlDriver, private val clock: () -> Long = System::cur
             val releaseId = t.releaseMbid?.let { cat.releaseByMbid(it).executeAsOneOrNull()?.id }
                 ?: cat.releaseByKey(albumArtistId, Keys.title(album)).executeAsOneOrNull()?.id
                 ?: run { cat.insertRelease(albumArtistId, album, Keys.title(album), t.year?.toLong(), t.releaseMbid); lastId() }
+            // The release may have come from a track without a date or MBID: fill them in (order-independent).
+            t.year?.let { cat.fillReleaseYear(it.toLong(), releaseId) }
+            t.releaseMbid?.let { if (cat.releaseByMbid(it).executeAsOneOrNull() == null) cat.fillReleaseMbid(it, releaseId) }
             val pos = (t.trackNumber ?: 0).toLong()
             // A release track is tied to a specific master only on strong evidence (MusicBrainz ids).
             val strong = t.releaseTrackMbid != null || (t.releaseMbid != null && t.recordingMbid != null)

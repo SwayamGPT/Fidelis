@@ -113,6 +113,11 @@ releaseByKey:
 SELECT * FROM releases WHERE artist_id = ? AND title_key = ? ORDER BY id LIMIT 1;
 insertRelease:
 INSERT INTO releases(artist_id, title, title_key, year, mbid) VALUES (?, ?, ?, ?, ?);
+-- A later track can supply what the first one lacked (scan order must not matter).
+fillReleaseYear:
+UPDATE releases SET year = ? WHERE id = ? AND year IS NULL;
+fillReleaseMbid:
+UPDATE releases SET mbid = ? WHERE id = ? AND mbid IS NULL;
 releasesOfArtist:
 SELECT * FROM releases WHERE artist_id = ? ORDER BY year, title COLLATE NOCASE;
 allReleases:

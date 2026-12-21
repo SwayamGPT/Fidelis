@@ -30,6 +30,8 @@ object FileEntries {
                 if (!real.startsWith(base) || !Files.isRegularFile(real, LinkOption.NOFOLLOW_LINKS)) null
                 else FileEntry(real.toFile(), real.toString())
             }
+            // Filesystems list files in different orders; scans must behave the same everywhere.
+            .sortedBy { it.path }
     }
 
     /** Resolves a stored path for reading, refusing anything outside [root]. */
