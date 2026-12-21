@@ -67,6 +67,7 @@ private fun AccountCard(acq: AcquireUi) {
                 when { !acq.conditions.metered -> "Wi-Fi"; acq.mobileDataAllowed -> "Mobile data allowed"; else -> "Mobile data: asks first" },
                 if (acq.conditions.metered) Fx.Warn else Fx.TextDim)
         }
+        if (acq.diagnostics.isNotEmpty()) Text("Diagnostics: ${acq.diagnostics}", style = MaterialTheme.typography.labelMedium, color = Fx.TextFaint, modifier = Modifier.padding(top = 8.dp))
     }
 }
 

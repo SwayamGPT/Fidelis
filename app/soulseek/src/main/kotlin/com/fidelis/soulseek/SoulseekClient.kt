@@ -107,6 +107,25 @@ class SoulseekClient(val config: SoulseekConfig) : Closeable {
     private fun nextToken() = tokens.incrementAndGet() and 0xFFFF_FFFFL
 
     @Volatile var state: ClientState = ClientState.Disconnected; private set
+
+    /** Phrases the server bans from the search network (sent after login). */
+    @Volatile var excludedPhrases: List<String> = emptyList(); private set
+
+    /** The banned phrase a query contains, if any: the network returns nothing for it. */
+    fun blockedPhrase(query: String): String? {
+        val q = " ${ShareIndex.normalize(query)} "
+        return excludedPhrases.firstOrNull { p -> ShareIndex.normalize(p).takeIf { it.isNotBlank() }?.let { q.contains(" $it ") } == true }
+    }
+
+    /** Connection counters, for diagnosing searches that get no answers. */
+    class Stats {
+        val incomingDirect = java.util.concurrent.atomic.AtomicInteger()
+        val indirectOk = java.util.concurrent.atomic.AtomicInteger()
+        val indirectFailed = java.util.concurrent.atomic.AtomicInteger()
+        val searchResponses = java.util.concurrent.atomic.AtomicInteger()
+        override fun toString() = "peers reached us directly ${incomingDirect.get()} · via the server ${indirectOk.get()} (failed ${indirectFailed.get()}) · search answers ${searchResponses.get()}"
+    }
+    val stats = Stats()
     private val stateListeners = CopyOnWriteArrayList<(ClientState) -> Unit>()
     fun onState(l: (ClientState) -> Unit) { stateListeners += l }
     private fun setState(s: ClientState) { state = s; stateListeners.forEach { runCatching { it(s) } } }
@@ -254,6 +273,7 @@ class SoulseekClient(val config: SoulseekConfig) : Closeable {
                 if (r.u8() == Distrib.SEARCH) Distrib.decodeSearch(r)?.let { onSearchRequest(it.user, it.token, it.query) }
             }
             Server.RESET_DISTRIBUTED -> dropParent()
+            Server.EXCLUDED_SEARCH_PHRASES -> excludedPhrases = Server.decodeExcludedPhrases(r)
             Server.RELOGGED -> { setState(ClientState.Relogged); stopped = true; runCatching { server?.close() } }
         }
     }
@@ -307,8 +327,10 @@ class SoulseekClient(val config: SoulseekConfig) : Closeable {
             Socket().apply { connect(InetSocketAddress(req.ip, req.port), config.connectTimeoutMs); tcpNoDelay = true }
                 .also { Frames.write(it.getOutputStream(), PeerInit.pierceFirewall(req.token)) }
         } catch (_: IOException) {
+            stats.indirectFailed.incrementAndGet()
             runCatching { sendServer(Server.cantConnectToPeer(req.token, req.user)) }; return
         }
+        stats.indirectOk.incrementAndGet()
         accepted(s, req.user, req.type)
     }
 
@@ -329,7 +351,7 @@ class SoulseekClient(val config: SoulseekConfig) : Closeable {
                                 else -> recentPierce[token]?.first?.let { surplus(s, it.user, it.type) } ?: s.close()
                             }
                         }
-                        PeerInit.PEER_INIT -> { val user = r.str(); val type = r.str(); accepted(s, user, type) }
+                        PeerInit.PEER_INIT -> { val user = r.str(); val type = r.str(); stats.incomingDirect.incrementAndGet(); accepted(s, user, type) }
                         else -> s.close()
                     }
                 } catch (_: Exception) { runCatching { s.close() } }
@@ -379,7 +401,7 @@ class SoulseekClient(val config: SoulseekConfig) : Closeable {
 
     private fun onPeer(c: PeerConn, code: Int, r: Reader) {
         when (code) {
-            Peer.FILE_SEARCH_RESPONSE -> { val res = Peer.decodeFileSearchResponse(r); searches[res.token]?.add(res.copy(username = c.user)) }
+            Peer.FILE_SEARCH_RESPONSE -> { val res = Peer.decodeFileSearchResponse(r); stats.searchResponses.incrementAndGet(); searches[res.token]?.add(res.copy(username = c.user)) }
             Peer.TRANSFER_REQUEST -> onTransferRequest(c, Peer.decodeTransferRequest(r))
             Peer.TRANSFER_RESPONSE -> { val t = Peer.decodeTransferResponse(r); transferWaiters.remove(t.token)?.complete(t) }
             Peer.QUEUE_UPLOAD -> onQueueUpload(c, r.str())
@@ -533,7 +555,10 @@ class SoulseekClient(val config: SoulseekConfig) : Closeable {
 
     private fun onSearchRequest(user: String, token: Long, query: String) {
         if (!sharingEnabled || user == config.username) return
-        val hits = shares.match(query)
+        // The server's banned phrases: never answer them, and never offer paths containing them.
+        if (blockedPhrase(query) != null) return
+        val banned = excludedPhrases.map { ShareIndex.normalize(it) }.filter { it.isNotBlank() }
+        val hits = shares.match(query).filter { f -> val p = ShareIndex.normalize(f.path); banned.none { p.contains(it) } }
         if (hits.isEmpty() || !searchReplies.tryAcquire()) return
         pool.execute {
             try {

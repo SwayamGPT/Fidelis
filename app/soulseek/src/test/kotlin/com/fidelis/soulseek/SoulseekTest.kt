@@ -63,7 +63,7 @@ class SoulseekTest {
     private val closers = mutableListOf<AutoCloseable>()
     @AfterTest fun cleanup() { closers.reversed().forEach { runCatching { it.close() } }; dir.deleteRecursively() }
 
-    private fun server(passwords: Map<String, String> = emptyMap()) = FakeServer(passwords).also { closers += it }
+    private fun server(passwords: Map<String, String> = emptyMap(), excluded: List<String> = emptyList()) = FakeServer(passwords, excluded).also { closers += it }
 
     /** A port nothing listens on: advertising it forces peers to use indirect connections. */
     private fun deadPort() = ServerSocket(0).use { it.localPort }
@@ -163,6 +163,22 @@ class SoulseekTest {
         until(what = "refusal") { d.state.terminal }
         assertEquals(TransferState.FAILED, d.state)
         assertEquals("refused: ${Reasons.NOT_SHARED}", d.error)
+    }
+
+    @Test fun bannedPhrasesAreReportedAndNeverAnswered() {
+        val srv = server(excluded = listOf("Artist Song"))
+        val s = sharer(srv); until(what = "sharer login") { s.isLoggedIn && s.excludedPhrases.isNotEmpty() }
+        val me = client(srv, "me"); until(what = "login") { me.isLoggedIn && me.excludedPhrases.isNotEmpty() }
+        assertEquals("Artist Song", me.blockedPhrase("artist song"))
+        assertEquals(null, me.blockedPhrase("artist"))
+        val blocked = me.search("artist song")
+        val other = me.search("other")
+        until(what = "the allowed search") { other.results.isNotEmpty() }
+        Thread.sleep(500)
+        assertTrue(blocked.results.isEmpty())
+        // Files whose path contains a banned phrase are not offered either.
+        assertTrue(other.results.single().files.none { "Artist - Song" in it.path })
+        assertTrue(me.stats.searchResponses.get() >= 1)
     }
 
     @Test fun wrongPasswordIsRejected() {

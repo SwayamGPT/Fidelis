@@ -24,7 +24,11 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.io.File
 
-data class SearchUi(val query: String, val albums: List<AlbumHit> = emptyList(), val searching: Boolean = true)
+data class SearchUi(
+    val query: String, val albums: List<AlbumHit> = emptyList(), val searching: Boolean = true,
+    /** Users who answered and their file count (all formats); the banned phrase the query hit, if any. */
+    val responses: Int = 0, val files: Int = 0, val blocked: String? = null,
+)
 
 /** A download that would use mobile data: shown as a question before anything is fetched. */
 data class MobileDataQuestion(val hit: AlbumHit, val tracks: List<FileInfo>?, val bytes: Long)
@@ -45,6 +49,8 @@ data class AcquireUi(
     val message: String? = null,
     /** Bumps whenever an import lands in the library. */
     val imports: Int = 0,
+    /** Connection counters from the client (diagnostics). */
+    val diagnostics: String = "",
 ) {
     val activeDownloads get() = downloads.count { it.state !in States.TERMINAL }
 }
@@ -138,7 +144,7 @@ object AcquireController {
         if (u.conditions.metered && !u.mobileDataAllowed) a.engine.pause("waiting for Wi-Fi") else a.engine.resume()
     }
 
-    fun refreshDownloads() { acquirer?.let { a -> _ui.update { it.copy(downloads = a.downloads()) } } }
+    fun refreshDownloads() { acquirer?.let { a -> _ui.update { it.copy(downloads = a.downloads(), diagnostics = a.client.stats.toString()) } } }
 
     fun search(query: String) {
         val a = acquirer ?: return
@@ -148,7 +154,8 @@ object AcquireController {
         scope.launch {
             val s = runCatching { a.search(q) }.getOrElse { e -> _ui.update { it.copy(search = SearchUi(q, searching = false), message = e.message) }; return@launch }
             search = s
-            s.onChange { albums -> if (search === s) _ui.update { it.copy(search = it.search?.copy(albums = albums)) } }
+            _ui.update { it.copy(search = it.search?.copy(blocked = s.blocked)) }
+            s.onChange { albums -> if (search === s) _ui.update { it.copy(search = it.search?.copy(albums = albums, responses = s.responses, files = s.files)) } }
             kotlinx.coroutines.delay(20_000)
             if (search === s) _ui.update { it.copy(search = it.search?.copy(searching = false)) }
         }

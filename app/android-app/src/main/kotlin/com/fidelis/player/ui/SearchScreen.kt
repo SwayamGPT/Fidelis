@@ -79,7 +79,7 @@ fun SearchScreen(acq: AcquireUi) {
                 colors = FilterChipDefaults.filterChipColors(selectedContainerColor = MaterialTheme.colorScheme.primary, selectedLabelColor = Fx.Bg, containerColor = Fx.Surface, labelColor = Fx.TextDim))
             val s = acq.search
             if (s != null) Text(
-                (if (s.searching) "Searching… " else "") + "${s.albums.size} ${if (s.albums.size == 1) "album" else "albums"}",
+                (if (s.searching) "Searching… " else "") + "${s.albums.size} ${if (s.albums.size == 1) "album" else "albums"} · ${s.responses} users answered",
                 style = MaterialTheme.typography.bodySmall, color = Fx.TextDim)
         }
         val s = acq.search
@@ -89,7 +89,13 @@ fun SearchScreen(acq: AcquireUi) {
             s == null -> EmptyState("Find music on Soulseek", "Search for an artist or album. Results are grouped into albums with their format and how good the source is. Downloads are fully decoded and checked before they reach your library.")
             else -> {
                 val shown = remember(s.albums, losslessOnly) { if (losslessOnly) s.albums.filter { it.lossless } else s.albums }
-                if (shown.isEmpty() && !s.searching) EmptyState("No ${if (losslessOnly) "lossless " else ""}results", "Try fewer words, or turn off “Lossless only”.")
+                if (shown.isEmpty() && !s.searching) EmptyState(
+                    if (s.blocked != null) "Blocked by Soulseek" else "No ${if (losslessOnly) "lossless " else ""}results",
+                    when {
+                        s.blocked != null -> "Soulseek's server bans “${s.blocked}” from its search network, so no client returns results for it. Searching an album or track title on its own may still work."
+                        s.responses == 0 -> "Nobody answered. Check that you're online; if other searches also get no answers, peers may not be reaching this phone (see Downloads → diagnostics)."
+                        else -> "${s.responses} users answered with ${s.files} files, but none as a lossless album. Turn off “Lossless only” to see them, or try fewer words."
+                    })
                 else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     items(shown, key = { it.key }) { hit -> AlbumHitCard(hit) { open = hit } }
                 }

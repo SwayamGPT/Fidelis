@@ -61,6 +61,7 @@ object Server {
     const val BRANCH_LEVEL = 126
     const val BRANCH_ROOT = 127
     const val RESET_DISTRIBUTED = 130
+    const val EXCLUDED_SEARCH_PHRASES = 160
     const val CANT_CONNECT_TO_PEER = 1001
 
     const val STATUS_AWAY = 1
@@ -108,6 +109,8 @@ object Server {
 
     data class ConnectRequest(val user: String, val type: String, val ip: String, val port: Int, val token: Long)
     fun decodeConnectToPeer(r: Reader) = ConnectRequest(r.str(), r.str(), Ip.toText(r.u32()), r.u32().toInt(), r.u32())
+
+    fun decodeExcludedPhrases(r: Reader): List<String> = List(r.u32().toInt().coerceAtMost(10_000)) { r.str() }
 
     data class Parent(val user: String, val ip: String, val port: Int)
     fun decodePossibleParents(r: Reader): List<Parent> = List(r.u32().toInt().coerceAtMost(100)) { Parent(r.str(), Ip.toText(r.u32()), r.u32().toInt()) }

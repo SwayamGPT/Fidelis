@@ -11,7 +11,7 @@ import java.util.concurrent.Executors
  * requests, and searches delivered to every other user as embedded distributed searches (as if
  * each were a branch root). Peers talk to each other directly, as on the real network.
  */
-class FakeServer(private val passwords: Map<String, String> = emptyMap()) : Closeable {
+class FakeServer(private val passwords: Map<String, String> = emptyMap(), private val excluded: List<String> = emptyList()) : Closeable {
     private val ss = ServerSocket(0)
     val port get() = ss.localPort
     private val pool = Executors.newCachedThreadPool { Thread(it, "fake-slsk").apply { isDaemon = true } }
@@ -35,6 +35,7 @@ class FakeServer(private val passwords: Map<String, String> = emptyMap()) : Clos
                         users[name]?.let { old -> runCatching { old.send(Writer().u32(Server.RELOGGED).toByteArray()) } }
                         me = User(name, s).also { users[name] = it }
                         me.send(Writer().u32(Server.LOGIN).bool(true).str("welcome").u32(Ip.toU32("127.0.0.1")).str(Server.md5Hex(pass)).bool(false).toByteArray())
+                        if (excluded.isNotEmpty()) me.send(Writer().u32(Server.EXCLUDED_SEARCH_PHRASES).u32(excluded.size).apply { excluded.forEach { str(it) } }.toByteArray())
                     }
                     Server.SET_WAIT_PORT -> me?.port = r.u32().toInt()
                     Server.GET_PEER_ADDRESS -> {

@@ -75,7 +75,10 @@ data class AlbumHit(
 }
 
 /** A running search, as album cards ordered best first. [onChange] fires as results arrive. */
-class LiveSearch internal constructor(private val handle: SearchHandle) : Closeable {
+class LiveSearch internal constructor(private val handle: SearchHandle, val blocked: String? = null) : Closeable {
+    /** How many users answered, and with how many files (all formats, before grouping). */
+    val responses get() = handle.results.size
+    val files get() = handle.results.sumOf { it.files.size }
     private val hits = CopyOnWriteArrayList<AlbumHit>()
     private val listeners = CopyOnWriteArrayList<(List<AlbumHit>) -> Unit>()
     val query get() = handle.query
@@ -123,7 +126,7 @@ class Acquirer(
     fun requestByName(artist: String, title: String, album: String? = null) =
         engine.request(com.fidelis.hub.api.DownloadRequest(artist, title, album), deviceId)
 
-    fun search(query: String): LiveSearch = LiveSearch(client.search(query))
+    fun search(query: String): LiveSearch = LiveSearch(client.search(query), client.blockedPhrase(query))
 
     /**
      * Downloads [tracks] of an album (all of them by default). The folder is listed first when the

@@ -76,7 +76,12 @@ fun SearchPage(app: DesktopApp, acq: AcquireState) {
         if (s?.searching == true) LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 28.dp).height(2.dp), color = accent, trackColor = Fx.Surface)
         if (s == null) { Hint("Search Soulseek from this PC: results are grouped into albums with their format and how good the source is. Every download is fully decoded and MD5-checked before it reaches your library."); return@Column }
         val shown = remember(s.albums, losslessOnly) { if (losslessOnly) s.albums.filter { it.lossless } else s.albums }
-        Text((if (s.searching) "Searching… " else "") + "${shown.size} albums", style = MaterialTheme.typography.bodySmall, color = Fx.TextDim, modifier = Modifier.padding(28.dp, 8.dp))
+        Text((if (s.searching) "Searching… " else "") + "${shown.size} albums · ${s.responses} users answered · ${s.files} files", style = MaterialTheme.typography.bodySmall, color = Fx.TextDim, modifier = Modifier.padding(28.dp, 8.dp))
+        if (shown.isEmpty() && !s.searching) Hint(when {
+            s.blocked != null -> "Soulseek's server bans “${s.blocked}” from its search network, so no client returns results for it. Searching an album or track title on its own may still work."
+            s.responses == 0 -> "Nobody answered. If other searches also get no answers, peers may not be reaching this PC (see Downloads → diagnostics)."
+            else -> "${s.responses} users answered with ${s.files} files, but none as a lossless album. Turn off “Lossless only” to see them."
+        })
         Row(Modifier.fillMaxSize()) {
             LazyColumn(Modifier.weight(1f).fillMaxSize(), contentPadding = PaddingValues(28.dp, 0.dp, 12.dp, 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 items(shown, key = { it.key }) { hit -> HitCard(hit, hit.key == selected?.key) { selected = hit } }
@@ -196,6 +201,7 @@ fun DownloadsPage(app: DesktopApp, acq: AcquireState, st: AppState) {
                 Column(Modifier.weight(1f)) {
                     Text(acq.username, style = MaterialTheme.typography.titleMedium)
                     Text("Soulseek · ${acq.status} · sharing ${acq.sharedFiles} files from ${acq.musicDir}", style = MaterialTheme.typography.bodySmall, color = Fx.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (acq.diagnostics.isNotEmpty()) Text("Diagnostics: ${acq.diagnostics}", style = MaterialTheme.typography.labelMedium, color = Fx.TextFaint)
                 }
                 TextButton(onClick = { app.acquire.rescan() }) { Text("Rescan") }
                 TextButton(onClick = { app.acquire.signOut() }) { Text("Sign out", color = Fx.TextDim) }

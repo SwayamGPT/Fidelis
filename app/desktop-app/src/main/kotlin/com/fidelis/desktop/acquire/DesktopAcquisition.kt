@@ -22,7 +22,8 @@ import java.util.Properties
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
-data class SearchState(val query: String, val albums: List<AlbumHit> = emptyList(), val searching: Boolean = true)
+data class SearchState(val query: String, val albums: List<AlbumHit> = emptyList(), val searching: Boolean = true,
+    val responses: Int = 0, val files: Int = 0, val blocked: String? = null)
 
 data class AcquireState(
     val username: String? = null,
@@ -35,6 +36,7 @@ data class AcquireState(
     val downloads: List<DownloadDto> = emptyList(),
     val search: SearchState? = null,
     val message: String? = null,
+    val diagnostics: String = "",
 ) {
     val active get() = downloads.count { it.state !in States.TERMINAL }
 }
@@ -109,7 +111,7 @@ class DesktopAcquisition(private val configDir: File, private val musicDir: () -
         bg.schedule({ update { it.copy(sharing = a.client.sharingEnabled, sharedFiles = a.client.sharedFileCount) } }, 3, TimeUnit.SECONDS)
     }
 
-    private fun refresh() { acquirer?.let { a -> update { it.copy(downloads = a.downloads()) } } }
+    private fun refresh() { acquirer?.let { a -> update { it.copy(downloads = a.downloads(), diagnostics = a.client.stats.toString()) } } }
 
     fun search(query: String) {
         val a = acquirer ?: return
@@ -119,7 +121,8 @@ class DesktopAcquisition(private val configDir: File, private val musicDir: () -
         bg.execute {
             val s = runCatching { a.search(q) }.getOrElse { e -> update { it.copy(search = SearchState(q, searching = false), message = e.message) }; return@execute }
             search = s
-            s.onChange { albums -> if (search === s) update { it.copy(search = it.search?.copy(albums = albums)) } }
+            update { it.copy(search = it.search?.copy(blocked = s.blocked)) }
+            s.onChange { albums -> if (search === s) update { it.copy(search = it.search?.copy(albums = albums, responses = s.responses, files = s.files)) } }
             bg.schedule({ if (search === s) update { it.copy(search = it.search?.copy(searching = false)) } }, 20, TimeUnit.SECONDS)
         }
     }
