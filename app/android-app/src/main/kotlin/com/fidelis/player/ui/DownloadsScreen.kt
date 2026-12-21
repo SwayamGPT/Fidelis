@@ -68,6 +68,11 @@ private fun AccountCard(acq: AcquireUi) {
                 if (acq.conditions.metered) Fx.Warn else Fx.TextDim)
         }
         if (acq.diagnostics.isNotEmpty()) Text("Diagnostics: ${acq.diagnostics}", style = MaterialTheme.typography.labelMedium, color = Fx.TextFaint, modifier = Modifier.padding(top = 8.dp))
+        val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+        TextButton(onClick = {
+            clipboard.setText(androidx.compose.ui.text.AnnotatedString(AcquireController.connectionLog()))
+            AcquireController.showMessage("Connection log copied: paste it to Claude")
+        }) { Text("Copy connection log") }
     }
 }
 

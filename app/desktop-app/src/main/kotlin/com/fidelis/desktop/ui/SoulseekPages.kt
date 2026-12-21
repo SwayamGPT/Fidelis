@@ -203,6 +203,9 @@ fun DownloadsPage(app: DesktopApp, acq: AcquireState, st: AppState) {
                     Text("Soulseek · ${acq.status} · sharing ${acq.sharedFiles} files from ${acq.musicDir}", style = MaterialTheme.typography.bodySmall, color = Fx.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (acq.diagnostics.isNotEmpty()) Text("Diagnostics: ${acq.diagnostics}", style = MaterialTheme.typography.labelMedium, color = Fx.TextFaint)
                 }
+                TextButton(onClick = {
+                    java.awt.Toolkit.getDefaultToolkit().systemClipboard.setContents(java.awt.datatransfer.StringSelection(app.acquire.connectionLog()), null)
+                }) { Text("Copy log") }
                 TextButton(onClick = { app.acquire.rescan() }) { Text("Rescan") }
                 TextButton(onClick = { app.acquire.signOut() }) { Text("Sign out", color = Fx.TextDim) }
             }

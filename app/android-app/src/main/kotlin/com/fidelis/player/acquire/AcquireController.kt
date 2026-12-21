@@ -156,7 +156,7 @@ object AcquireController {
             search = s
             _ui.update { it.copy(search = it.search?.copy(blocked = s.blocked)) }
             s.onChange { albums -> if (search === s) _ui.update { it.copy(search = it.search?.copy(albums = albums, responses = s.responses, files = s.files)) } }
-            kotlinx.coroutines.delay(20_000)
+            kotlinx.coroutines.delay(45_000) // peers keep answering for a while; late answers still appear after this
             if (search === s) _ui.update { it.copy(search = it.search?.copy(searching = false)) }
         }
     }
@@ -190,6 +190,9 @@ object AcquireController {
     fun cancel(id: String) = scope.launch { acquirer?.cancel(id); refreshDownloads() }
     fun select(id: String, candidate: String) = scope.launch { acquirer?.select(id, candidate); refreshDownloads() }
     fun dismissMessage() = _ui.update { it.copy(message = null) }
+    fun showMessage(text: String) = _ui.update { it.copy(message = text) }
+    /** The client's connection log (no password), for sending when searches get no answers. */
+    fun connectionLog(): String = acquirer?.client?.let { "Fidelis Soulseek log · ${it.stats}\n" + it.logText() } ?: "Not signed in."
 
     /** For the service notification. */
     internal fun progress(): Pair<Int, Pair<Long, Long>> {

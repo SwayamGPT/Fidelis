@@ -123,7 +123,7 @@ class DesktopAcquisition(private val configDir: File, private val musicDir: () -
             search = s
             update { it.copy(search = it.search?.copy(blocked = s.blocked)) }
             s.onChange { albums -> if (search === s) update { it.copy(search = it.search?.copy(albums = albums, responses = s.responses, files = s.files)) } }
-            bg.schedule({ if (search === s) update { it.copy(search = it.search?.copy(searching = false)) } }, 20, TimeUnit.SECONDS)
+            bg.schedule({ if (search === s) update { it.copy(search = it.search?.copy(searching = false)) } }, 45, TimeUnit.SECONDS)
         }
     }
 
@@ -137,6 +137,7 @@ class DesktopAcquisition(private val configDir: File, private val musicDir: () -
     fun cancel(id: String) = bg.execute { acquirer?.cancel(id); refresh() }
     fun select(id: String, candidate: String) = bg.execute { acquirer?.select(id, candidate); refresh() }
     fun dismissMessage() = update { it.copy(message = null) }
+    fun connectionLog(): String = acquirer?.client?.let { "Fidelis Soulseek log · ${it.stats}\n" + it.logText() } ?: "Not signed in."
 
     override fun close() { search?.close(); acquirer?.close(); bg.shutdownNow() }
 

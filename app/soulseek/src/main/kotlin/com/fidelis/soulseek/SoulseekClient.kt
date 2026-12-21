@@ -128,7 +128,13 @@ class SoulseekClient(val config: SoulseekConfig) : Closeable {
     val stats = Stats()
     private val stateListeners = CopyOnWriteArrayList<(ClientState) -> Unit>()
     fun onState(l: (ClientState) -> Unit) { stateListeners += l }
-    private fun setState(s: ClientState) { state = s; stateListeners.forEach { runCatching { it(s) } } }
+    private fun setState(s: ClientState) { state = s; log("state: $s"); stateListeners.forEach { runCatching { it(s) } } }
+
+    // A short in-memory log of connection events (never the password), copyable from the app.
+    private val events = ArrayDeque<String>()
+    private val clock = java.text.SimpleDateFormat("HH:mm:ss.SSS", java.util.Locale.ROOT)
+    fun log(msg: String) = synchronized(events) { events.addLast("${clock.format(java.util.Date())} $msg"); while (events.size > 400) events.removeFirst() }
+    fun logText(): String = synchronized(events) { events.joinToString("\n") }
     val isLoggedIn get() = state is ClientState.LoggedIn
     val username get() = config.username
 
@@ -225,7 +231,7 @@ class SoulseekClient(val config: SoulseekConfig) : Closeable {
             if (first.u32().toInt() != Server.LOGIN) throw ProtocolException("expected login response")
             when (val r = Server.decodeLogin(first)) {
                 is Server.LoginRejected -> { setState(ClientState.Rejected(r.reason + (r.detail?.let { " ($it)" } ?: ""))); return }
-                is Server.LoggedIn -> setState(ClientState.LoggedIn(r.motd))
+                is Server.LoggedIn -> { log("logged in; server sees us as ${r.ownIp}; listening on $listenPort"); setState(ClientState.LoggedIn(r.motd)) }
             }
             s.soTimeout = 0
             sendServer(Server.setWaitPort(config.advertisedPort ?: listenPort))
@@ -259,6 +265,7 @@ class SoulseekClient(val config: SoulseekConfig) : Closeable {
                 addressWaiters.remove(a.user)?.forEach { it.complete(a) }
             }
             Server.CONNECT_TO_PEER -> {
+                // (decoded below; logged in answerIndirect)
                 val req = Server.decodeConnectToPeer(r)
                 pool.execute { answerIndirect(req) }
             }
@@ -273,7 +280,7 @@ class SoulseekClient(val config: SoulseekConfig) : Closeable {
                 if (r.u8() == Distrib.SEARCH) Distrib.decodeSearch(r)?.let { onSearchRequest(it.user, it.token, it.query) }
             }
             Server.RESET_DISTRIBUTED -> dropParent()
-            Server.EXCLUDED_SEARCH_PHRASES -> excludedPhrases = Server.decodeExcludedPhrases(r)
+            Server.EXCLUDED_SEARCH_PHRASES -> { excludedPhrases = Server.decodeExcludedPhrases(r); log("server: ${excludedPhrases.size} banned search phrases") }
             Server.RELOGGED -> { setState(ClientState.Relogged); stopped = true; runCatching { server?.close() } }
         }
     }
@@ -308,7 +315,7 @@ class SoulseekClient(val config: SoulseekConfig) : Closeable {
                 else { p.directFailed = true; if (p.indirectFailed) p.future.completeExceptionally(IOException("$user is unreachable")) }
             }
             return try { p.future.get(config.indirectTimeoutMs, TimeUnit.MILLISECONDS) }
-            catch (e: java.util.concurrent.TimeoutException) { throw IOException("$user did not answer") }
+            catch (e: java.util.concurrent.TimeoutException) { log("connect $type to $user: no answer (direct and via server)"); throw IOException("$user did not answer") }
             catch (e: java.util.concurrent.ExecutionException) { throw (e.cause as? IOException) ?: IOException(e.cause) }
         } finally { pierce.remove(token); recentPierce[token] = p to System.currentTimeMillis() }
     }
@@ -328,9 +335,11 @@ class SoulseekClient(val config: SoulseekConfig) : Closeable {
                 .also { Frames.write(it.getOutputStream(), PeerInit.pierceFirewall(req.token)) }
         } catch (_: IOException) {
             stats.indirectFailed.incrementAndGet()
+            log("server asked us to connect to ${req.user} (${req.type}) at ${req.ip}:${req.port}: failed")
             runCatching { sendServer(Server.cantConnectToPeer(req.token, req.user)) }; return
         }
         stats.indirectOk.incrementAndGet()
+        log("connected to ${req.user} (${req.type}) at ${req.ip}:${req.port} via the server")
         accepted(s, req.user, req.type)
     }
 
@@ -351,7 +360,7 @@ class SoulseekClient(val config: SoulseekConfig) : Closeable {
                                 else -> recentPierce[token]?.first?.let { surplus(s, it.user, it.type) } ?: s.close()
                             }
                         }
-                        PeerInit.PEER_INIT -> { val user = r.str(); val type = r.str(); stats.incomingDirect.incrementAndGet(); accepted(s, user, type) }
+                        PeerInit.PEER_INIT -> { val user = r.str(); val type = r.str(); stats.incomingDirect.incrementAndGet(); log("$user connected to us directly ($type)"); accepted(s, user, type) }
                         else -> s.close()
                     }
                 } catch (_: Exception) { runCatching { s.close() } }
@@ -401,7 +410,12 @@ class SoulseekClient(val config: SoulseekConfig) : Closeable {
 
     private fun onPeer(c: PeerConn, code: Int, r: Reader) {
         when (code) {
-            Peer.FILE_SEARCH_RESPONSE -> { val res = Peer.decodeFileSearchResponse(r); stats.searchResponses.incrementAndGet(); searches[res.token]?.add(res.copy(username = c.user)) }
+            Peer.FILE_SEARCH_RESPONSE -> {
+                val res = Peer.decodeFileSearchResponse(r); stats.searchResponses.incrementAndGet()
+                val h = searches[res.token]
+                log("results from ${c.user}: ${res.files.size} files (${res.files.count { it.extension == "flac" }} FLAC)" + if (h == null) ", for a search no longer open" else "")
+                h?.add(res.copy(username = c.user))
+            }
             Peer.TRANSFER_REQUEST -> onTransferRequest(c, Peer.decodeTransferRequest(r))
             Peer.TRANSFER_RESPONSE -> { val t = Peer.decodeTransferResponse(r); transferWaiters.remove(t.token)?.complete(t) }
             Peer.QUEUE_UPLOAD -> onQueueUpload(c, r.str())
@@ -429,6 +443,7 @@ class SoulseekClient(val config: SoulseekConfig) : Closeable {
         val h = SearchHandle(nextToken(), query) { searches.remove(it.token) }
         searches[h.token] = h
         sendServer(Server.fileSearch(h.token, query))
+        log("search sent: \"$query\"" + (blockedPhrase(query)?.let { " (contains banned phrase \"$it\")" } ?: ""))
         return h
     }
 
@@ -477,6 +492,7 @@ class SoulseekClient(val config: SoulseekConfig) : Closeable {
     }
 
     private fun failDownload(d: Download, why: String) {
+        log("download from ${d.user} failed: $why")
         if (d.state.terminal) return
         d.error = why; d.state = TransferState.FAILED; touch(d)
         d.socket?.let { runCatching { it.close() } }
