@@ -23,6 +23,8 @@ fun userConfigDir(): File = System.getenv("APPDATA")?.let { File(it, "Fidelis") 
 
 data class SpotifyUi(
     val clientId: String? = null,
+    /** The Client ID came with the build (CI variable SPOTIFY_CLIENT_ID): nothing to enter. */
+    val builtIn: Boolean = false,
     val loggedIn: Boolean = false,
     val busy: Boolean = false,
     val results: List<SpotifyItem> = emptyList(),
@@ -33,8 +35,13 @@ data class SpotifyUi(
  * The desktop's Spotify surface: PKCE login through a loopback redirect, Connect control of the
  * Spotify desktop app, live search. Persists only the OAuth token and the Client ID setting.
  */
+/** The Client ID baked into this build (`-PspotifyClientId`, from the CI variable SPOTIFY_CLIENT_ID). */
+fun builtInSpotifyClientId(): String? = runCatching {
+    DesktopSpotify::class.java.getResourceAsStream("/fidelis-build.properties")?.use { java.util.Properties().apply { load(it) } }?.getProperty("spotifyClientId")
+}.getOrNull()?.trim()?.takeIf { it.isNotEmpty() }
+
 class DesktopSpotify(clientId: String?, private val tokenFile: File = File(userConfigDir(), "spotify-token.json")) : AutoCloseable {
-    private val _ui = MutableStateFlow(SpotifyUi(clientId = clientId?.takeIf { it.isNotBlank() }))
+    private val _ui = MutableStateFlow(SpotifyUi(clientId = clientId?.takeIf { it.isNotBlank() }, builtIn = clientId != null && clientId == builtInSpotifyClientId()))
     val ui: StateFlow<SpotifyUi> = _ui.asStateFlow()
     @Volatile var provider: ConnectProvider? = null; private set
     private var auth: SpotifyAuth? = null
@@ -58,30 +65,36 @@ class DesktopSpotify(clientId: String?, private val tokenFile: File = File(userC
     }
 
     /**
-     * Opens the browser to Spotify's consent page and waits for the redirect on 127.0.0.1.
-     * Register `http://127.0.0.1/callback` in the Spotify dashboard (loopback: the port may vary).
+     * Opens the browser to Spotify's consent page and waits for the redirect on
+     * [SpotifySetup.DESKTOP_REDIRECT] (a fixed port, so it matches the dashboard exactly).
      */
     fun login(openBrowser: (String) -> Unit = { runCatching { java.awt.Desktop.getDesktop().browse(URI(it)) } }) {
         val a = auth ?: return
-        _ui.value = _ui.value.copy(busy = true, message = "Waiting for Spotify login in your browser…")
-        val server = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0)
+        _ui.value = _ui.value.copy(busy = true, message = "Waiting for Spotify login in your browser… If Spotify shows \"Invalid redirect URI\", add ${com.fidelis.spotify.SpotifySetup.DESKTOP_REDIRECT} in your Spotify dashboard.")
+        val server = runCatching { HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), com.fidelis.spotify.SpotifySetup.DESKTOP_PORT), 0) }.getOrElse {
+            _ui.value = _ui.value.copy(busy = false, message = "Port ${com.fidelis.spotify.SpotifySetup.DESKTOP_PORT} is in use by another program, so Spotify can't return to Fidelis. Close that program and try again.")
+            return
+        }
         try {
             val pending = a.begin("http://127.0.0.1:${server.address.port}/callback")
             val result = CompletableFuture<Map<String, String>>()
             server.createContext("/callback") { ex ->
                 val q = SpotifyAuth.parseQuery(ex.requestURI.rawQuery)
-                val body = (if (q.containsKey("code")) "Fidelis is connected to Spotify. You can close this tab." else "Spotify login failed.").toByteArray()
+                val body = (if (q.containsKey("code")) "Fidelis is connected to Spotify. You can close this tab." else "Spotify login failed: ${q["error"] ?: "unknown"}").toByteArray()
                 ex.responseHeaders.add("Content-Type", "text/plain; charset=utf-8")
                 ex.sendResponseHeaders(200, body.size.toLong()); ex.responseBody.use { it.write(body) }
                 result.complete(q)
             }
             server.start()
             openBrowser(pending.url)
-            a.complete(pending, result.get(5, TimeUnit.MINUTES))
+            val q = result.get(5, TimeUnit.MINUTES)
+            q["error"]?.let { err -> throw AuthException(com.fidelis.spotify.SpotifySetup.explain(err, com.fidelis.spotify.SpotifySetup.DESKTOP_REDIRECT) ?: err) }
+            a.complete(pending, q)
             provider?.startPolling()
             _ui.value = _ui.value.copy(loggedIn = true, busy = false, message = null)
         } catch (e: Exception) {
-            _ui.value = _ui.value.copy(busy = false, message = "Spotify login failed: ${e.message ?: e.javaClass.simpleName}")
+            val why = e.message ?: e.javaClass.simpleName
+            _ui.value = _ui.value.copy(busy = false, message = com.fidelis.spotify.SpotifySetup.explain(why, com.fidelis.spotify.SpotifySetup.DESKTOP_REDIRECT) ?: "Spotify login failed: $why")
         } finally {
             server.stop(0)
         }

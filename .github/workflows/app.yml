@@ -17,6 +17,8 @@ permissions:
   contents: read
 
 env:
+  # Built into the player apps so Spotify needs no setup on the device (PKCE: the ID is not a secret).
+  SPOTIFY_CLIENT_ID: ${{ vars.SPOTIFY_CLIENT_ID }}
   ANDROID_PLATFORM: "platforms;android-36"
   ANDROID_BUILD_TOOLS: "36.0.0"
 
@@ -52,7 +54,7 @@ jobs:
         run: cargo build --release
 
       - name: Unit tests, lint, debug APK
-        run: ./gradlew --no-daemon test :android-app:lintDebug :android-app:assembleDebug
+        run: ./gradlew --no-daemon test :android-app:lintDebug :android-app:assembleDebug "-PspotifyClientId=$SPOTIFY_CLIENT_ID"
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v7
@@ -179,7 +181,7 @@ jobs:
           New-Item -ItemType Directory -Force desktop-app/native/windows | Out-Null
           Copy-Item ../windows/fidelis-audio/target/release/fidelis_audio.dll desktop-app/native/windows/
           $version = if ($env:IS_TAG -eq 'true') { $env:REF.TrimStart('v') } else { '0.1.0' }
-          ./gradlew --no-daemon :desktop-app:packageMsi "-PappVersionName=$version"
+          ./gradlew --no-daemon :desktop-app:packageMsi "-PappVersionName=$version" "-PspotifyClientId=$env:SPOTIFY_CLIENT_ID"
           Get-ChildItem -Recurse desktop-app/build/compose/binaries/main/msi
 
       - name: Upload MSI
@@ -310,6 +312,7 @@ jobs:
           FIDELIS_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: >
           ./gradlew --no-daemon :android-app:assembleRelease
+          "-PspotifyClientId=$SPOTIFY_CLIENT_ID"
           -PappVersionName=${{ steps.version.outputs.name }}
           -PappVersionCode=${{ github.run_number }}
 
@@ -317,6 +320,7 @@ jobs:
         if: steps.signing.outputs.signed != 'true'
         run: >
           ./gradlew --no-daemon :android-app:assembleDebug
+          "-PspotifyClientId=$SPOTIFY_CLIENT_ID"
           -PappVersionName=${{ steps.version.outputs.name }}
           -PappVersionCode=${{ github.run_number }}
 
@@ -337,8 +341,12 @@ jobs:
             echo "::error::APK not found: $src"; ls -R android-app/build/outputs/apk || true; exit 1
           fi
           bt="$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS"
-          "$bt/apksigner" verify --verbose --print-certs "$src"
+          "$bt/apksigner" verify --verbose --print-certs "$src" | tee "$RUNNER_TEMP/player-certs.txt"
           "$bt/aapt2" dump badging "$src" | head -1
+          # SHA-1 as Spotify's dashboard wants it (AA:BB:...), for the release notes.
+          sha1=$(grep -m1 "certificate SHA-1 digest" "$RUNNER_TEMP/player-certs.txt" | awk -F': ' '{print $2}' | tr 'a-f' 'A-F' | sed 's/../&:/g;s/:$//')
+          echo "sha1=$sha1" >> "$GITHUB_OUTPUT"
+          [ -z "$SPOTIFY_CLIENT_ID" ] && echo "::warning::Repository variable SPOTIFY_CLIENT_ID is not set: the player will ask for a Spotify Client ID."
           out="$RUNNER_TEMP/dist"; mkdir -p "$out"
           cp "$src" "$out/$name"
           (cd "$out" && sha256sum "$name" > "$name.sha256")
@@ -352,6 +360,7 @@ jobs:
           # A debug-signed test build is always a pre-release.
           PRERELEASE: ${{ steps.signing.outputs.signed == 'true' && steps.version.outputs.prerelease || 'true' }}
           SIGNED: ${{ steps.signing.outputs.signed }}
+          SHA1: ${{ steps.apk.outputs.sha1 }}
         run: |
           # The Android (diagnostics) workflow may create the release for this tag at the same time.
           if ! gh release view "$TAG" > /dev/null 2>&1; then
@@ -362,6 +371,16 @@ jobs:
           gh release upload "$TAG" "$DIR"/* --clobber
           # Another job may have created the release first; a 0.x or test build is never a full release.
           if [ "$PRERELEASE" = "true" ]; then gh release edit "$TAG" --prerelease; fi
+          # The values the Spotify dashboard needs for controlling the Spotify app on the phone.
+          if [ -n "$SHA1" ]; then
+            body=$(gh release view "$TAG" --json body -q .body)
+            if ! grep -q "Spotify dashboard" <<< "$body"; then
+              # shellcheck disable=SC2016 # backticks are Markdown, not command substitution
+              printf '%s\n\n**Spotify dashboard (one-time):** Android package `com.fidelis.player%s`, SHA-1 `%s`. Redirect URIs `fidelis-player://spotify-auth` and `http://127.0.0.1:48219/callback`.\n' \
+                "$body" "$([ "$SIGNED" = "true" ] || echo .debug)" "$SHA1" > "$RUNNER_TEMP/notes.md"
+              gh release edit "$TAG" --notes-file "$RUNNER_TEMP/notes.md"
+            fi
+          fi
 
       - name: Remove keystore
         if: always()

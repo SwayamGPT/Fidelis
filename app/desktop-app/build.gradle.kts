@@ -81,3 +81,14 @@ tasks.register<JavaExec>("demoSoulseek") {
     mainClass.set("com.fidelis.desktop.DemoSoulseekKt")
     args(layout.buildDirectory.dir("demo-share").get().asFile.absolutePath)
 }
+
+// The Spotify Client ID built into this app (CI passes the repository variable SPOTIFY_CLIENT_ID).
+// Not a secret: Fidelis logs in with PKCE and never uses a client secret.
+val spotifyClientId = (findProperty("spotifyClientId") as String?)?.trim().orEmpty()
+val buildInfo = tasks.register("generateBuildInfo") {
+    val out = layout.buildDirectory.dir("generated/buildinfo")
+    inputs.property("spotifyClientId", spotifyClientId)
+    outputs.dir(out)
+    doLast { out.get().file("fidelis-build.properties").asFile.apply { parentFile.mkdirs(); writeText("spotifyClientId=$spotifyClientId\n") } }
+}
+sourceSets["main"].resources.srcDir(buildInfo)

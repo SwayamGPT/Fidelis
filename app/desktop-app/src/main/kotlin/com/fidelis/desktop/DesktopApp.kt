@@ -103,7 +103,9 @@ class DesktopApp(private val options: Options) : AutoCloseable {
 
     // ---- sessions: local bit-perfect playback vs Spotify (never both) --------------------------------
 
-    val spotify = DesktopSpotify(System.getenv("FIDELIS_SPOTIFY_CLIENT_ID") ?: prefs.get("spotifyClientId", null))
+    // Environment override, then an ID entered by hand, then the one built into this release.
+    val spotify = DesktopSpotify(System.getenv("FIDELIS_SPOTIFY_CLIENT_ID") ?: prefs.get("spotifyClientId", null)?.takeIf { it.isNotBlank() }
+        ?: com.fidelis.desktop.spotify.builtInSpotifyClientId())
     private val sessions = Executors.newSingleThreadExecutor { r -> Thread(r, "fidelis-desktop-session").apply { isDaemon = true } }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val arbiter = SessionArbiter(object : LocalSession {

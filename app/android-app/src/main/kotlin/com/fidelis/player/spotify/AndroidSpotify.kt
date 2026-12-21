@@ -31,7 +31,7 @@ import kotlinx.coroutines.flow.update
 import java.io.File
 import java.util.concurrent.Executors
 
-const val SPOTIFY_REDIRECT_URI = "fidelis-player://spotify-auth"
+const val SPOTIFY_REDIRECT_URI = com.fidelis.spotify.SpotifySetup.ANDROID_REDIRECT
 
 data class SpotifyScreenState(
     val clientId: String? = null,
@@ -117,7 +117,7 @@ class AndroidSpotify(private val ctx: Context, local: LocalSession) : AutoClosea
         val p = a.begin(SPOTIFY_REDIRECT_URI)
         // The process may die while the browser is open: keep what the redirect must match.
         prefs.edit().putString("pendingVerifier", p.verifier).putString("pendingState", p.state).apply()
-        _ui.update { it.copy(busy = true, message = "Log in to Spotify in your browser…") }
+        _ui.update { it.copy(busy = true, message = "Log in to Spotify in your browser… If Spotify shows \"Invalid redirect URI\", add $SPOTIFY_REDIRECT_URI in your Spotify dashboard (see below).") }
         ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(p.url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
@@ -130,7 +130,9 @@ class AndroidSpotify(private val ctx: Context, local: LocalSession) : AutoClosea
             if (verifier == null || st == null) throw AuthException("no login in progress")
             a.complete(PendingLogin(verifier, st, SPOTIFY_REDIRECT_URI, ""), SpotifyAuth.parseQuery(redirect.encodedQuery))
         }
-        _ui.update { it.copy(busy = false, loggedIn = a.loggedIn(), message = result.exceptionOrNull()?.let { e -> "Spotify login failed: ${e.message}" }) }
+        val err = SpotifyAuth.parseQuery(redirect.encodedQuery)["error"] ?: result.exceptionOrNull()?.message
+        _ui.update { it.copy(busy = false, loggedIn = a.loggedIn(), message = if (result.isSuccess) null else
+            com.fidelis.spotify.SpotifySetup.explain(err, SPOTIFY_REDIRECT_URI) ?: "Spotify login failed: $err") }
         if (result.isSuccess) setVisible(true)
     }
 

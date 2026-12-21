@@ -84,14 +84,16 @@ fun SpotifyScreen(spotify: AndroidSpotify, onBack: () -> Unit) {
             ui.clientId == null -> {
                 var id by remember { mutableStateOf("") }
                 Text("Optional. Fidelis remote-controls the Spotify app; Spotify audio never passes through Fidelis and is not bit-perfect.")
-                Text("Create an app at developer.spotify.com with the redirect URI $SPOTIFY_REDIRECT_URI and paste its Client ID. Premium is required.",
+                Text("This build has no Spotify Client ID. Add the repository variable SPOTIFY_CLIENT_ID on GitHub and release again, or paste the Client ID here.",
                     style = MaterialTheme.typography.bodySmall)
                 OutlinedTextField(id, { id = it }, Modifier.fillMaxWidth(), label = { Text("Client ID") }, singleLine = true)
                 Button(onClick = { spotify.configure(id) }, enabled = id.isNotBlank()) { Text("Save") }
+                SpotifySetupCard()
             }
             !ui.loggedIn -> {
-                Text("Connect your Spotify account. Fidelis stores only the login token.")
-                Button(onClick = { spotify.login() }, enabled = !ui.busy) { Text("Connect Spotify") }
+                Text("Connect your Spotify account (Premium). Fidelis remote-controls the Spotify app and stores only the login token; Spotify audio is never bit-perfect.")
+                Button(onClick = { spotify.login() }, enabled = !ui.busy, modifier = Modifier.fillMaxWidth()) { Text(if (ui.busy) "Waiting for Spotify…" else "Connect Spotify") }
+                SpotifySetupCard()
             }
             else -> {
                 var q by remember { mutableStateOf("") }
@@ -139,5 +141,42 @@ fun SpotifyNowPlaying(spotify: AndroidSpotify, st: StreamingState, meta: Spotify
             Text(" · ${meta.attribution}", style = MaterialTheme.typography.labelSmall, modifier = Modifier.weight(1f), maxLines = 2)
             TextButton(onClick = { open(meta.link) }) { Text("Open in Spotify") }
         }
+    }
+}
+
+/** This app's signing-certificate SHA-1 (what Spotify's dashboard asks for with the package name). */
+private fun signingSha1(ctx: android.content.Context): String? = runCatching {
+    val info = ctx.packageManager.getPackageInfo(ctx.packageName, android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES)
+    val cert = info.signingInfo?.apkContentsSigners?.firstOrNull() ?: return null
+    java.security.MessageDigest.getInstance("SHA-1").digest(cert.toByteArray()).joinToString(":") { "%02X".format(it) }
+}.getOrNull()
+
+/** The one-time Spotify dashboard entries, with copy buttons (Spotify has no API to set them). */
+@Composable
+fun SpotifySetupCard() {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    val open = openLink()
+    val sha1 = remember { signingSha1(ctx) }
+    Column(Modifier.fillMaxWidth().padding(top = 12.dp).background(MaterialTheme.colorScheme.surfaceVariant, androidx.compose.foundation.shape.RoundedCornerShape(16.dp)).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("One-time Spotify dashboard setup", style = MaterialTheme.typography.titleMedium)
+        Text("In your app at developer.spotify.com → Settings → Edit, add these and Save. \"Invalid redirect URI\" at login means one is missing.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        listOfNotNull(
+            "Redirect URI (phone)" to SPOTIFY_REDIRECT_URI,
+            "Redirect URI (Windows)" to com.fidelis.spotify.SpotifySetup.DESKTOP_REDIRECT,
+            "Android package" to ctx.packageName,
+            sha1?.let { "SHA-1 fingerprint" to it },
+        ).forEach { (label, value) ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(value, style = MaterialTheme.typography.bodySmall)
+                }
+                TextButton(onClick = { clipboard.setText(androidx.compose.ui.text.AnnotatedString(value)) }) { Text("Copy") }
+            }
+        }
+        TextButton(onClick = { open(com.fidelis.spotify.SpotifySetup.DASHBOARD_URL) }) { Text("Open the Spotify dashboard") }
     }
 }

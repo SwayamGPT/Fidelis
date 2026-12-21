@@ -68,10 +68,14 @@ cd app
 CI (`.github/workflows/app.yml`) runs the same on every push and attaches a signed `fidelis-<version>.apk` to the GitHub Release on `v*` tags.
 
 ## Spotify (optional)
-1. Create an app at developer.spotify.com (Web API, Android). Development mode allows 5 users, and the owner needs Premium.
-2. Redirect URIs: `http://127.0.0.1/callback` (desktop) and `fidelis-player://spotify-auth` (Android). For App Remote, also add the package `com.fidelis.player` (or `.debug`) and its signing SHA-1.
-3. Enter the Client ID in the app's Spotify screen. Alternatively, set `FIDELIS_SPOTIFY_CLIENT_ID` (desktop) or `-PspotifyClientId=` (Android build).
-4. Fidelis stores only the OAuth token: `%APPDATA%\Fidelis\spotify-token.json` on Windows, or app-private storage on Android. Disconnect deletes it.
+Setup is automatic apart from two one-time steps that only you can do:
+1. **Client ID:** add a GitHub repository variable `SPOTIFY_CLIENT_ID` (Settings → Secrets and variables → Actions → **Variables**). CI builds it into the phone and Windows apps, so they show **Connect Spotify** with nothing to paste. It's a variable, not a secret: Fidelis logs in with PKCE and never uses the client secret. Leave the secret out of the apps and the repo.
+2. **Spotify dashboard** (developer.spotify.com → your app → Settings → Edit; Spotify has no API for this):
+   - Add the Redirect URIs `fidelis-player://spotify-auth` (phone) and `http://127.0.0.1:48219/callback` (Windows, fixed port).
+   - For controlling the Spotify app on the phone, add the Android package `com.fidelis.player` and its SHA-1. Every release's notes include the SHA-1, and so does the phone's Spotify screen.
+   - Development mode allows 5 users, each listed under Users Management. The account needs Premium.
+
+Both Spotify screens show these values with copy buttons and turn errors such as "Invalid redirect URI" into the exact entry to add. Fidelis stores only the OAuth token: `%APPDATA%\Fidelis\spotify-token.json` on Windows, app-private storage on Android. Disconnect deletes it.
 
 ## Soulseek on the phone and the Windows player
 Both apps have their own Soulseek client: no PC, no slskd, no hub.
