@@ -37,6 +37,13 @@ const AUDCLNT_E_DEVICE_INVALIDATED: i32 = 0x8889_0004_u32 as i32;
 const AUDCLNT_E_RESOURCES_INVALIDATED: i32 = 0x8889_0026_u32 as i32;
 /// AUDCLNT_E_DEVICE_IN_USE: another app holds the device exclusively.
 const AUDCLNT_E_DEVICE_IN_USE: i32 = 0x8889_000A_u32 as i32;
+/// AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED: the driver wants another exclusive buffer length.
+const AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED: i32 = 0x8889_0019_u32 as i32;
+
+/// The 100-ns period for [frames] at [rate], as Microsoft documents for the not-aligned retry.
+pub(crate) fn period_for_frames(frames: u32, rate: u32) -> i64 {
+    ((10_000_000.0 * frames as f64 / rate as f64) + 0.5) as i64
+}
 
 fn hresult(e: &WasapiError) -> Option<i32> {
     match e {
@@ -335,16 +342,38 @@ fn open_stream(device: Option<&str>, fmt: PcmFormat, opts: OpenOptions) -> Resul
     let period = client
         .calculate_aligned_period_near(want_hns, Some(128), &accepted)
         .map_err(|e| dev_err("aligned period", e))?;
-    client
-        .initialize_client(&accepted, Direction::Render, StreamMode::EventsExclusive { period_hns: period }, None)
-        .map_err(|e| match hresult(&e) {
-            Some(AUDCLNT_E_DEVICE_IN_USE) => EngineError::Device(format!("{name} is in use exclusively by another app")),
-            _ => dev_err("initialize exclusive client", e),
-        })?;
+    let init_err = |e: WasapiError| match hresult(&e) {
+        Some(AUDCLNT_E_DEVICE_IN_USE) => EngineError::Device(format!("{name} is in use exclusively by another app")),
+        _ => dev_err("initialize exclusive client", e),
+    };
+    if let Err(e) = client.initialize_client(&accepted, Direction::Render, StreamMode::EventsExclusive { period_hns: period }, None) {
+        if hresult(&e) != Some(AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED) {
+            return Err(init_err(e));
+        }
+        // Some USB drivers want their own buffer alignment (often at 44.1 kHz). As documented:
+        // read the size the driver asks for from the failed client, then initialise a new client
+        // with exactly that period. Same format, same raw-mode request.
+        let frames = client.get_buffer_size().map_err(|e| dev_err("aligned buffer size", e))?;
+        client = dev.get_iaudioclient().map_err(|e| dev_err("activate IAudioClient", e))?;
+        if raw_applied == 1 { let _ = client.set_properties(media.set_option(StreamOption::Raw)); } else { let _ = client.set_properties(media); }
+        client
+            .initialize_client(&accepted, Direction::Render, StreamMode::EventsExclusive { period_hns: period_for_frames(frames, fmt.sample_rate) }, None)
+            .map_err(init_err)?;
+    }
     let event = client.set_get_eventhandle().map_err(|e| dev_err("event handle", e))?;
     let buffer_frames = client.get_buffer_size().map_err(|e| dev_err("buffer size", e))?;
     let render = client.get_audiorenderclient().map_err(|e| dev_err("render client", e))?;
     let bpf = fmt.bytes_per_frame();
     let processing = Processing { raw_supported, raw_applied, sysfx_disabled, active_effects: active_effects(&client) };
     Ok(Stream { enumerator, id, shared: false, mix_format: None, client, render, event, buffer_frames, bpf, scratch: vec![0u8; buffer_frames as usize * bpf], name, processing })
+}
+
+#[cfg(test)]
+mod align_tests {
+    #[test]
+    fn period_for_driver_aligned_frames() {
+        // 448 frames at 44.1 kHz (a 128-byte-aligned 16-bit stereo size) is 101587 x 100 ns.
+        assert_eq!(super::period_for_frames(448, 44_100), 101_587);
+        assert_eq!(super::period_for_frames(480, 48_000), 100_000);
+    }
 }

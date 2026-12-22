@@ -144,6 +144,16 @@ class DesignBoundaryTest {
         assertFalse("design depends on no other module", build.contains("project("))
     }
 
+    @Test fun screensNeverReplaceASurfaceColoursOpacity() {
+        // Translucent styles (Glass, Vibrant) define surfaces as e.g. white at 6 %: copy(alpha = 0.85)
+        // would turn that into a near-white panel. Multiply instead (surface.alpha * x), or use fxCard.
+        val bad = Regex("""Fx\.c\.(surface|surfaceRaised|surfaceOverlay)\.copy\(alpha = (?![^)]*\.alpha \*)""")
+        val hits = listOf(File("../android-app/src/main/kotlin"), File("../desktop-app/src/main/kotlin")).flatMap { d ->
+            d.walk().filter { it.extension == "kt" }.flatMap { f -> f.readLines().mapIndexedNotNull { i, l -> if (bad.containsMatchIn(l)) "${f.name}:${i + 1}" else null } }.toList()
+        }
+        assertTrue(hits.joinToString(), hits.isEmpty())
+    }
+
     @Test fun themeRenderersDoNotTouchPlayback() {
         val renderers = listOf(
             File("../android-app/src/main/kotlin/com/fidelis/player/ui/theme"),

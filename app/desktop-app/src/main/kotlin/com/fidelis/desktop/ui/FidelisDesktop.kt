@@ -387,7 +387,7 @@ private fun HiFiReadout(ui: PlayerUi) {
     var path by remember { mutableStateOf(false) }
     val out = ui.output
     val color = when { out == null -> Fx.c.textSecondary; out.showBitPerfectBadge -> Fx.c.success; out.problems.isNotEmpty() -> Fx.c.error; else -> Fx.c.warning }
-    Column(Modifier.fillMaxWidth().background(Fx.c.surface.copy(alpha = 0.85f), Fx.shape(16)).clickable { path = !path }.padding(20.dp)) {
+    Column(Modifier.fillMaxWidth().fxCard(Fx.shape(16)).clickable { path = !path }.padding(20.dp)) {
         Row {
             Column(Modifier.weight(1f)) {
                 Text("SOURCE", style = MaterialTheme.typography.labelSmall, color = Fx.c.textTertiary)

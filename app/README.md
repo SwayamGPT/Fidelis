@@ -401,8 +401,9 @@ playback service or the engine, never restarts anything, and never interrupts US
 
 **Checks:** `:design:test` validates all 32 platform/style/mode combinations with hostile
 accents; `DesktopThemeTest` renders the 16 Windows combinations to
-`desktop-app/build/theme-shots/` and checks them; CI records the 16 Android combinations with
-Paparazzi (`-Pscreenshots`, uploaded as the `android-theme-shots-*` artifact).
+`desktop-app/build/theme-shots/` and checks them. An Android screenshot test exists (Paparazzi,
+opt-in with `-Pscreenshots`), but Paparazzi 1.3 cannot render with this toolchain (AGP 8.13,
+compileSdk 36), so CI does not run it; the Android palettes are covered by the contrast tests.
 
 ## Reliability on busy phones and PCs
 

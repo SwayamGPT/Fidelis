@@ -53,6 +53,10 @@ class WasapiNegotiator(
                 "WASAPI shared (allowed in settings): the device refused exclusive mode for this format, so Windows mixes and converts")
         if (com.fidelis.desktop.DeviceResolver.isStale(prober.lastMessage())) throw FormatRefusedException(
             "The output device is not available (unplugged, asleep, or reconnected to another USB port). Plug it in, or choose it again in the device menu.")
+        val msg = prober.lastMessage()
+        // Only a format answer is a refusal; anything else (buffer, driver, device state) is reported as what it is.
+        if (!msg.contains("refuses exclusive") && !msg.contains("0x88890008", true) && msg.contains("0x8889", true)) throw FormatRefusedException(
+            "Windows could not start the exclusive stream (${source.sourceBits}-bit/${source.sampleRate} Hz): $msg. Try again; if it repeats, replug the DAC.")
         throw FormatRefusedException(
             "The device refused ${source.sourceBits}-bit/${source.sampleRate} Hz/${source.channels}ch in exclusive mode " +
                 "(tried ${tried.joinToString()}). Fidelis does not resample: ${prober.lastMessage()}",

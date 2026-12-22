@@ -385,11 +385,11 @@ private fun SkeletonGrid(label: String) {
             horizontalArrangement = Arrangement.spacedBy(Fx.t.spacing.gap.dp), verticalArrangement = Arrangement.spacedBy(Fx.t.spacing.gap.dp), userScrollEnabled = false) {
             items(8) {
                 Column(Modifier.fxCard(Fx.shape(14)).padding(8.dp)) {
-                    Box(Modifier.fillMaxWidth().aspectRatio(1f).background(Fx.c.surfaceRaised.copy(alpha = a), Fx.shape(10)))
+                    Box(Modifier.fillMaxWidth().aspectRatio(1f).background(Fx.c.surfaceRaised.copy(alpha = Fx.c.surfaceRaised.alpha * a), Fx.shape(10)))
                     Spacer(Modifier.height(8.dp))
-                    Box(Modifier.fillMaxWidth(0.8f).height(12.dp).background(Fx.c.surfaceRaised.copy(alpha = a), Fx.shape(4)))
+                    Box(Modifier.fillMaxWidth(0.8f).height(12.dp).background(Fx.c.surfaceRaised.copy(alpha = Fx.c.surfaceRaised.alpha * a), Fx.shape(4)))
                     Spacer(Modifier.height(6.dp))
-                    Box(Modifier.fillMaxWidth(0.5f).height(10.dp).background(Fx.c.surfaceRaised.copy(alpha = a), Fx.shape(4)))
+                    Box(Modifier.fillMaxWidth(0.5f).height(10.dp).background(Fx.c.surfaceRaised.copy(alpha = Fx.c.surfaceRaised.alpha * a), Fx.shape(4)))
                 }
             }
         }
