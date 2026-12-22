@@ -71,6 +71,9 @@ class FlacDecoder(private val source: ByteSource) : TrackDecoder {
         codec = "FLAC", decoder = "Fidelis FLAC (pure Kotlin, RFC 9639)", version = VERSION,
         seek = SeekCapability.SAMPLE_EXACT, integrity = IntegrityCapability.MD5_AND_FRAME_CRC,
         sampleFormat = "signed integer at the stream's bit depth",
+        // Evidence: CorePipelineTest's golden SHA-256 tests run in CI on Linux (App: "Test, lint,
+        // build debug APK"; Audio tests) and on Windows (App: "Windows player" job).
+        crossPlatformDeterministic = true,
     )
     companion object { const val VERSION = "1.0" }
 

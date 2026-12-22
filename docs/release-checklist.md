@@ -17,4 +17,11 @@ summary. Hardware items are filled from `docs/hardware/`; they never come from C
 | 10 | DSP and loudness measurements | `DspMeasurementTest`, `LoudnessTest` (EBU Tech 3341/3342) | CI |
 | 11 | Authenticity calibration | `InspectorTest`: 0 Strong on the genuine corpus | CI |
 | 12 | Hardware results documented | `docs/hardware/*.yaml` and `docs/hardware-matrix.md` updated for this release | person |
+| 14 | Cross-platform determinism | Golden SHA-256 decode tests pass on Linux and Windows (App workflow, both jobs) | CI |
 | 13 | Licence audit | `scripts/licence-audit.sh` (no Mornye code; every dependency listed) | CI |
+
+## Notes
+- Processing (DSP) runs on the engine thread that also feeds the output; decoding runs ahead on
+  its own thread. A separate DSP thread was not added: processing cost is measured in every
+  report and the watchdog attributes underruns to it, and splitting would reorder the taps and
+  crossfade for no measured gain.

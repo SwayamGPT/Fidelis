@@ -213,6 +213,9 @@ jobs:
       - name: Desktop tests against the real DLL (simulated device)
         run: ./gradlew --no-daemon :desktop-app:test
 
+      - name: Golden PCM and decoder tests on Windows (cross-platform determinism)
+        run: ./gradlew --no-daemon :codec-flac:test :core-playback:test --tests "*CorePipelineTest*" --tests "*ChannelOrderTest*"
+
       - name: Package the MSI (DLL bundled)
         env:
           VERSION: ${{ needs.version.outputs.name }}
