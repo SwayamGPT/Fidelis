@@ -1,4 +1,14 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
 package com.fidelis.player.ui
+
+import androidx.compose.foundation.layout.height
+
+import androidx.compose.foundation.layout.Spacer
+
+import com.fidelis.player.ui.theme.fxCard
+
+import com.fidelis.player.ui.theme.Fx
 
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -67,19 +77,17 @@ fun SoundScreen(svc: PlayerService, ui: PlayerUiState, onBack: () -> Unit) {
         svc.setDsp(s.copy(enabled = true, preset = p))
         note = "Imported ${p.filters.size} filters" + if (problems.isNotEmpty()) " (${problems.size} line(s) not understood)" else ""
     }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onBack) { Text("‹ Back") }
-            Text("Sound · ${ui.dspDevice}", style = MaterialTheme.typography.titleMedium)
-        }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = Fx.t.spacing.page.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        PageHeader("Sound", onBack, subtitle = ui.dspDevice)
+        SoundCard {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Switch(s.enabled, { svc.setDsp(s.copy(enabled = it)) })
             Text(if (s.active) "DSP on: processed audio, not bit-perfect" else "DSP off: bit-perfect path",
-                color = if (s.active) Color(0xFFFFB300) else Color(0xFF4CAF50))
+                color = if (s.active) Fx.c.warning else Fx.c.success)
         }
         Text("Kept per output. 64-bit float processing; output is float32 through Android's mixer, which is why DSP turns bit-perfect mode off.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        androidx.compose.foundation.layout.FlowRow(verticalArrangement = Arrangement.spacedBy(4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             var menu by remember { mutableStateOf(false) }
             Box {
                 OutlinedButton(onClick = { menu = true }) { Text(s.preset?.name ?: "No EQ preset") }
@@ -96,7 +104,7 @@ fun SoundScreen(svc: PlayerService, ui: PlayerUiState, onBack: () -> Unit) {
             Text("Preamp %+.1f dB".format(Locale.ROOT, p.preampDb))
             Slider(p.preampDb.toFloat(), { v -> svc.setDsp(s.copy(preset = p.copy(preampDb = Math.round(v * 2) / 2.0))) }, valueRange = -24f..0f)
             if (boost > 0 && p.preampDb > -boost) Text("Filters boost up to %.1f dB: use %.1f dB or lower to avoid clipping.".format(Locale.ROOT, boost, -boost),
-                color = Color(0xFFFFB300), style = MaterialTheme.typography.bodySmall)
+                color = Fx.c.warning, style = MaterialTheme.typography.bodySmall)
             Column(Modifier.fillMaxWidth()) {
                 p.filters.forEachIndexed { i, f ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -117,10 +125,18 @@ fun SoundScreen(svc: PlayerService, ui: PlayerUiState, onBack: () -> Unit) {
                 }
             }
         }
-        DspStagesSection(svc, s)
-        ExclusiveSection(svc)
-        DirectUsbSection(svc, ui)
+        }
+        SoundCard { DspStagesSection(svc, s) }
+        SoundCard { ExclusiveSection(svc) }
+        SoundCard { DirectUsbSection(svc, ui) }
+        Spacer(Modifier.height(16.dp))
     }
+}
+
+/** A themed card grouping one section of the Sound page. */
+@Composable
+private fun SoundCard(content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
+    Column(Modifier.fillMaxWidth().fxCard(Fx.shape(18)).padding(Fx.t.spacing.card.dp), verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
 }
 
 /** The playback report: every transformation and check of what is playing, with its scope. */
@@ -138,7 +154,7 @@ fun PlaybackReportSection(svc: PlayerService) {
     Text("Playback report", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
     Text("What happens to the audio now playing, from the file to the output, and what each check proves.",
         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         OutlinedButton(onClick = { copy(false) }) { Text("Copy playback report") }
         TextButton(onClick = { copy(true) }) { Text("as JSON") }
     }
@@ -195,7 +211,7 @@ private fun DirectUsbSection(svc: PlayerService, ui: PlayerUiState) {
             !d.enabled -> "Off: Android's audio path"
             d.held -> "On: Fidelis is driving ${d.device ?: "the DAC"}"
             else -> "On: used when a track starts"
-        }, color = if (d.enabled) Color(0xFF4CAF50) else MaterialTheme.colorScheme.onSurface)
+        }, color = if (d.enabled) Fx.c.success else MaterialTheme.colorScheme.onSurface)
     }
     if (d.enabled) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -210,7 +226,7 @@ private fun DirectUsbSection(svc: PlayerService, ui: PlayerUiState) {
         }
         if (d.held && d.volumeDb != null) {
             Text((if (d.softwareVolume) "Software volume (DSP active): %.0f dB" else "DAC hardware volume: %.0f dB").format(Locale.ROOT, d.volumeDb),
-                style = MaterialTheme.typography.bodyMedium, color = if (d.softwareVolume) Color(0xFFFFB300) else MaterialTheme.colorScheme.onSurface)
+                style = MaterialTheme.typography.bodyMedium, color = if (d.softwareVolume) Fx.c.warning else MaterialTheme.colorScheme.onSurface)
             var v by remember(d.volumeDb) { mutableStateOf(d.volumeDb.toFloat()) }
             Slider(v, { v = it }, valueRange = d.floorDb.toFloat()..d.ceilingDb.toFloat(), onValueChangeFinished = { svc.setDirectVolume(v.toDouble()) })
             Text(if (d.softwareVolume) "This DAC has no volume Fidelis can control, so Fidelis scales the samples (with dither). Below 0 dB this is not bit-perfect."
@@ -239,14 +255,14 @@ private fun DirectUsbSection(svc: PlayerService, ui: PlayerUiState) {
                 style = MaterialTheme.typography.bodySmall)
         }
         d.note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        d.lastFailure?.let { Text("Last direct USB failure: $it (played through the mixer instead)", style = MaterialTheme.typography.bodySmall, color = Color(0xFFFFB300)) }
+        d.lastFailure?.let { Text("Last direct USB failure: $it (played through the mixer instead)", style = MaterialTheme.typography.bodySmall, color = Fx.c.warning) }
     }
     if (advanced) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Checkbox(redact, { redact = it })
             Text("Hide serial number and USB path", style = MaterialTheme.typography.bodySmall)
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             OutlinedButton(onClick = { run(false) { usb.report(redact) } }, enabled = !busy) { Text("Copy USB DAC report") }
             OutlinedButton(onClick = { run(true) { usb.probe(redact) } }, enabled = !busy) { Text("Test direct USB") }
         }
@@ -255,7 +271,7 @@ private fun DirectUsbSection(svc: PlayerService, ui: PlayerUiState) {
     result?.let {
         val head = it.lineSequence().firstOrNull { l -> l.startsWith("Direct USB probe:") } ?: it.lineSequence().first()
         Text(if (it.startsWith("Fidelis USB DAC report")) "$head · copied to the clipboard" else head, style = MaterialTheme.typography.bodySmall,
-            color = if ("FAILED" in head) Color(0xFFFFB300) else if ("PASSED" in head) Color(0xFF4CAF50) else MaterialTheme.colorScheme.onSurface)
+            color = if ("FAILED" in head) Fx.c.warning else if ("PASSED" in head) Fx.c.success else MaterialTheme.colorScheme.onSurface)
     }
 }
 
@@ -266,7 +282,7 @@ fun SignalPathView(stages: List<SignalStage>) {
         stages.forEach { st ->
             Row {
                 Text(st.name, Modifier.width(96.dp), fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodySmall,
-                    color = when (st.ok) { true -> Color(0xFF4CAF50); false -> MaterialTheme.colorScheme.error; null -> MaterialTheme.colorScheme.onSurfaceVariant })
+                    color = when (st.ok) { true -> Fx.c.success; false -> MaterialTheme.colorScheme.error; null -> MaterialTheme.colorScheme.onSurfaceVariant })
                 Text(st.detail, style = MaterialTheme.typography.bodySmall)
             }
         }
@@ -286,7 +302,7 @@ private fun ExclusiveSection(svc: PlayerService) {
         Switch(on, { svc.exclusiveEnabled = it; on = it })
         Text(if (on) "On" else "Off")
     }
-    svc.exclusiveNote?.let { Text("Last result: $it", style = MaterialTheme.typography.bodySmall, color = Color(0xFFFFB300)) }
+    svc.exclusiveNote?.let { Text("Last result: $it", style = MaterialTheme.typography.bodySmall, color = Fx.c.warning) }
 }
 
 /** Resampling quality and the optional processing stages (each marks the output as processed). */

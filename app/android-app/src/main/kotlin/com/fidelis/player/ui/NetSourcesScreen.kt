@@ -51,12 +51,10 @@ fun NetSourcesScreen(sources: SourceManager, onBack: () -> Unit, onPlay: (List<Q
     BackHandler(enabled = adding || current != null) {
         when { adding -> adding = false; path.value.isNotEmpty() -> path.value = path.value.dropLast(1); else -> current = null }
     }
-    Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = {
-                when { adding -> adding = false; path.value.isNotEmpty() -> path.value = path.value.dropLast(1); current != null -> current = null; else -> onBack() }
-            }) { Text("‹ Back") }
-            Text(current?.name ?: "Network sources", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f), maxLines = 1)
+    Column(Modifier.fillMaxSize().padding(horizontal = Fx.t.spacing.page.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        PageHeader(current?.name ?: "Network sources", {
+            when { adding -> adding = false; path.value.isNotEmpty() -> path.value = path.value.dropLast(1); current != null -> current = null; else -> onBack() }
+        }, subtitle = if (current == null) "Subsonic, WebDAV, SMB" else path.value.joinToString(" / ") { it.name }.ifBlank { null }) {
             if (current == null && !adding) TextButton(onClick = { adding = true }) { Text("Add") }
         }
         val c = current

@@ -1,7 +1,6 @@
 @file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 package com.fidelis.player.ui
 
-import androidx.compose.material3.SegmentedButton
 import androidx.compose.animation.core.animateFloat
 
 import com.fidelis.player.ui.theme.fxCard
@@ -84,7 +83,7 @@ class LibraryActions(
 private fun AddToPlaylistDialog(tracks: List<AllTracks>, collections: com.fidelis.library.Collections, onClose: () -> Unit) {
     val lists = remember { collections.playlists() }
     var name by remember { mutableStateOf("") }
-    androidx.compose.material3.AlertDialog(onDismissRequest = onClose, containerColor = Fx.c.surfaceRaised,
+    androidx.compose.material3.AlertDialog(onDismissRequest = onClose, containerColor = Fx.c.surfaceOverlay,
         title = { Text("Add to playlist") },
         text = {
             Column {
@@ -101,7 +100,7 @@ private fun AddToPlaylistDialog(tracks: List<AllTracks>, collections: com.fideli
 private fun TracksMenu(open: Boolean, onDismiss: () -> Unit, what: String, tracks: List<AllTracks>, actions: LibraryActions) {
     var confirm by remember { mutableStateOf(false) }
     var toPlaylist by remember { mutableStateOf(false) }
-    DropdownMenu(open, onDismiss, containerColor = Fx.c.surfaceRaised) {
+    DropdownMenu(open, onDismiss, containerColor = Fx.c.surfaceOverlay) {
         DropdownMenuItem({ Text("Play next") }, { onDismiss(); actions.playNext(tracks) })
         DropdownMenuItem({ Text("Add to queue") }, { onDismiss(); actions.addToQueue(tracks) })
         if (actions.collections != null) DropdownMenuItem({ Text("Add to playlist…") }, { onDismiss(); toPlaylist = true })
@@ -109,7 +108,7 @@ private fun TracksMenu(open: Boolean, onDismiss: () -> Unit, what: String, track
         DropdownMenuItem({ Text("Delete from device…", color = Fx.c.error) }, { onDismiss(); confirm = true })
     }
     if (toPlaylist) actions.collections?.let { AddToPlaylistDialog(tracks, it) { toPlaylist = false } }
-    if (confirm) androidx.compose.material3.AlertDialog(onDismissRequest = { confirm = false }, containerColor = Fx.c.surfaceRaised,
+    if (confirm) androidx.compose.material3.AlertDialog(onDismissRequest = { confirm = false }, containerColor = Fx.c.surfaceOverlay,
         title = { Text("Delete $what?") },
         text = { Text("${tracks.size} file${if (tracks.size == 1) "" else "s"} will be removed from this phone. This cannot be undone.") },
         confirmButton = { TextButton(onClick = { confirm = false; actions.delete(tracks) }) { Text("Delete", color = Fx.c.error) } },
@@ -157,12 +156,7 @@ fun LibraryScreen(library: LibrarySnapshot?, denied: Boolean, onRescan: () -> Un
             }
             val page = Fx.t.spacing.page.dp
             // One header layout everywhere: sections, then the filter field, then (per section) sort.
-            if (artist == null) androidx.compose.material3.SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = page, vertical = 4.dp)) {
-                LibTab.entries.forEachIndexed { i, t ->
-                    SegmentedButton(tab == t, { tab = t }, androidx.compose.material3.SegmentedButtonDefaults.itemShape(i, LibTab.entries.size),
-                        icon = {}) { Text(t.label, maxLines = 1, style = MaterialTheme.typography.labelLarge) }
-                }
-            }
+            if (artist == null) PillTabs(LibTab.entries, tab, { it.label }, Modifier.fillMaxWidth().padding(horizontal = page, vertical = 4.dp)) { tab = it }
             if (filtering) OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = page, vertical = 4.dp), singleLine = true,
                 placeholder = { Text("Filter albums, artists, tracks") }, shape = Fx.shape(14))
             val q = query.trim().lowercase()

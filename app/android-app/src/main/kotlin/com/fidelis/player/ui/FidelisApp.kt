@@ -1,5 +1,7 @@
 package com.fidelis.player.ui
 
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+
 import com.fidelis.player.ui.theme.ThemeState
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
@@ -64,7 +66,7 @@ import com.fidelis.player.ui.theme.fxCard
 import com.fidelis.playback.PlayState
 import kotlinx.coroutines.delay
 
-enum class Dest(val label: String) { NOW("Now Playing"), LIBRARY("Library"), SEARCH("Search"), DOWNLOADS("Downloads") }
+enum class Dest(val label: String, val short: String = label) { NOW("Now Playing", "Playing"), LIBRARY("Library"), SEARCH("Search"), DOWNLOADS("Downloads") }
 enum class Overlay { SOUND, HUB, SPOTIFY, SOURCES, SETTINGS }
 
 /**
@@ -156,7 +158,7 @@ fun FidelisApp(service: PlayerService?, library: LibrarySnapshot?, permissionDen
                 text = { Text("${q.hit.album} is ${mb(q.bytes)}. You're on mobile data. Fidelis can download it now, or queue it and start when you're back on Wi-Fi.") },
                 confirmButton = { Button(onClick = { AcquireController.answer(true) }) { Text("Download on mobile data") } },
                 dismissButton = { TextButton(onClick = { AcquireController.answer(false) }) { Text("Wait for Wi-Fi") } },
-                containerColor = Fx.c.surface,
+                containerColor = Fx.c.surfaceOverlay,
             )
         }
     }
@@ -167,7 +169,7 @@ private fun Banner(text: String) {
     LaunchedEffect(text) { delay(3500); AcquireController.dismissMessage() }
     Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.BottomCenter) {
         Text(text, color = Fx.c.onSurface, style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.fxCard(Fx.shape(12), high = true).clickable { AcquireController.dismissMessage() }.padding(16.dp, 12.dp))
+            modifier = Modifier.fxCard(Fx.shape(12), overlay = true).clickable { AcquireController.dismissMessage() }.padding(16.dp, 12.dp))
     }
 }
 
@@ -203,7 +205,8 @@ private fun BottomBar(dest: Dest, active: Int, onSelect: (Dest) -> Unit) {
             NavigationBarItem(
                 selected = dest == d, onClick = { onSelect(d) },
                 icon = { DestIcon(d, active) },
-                label = { Text(d.label, style = MaterialTheme.typography.labelMedium, maxLines = 1) },
+                // Short labels that fit four items in the floating bar too (full name for accessibility).
+                label = { Text(d.short, style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false) },
                 colors = NavigationBarItemDefaults.colors(
                     selectedIconColor = MaterialTheme.colorScheme.primary, selectedTextColor = MaterialTheme.colorScheme.primary,
                     indicatorColor = MaterialTheme.colorScheme.primaryContainer, unselectedIconColor = Fx.c.textSecondary, unselectedTextColor = Fx.c.textSecondary,
@@ -324,5 +327,18 @@ object BatteryExemption {
     fun request(ctx: android.content.Context) {
         runCatching { ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, android.net.Uri.parse("package:${ctx.packageName}")).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
             .onFailure { ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+    }
+}
+
+/** Header for pages opened over the main tabs: a back arrow, the title (and a subtitle), actions on the right. */
+@Composable
+fun PageHeader(title: String, onBack: () -> Unit, subtitle: String? = null, actions: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {}) {
+    androidx.compose.foundation.layout.Row(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Fx.c.onSurface) }
+        Column(Modifier.weight(1f).padding(start = 4.dp)) {
+            Text(title, style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            subtitle?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Fx.c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        }
+        actions()
     }
 }

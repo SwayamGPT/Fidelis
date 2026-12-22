@@ -164,7 +164,7 @@ object Fx {
 
 /** A card in the current style: flat, outlined, frosted, soft-extruded or hard-shadowed. */
 @Composable
-fun Modifier.fxCard(shape: Shape = Fx.shape(16), high: Boolean = false): Modifier {
+fun Modifier.fxCard(shape: Shape = Fx.shape(16), high: Boolean = false, overlay: Boolean = false): Modifier {
     val t = Fx.t; val c = Fx.c
     var m = this
     when (t.elevation) {
@@ -172,7 +172,8 @@ fun Modifier.fxCard(shape: Shape = Fx.shape(16), high: Boolean = false): Modifie
         Elevation.HARD -> { val ink = c.onSurface; m = m.drawBehind { drawRect(ink, topLeft = Offset(4.dp.toPx(), 4.dp.toPx()), size = size) } }
         else -> {}
     }
-    m = m.background(if (high) c.surfaceRaised else c.surface, shape)
+    // overlay: floating over arbitrary content (toasts, tooltips): always opaque, so it stays readable.
+    m = m.background(when { overlay -> c.surfaceOverlay; high -> c.surfaceRaised; else -> c.surface }, shape)
     if (t.elevation == Elevation.SOFT) m = m.border(1.dp, Brush.linearGradient(listOf(Color.White.copy(alpha = if (t.dark) 0.06f else 0.8f), Color.Transparent)), shape)
     else if (t.border.width > 0f) m = m.border(t.border.width.dp, Color(t.border.color), shape)
     return m

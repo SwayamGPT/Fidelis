@@ -44,7 +44,7 @@ fun NetworkPage(app: DesktopApp) {
     var adding by remember { mutableStateOf(false) }
     var current by remember { mutableStateOf<SourceConfig?>(null) }
     var path by remember { mutableStateOf(listOf<RemoteEntry>()) }
-    Column(Modifier.fillMaxSize().padding(28.dp).widthIn(max = 900.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.fillMaxSize().padding(Fx.t.spacing.page.dp).widthIn(max = 900.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         PageTitle(current?.name ?: "Network sources", if (current == null) "Subsonic, WebDAV and SMB. Fidelis fetches the original file and verifies it like a local one." else path.joinToString(" / ") { it.name }) {
             Row {
                 if (adding || current != null) TextButton(onClick = { when { adding -> adding = false; path.isNotEmpty() -> path = path.dropLast(1); else -> current = null } }) { Text("‹ Back") }

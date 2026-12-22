@@ -191,7 +191,7 @@ private fun RailItem(p: Page, selected: Boolean, active: Int, onClick: () -> Uni
     val ms = com.fidelis.design.Transitions.selection(ThemeState.prefs.reduceMotion)
     val bar by androidx.compose.animation.core.animateDpAsState(if (selected) 18.dp else 0.dp, androidx.compose.animation.core.tween(ms), label = "rail")
     androidx.compose.foundation.TooltipArea(tooltip = {
-        Text(p.label, Modifier.fxCard(Fx.shape(6), high = true).padding(8.dp, 4.dp), style = MaterialTheme.typography.bodySmall)
+        Text(p.label, Modifier.fxCard(Fx.shape(6), overlay = true).padding(8.dp, 4.dp), style = MaterialTheme.typography.bodySmall)
     }, delayMillis = 500) {
         Row(Modifier.width(96.dp).padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.width(3.dp).height(bar).background(accent, Fx.pill))
@@ -217,13 +217,14 @@ private fun Banner(text: String) {
 private fun Toast(text: String, onDismiss: () -> Unit) {
     LaunchedEffect(text) { delay(3500); onDismiss() }
     Box(Modifier.fillMaxSize().padding(20.dp), contentAlignment = Alignment.BottomCenter) {
-        Text(text, Modifier.fxCard(Fx.shape(12), high = true).clickable(onClick = onDismiss).padding(16.dp, 10.dp), color = Fx.c.onSurface)
+        Text(text, Modifier.fxCard(Fx.shape(12), overlay = true).clickable(onClick = onDismiss).padding(16.dp, 10.dp), color = Fx.c.onSurface)
     }
 }
 
 @Composable
-fun PageTitle(title: String, subtitle: String? = null, trailing: @Composable () -> Unit = {}) {
-    Row(Modifier.fillMaxWidth().padding(28.dp, 24.dp, 20.dp, 12.dp), verticalAlignment = Alignment.CenterVertically) {
+fun PageTitle(title: String, subtitle: String? = null, inset: Boolean = true, trailing: @Composable () -> Unit = {}) {
+    // inset = false when the page already pads its content (the title then lines up with it).
+    Row(Modifier.fillMaxWidth().padding(if (inset) Fx.t.spacing.page.dp else 0.dp, 24.dp, if (inset) 20.dp else 0.dp, 12.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.headlineMedium)
             subtitle?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Fx.c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis) }
@@ -265,7 +266,7 @@ private fun NowPlayingPage(app: DesktopApp, ui: PlayerUi, cover: Cover?, onBrows
         val large = Fx.t.effects.largeArtwork
         BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
           val wide = maxWidth >= 1000.dp
-          val pad = if (wide) 48.dp else 28.dp
+          val pad = if (wide) 48.dp else Fx.t.spacing.page.dp
           val artMax = if (large) 640.dp else 560.dp
           val art = @Composable { m: Modifier ->
               Box(m.aspectRatio(1f).shadow(28.dp, Fx.shape(20), ambientColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f), spotColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f))) {
@@ -357,7 +358,7 @@ private fun QueueAndTimer(p: com.fidelis.desktop.player.DesktopPlayer, ui: Playe
                 Icon(FIcons.Timer, null, tint = if (ui.sleepAt != null || ui.sleepAtTrackEnd) accent else Fx.c.textSecondary, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(6.dp))
                 Text(ui.sleepAt?.let { "Sleep in ${((it - System.currentTimeMillis()) / 60_000).coerceAtLeast(0) + 1} min" } ?: if (ui.sleepAtTrackEnd) "Sleep after this track" else "Sleep timer")
             }
-            DropdownMenu(sleep, { sleep = false }, containerColor = Fx.c.surfaceRaised) {
+            DropdownMenu(sleep, { sleep = false }, containerColor = Fx.c.surfaceOverlay) {
                 listOf(15, 30, 45, 60, 90).forEach { m -> DropdownMenuItem(text = { Text("$m minutes") }, onClick = { sleep = false; p.setSleepTimer(m) }) }
                 DropdownMenuItem(text = { Text("End of this track") }, onClick = { sleep = false; p.setSleepTimer(null, endOfTrack = true) })
                 if (ui.sleepAt != null || ui.sleepAtTrackEnd) DropdownMenuItem(text = { Text("Cancel timer") }, onClick = { sleep = false; p.setSleepTimer(null) })
@@ -468,7 +469,7 @@ private fun LibraryPage(app: DesktopApp, st: AppState, ui: PlayerUi) {
                 LibraryActions(app, st, ui)
             }
         }
-        OutlinedTextField(filter, { filter = it }, Modifier.padding(horizontal = 28.dp).widthIn(max = 420.dp).fillMaxWidth(), singleLine = true,
+        OutlinedTextField(filter, { filter = it }, Modifier.padding(horizontal = Fx.t.spacing.page.dp).widthIn(max = 420.dp).fillMaxWidth(), singleLine = true,
             placeholder = { Text("Filter albums and artists") }, leadingIcon = { Icon(Icons.Default.Search, null, tint = Fx.c.textSecondary) }, shape = Fx.shape(14))
         val q = filter.trim().lowercase()
         var sort by remember { mutableStateOf("Artist") }
@@ -480,12 +481,12 @@ private fun LibraryPage(app: DesktopApp, st: AppState, ui: PlayerUi) {
                 else -> l
             } }
         }
-        Row(Modifier.padding(horizontal = 28.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.padding(horizontal = Fx.t.spacing.page.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Sort", color = Fx.c.textTertiary, style = MaterialTheme.typography.labelMedium)
             listOf("Artist", "Title", "Year", "Quality").forEach { o -> TextButton(onClick = { sort = o }) { Text(o, color = if (o == sort) MaterialTheme.colorScheme.primary else Fx.c.textSecondary) } }
         }
-        if (shown.isEmpty()) Text(if (st.albums.isEmpty()) "No music yet: open a folder, start the hub, or find albums in Search." else "Nothing matches.", color = Fx.c.textSecondary, modifier = Modifier.padding(28.dp))
-        LazyVerticalGrid(GridCells.Adaptive(180.dp), Modifier.fillMaxSize(), contentPadding = PaddingValues(28.dp, 16.dp),
+        if (shown.isEmpty()) Text(if (st.albums.isEmpty()) "No music yet: open a folder, start the hub, or find albums in Search." else "Nothing matches.", color = Fx.c.textSecondary, modifier = Modifier.padding(Fx.t.spacing.page.dp))
+        LazyVerticalGrid(GridCells.Adaptive(180.dp), Modifier.fillMaxSize(), contentPadding = PaddingValues(Fx.t.spacing.page.dp, 16.dp),
             horizontalArrangement = Arrangement.spacedBy(20.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) {
             items(shown, key = { it.key }) { a ->
                 Column(Modifier.clickable { open = a.key }) {
@@ -511,7 +512,7 @@ private fun LibraryActions(app: DesktopApp, st: AppState, ui: PlayerUi) {
         }) { Text("Open folder…") }
         Box {
             OutlinedButton(onClick = { menu = true }, enabled = st.devices.isNotEmpty(), shape = Fx.pill) { Text(ui.deviceName ?: "Output device", maxLines = 1) }
-            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, containerColor = Fx.c.surfaceRaised) {
+            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, containerColor = Fx.c.surfaceOverlay) {
                 st.devices.forEach { d -> DropdownMenuItem(text = { Text(d.name + if (d.isDefault) "  (default)" else "") }, onClick = { menu = false; app.selectDevice(d) }) }
             }
         }
@@ -525,7 +526,7 @@ private fun AlbumPage(app: DesktopApp, album: DesktopAlbum, ui: PlayerUi, onBack
     addOne?.let { t -> AddToPlaylistDialog(app, listOf(t)) { addOne = null } }
     Column(Modifier.fillMaxSize()) {
         IconButton(onClick = onBack, Modifier.padding(12.dp)) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Fx.c.onSurface) }
-        Row(Modifier.padding(horizontal = 28.dp), verticalAlignment = Alignment.Bottom) {
+        Row(Modifier.padding(horizontal = Fx.t.spacing.page.dp), verticalAlignment = Alignment.Bottom) {
             val first = album.tracks.firstOrNull()
             Artwork(first?.key, album.title, Fx.shape(16), Modifier.size(220.dp), open = first?.open)
             Spacer(Modifier.width(28.dp))
@@ -553,7 +554,7 @@ private fun AlbumPage(app: DesktopApp, album: DesktopAlbum, ui: PlayerUi, onBack
                     TextButton(onClick = { confirm = true }) { Icon(FIcons.Delete, null, tint = Fx.c.error, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(4.dp)); Text("Delete album", color = Fx.c.error) }
                 }
                 note?.let { Text(it, color = Fx.c.textSecondary, style = MaterialTheme.typography.bodySmall) }
-                if (confirm) AlertDialog(onDismissRequest = { confirm = false }, containerColor = Fx.c.surfaceRaised,
+                if (confirm) AlertDialog(onDismissRequest = { confirm = false }, containerColor = Fx.c.surfaceOverlay,
                     title = { Text("Delete “${album.title}”?") },
                     text = { Text("${album.tracks.size} files will be moved to the Recycle Bin.") },
                     confirmButton = { TextButton(onClick = { confirm = false; note = app.deleteTracks(album.tracks); onBack() }) { Text("Delete", color = Fx.c.error) } },
@@ -576,7 +577,7 @@ private fun AlbumPage(app: DesktopApp, album: DesktopAlbum, ui: PlayerUi, onBack
                     var menu by remember { mutableStateOf(false) }
                     Box {
                         IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "More", tint = Fx.c.textTertiary) }
-                        DropdownMenu(menu, { menu = false }, containerColor = Fx.c.surfaceRaised) {
+                        DropdownMenu(menu, { menu = false }, containerColor = Fx.c.surfaceOverlay) {
                             DropdownMenuItem(text = { Text("Play next") }, onClick = { menu = false; app.player?.playNext(listOf(t)) })
                             DropdownMenuItem(text = { Text("Add to queue") }, onClick = { menu = false; app.player?.addToQueue(listOf(t)) })
                             DropdownMenuItem(text = { Text("Add to playlist…") }, onClick = { menu = false; addOne = t })

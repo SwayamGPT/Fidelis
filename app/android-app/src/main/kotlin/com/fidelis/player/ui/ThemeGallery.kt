@@ -17,9 +17,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -60,13 +57,7 @@ fun AppearanceSettings() {
     val dark = ThemeState.dark
     fun set(f: (com.fidelis.design.ThemePrefs) -> com.fidelis.design.ThemePrefs) = ThemeSettings.save(ctx, f(ThemeState.prefs))
 
-    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-        ThemeMode.entries.forEachIndexed { i, m ->
-            SegmentedButton(p.mode == m, { set { it.copy(mode = m) } }, SegmentedButtonDefaults.itemShape(i, ThemeMode.entries.size)) {
-                Text(if (m == ThemeMode.SYSTEM) "System" else m.label, maxLines = 1)
-            }
-        }
-    }
+    PillTabs(ThemeMode.entries, p.mode, { if (it == ThemeMode.SYSTEM) "System" else it.label }, Modifier.fillMaxWidth()) { m -> set { it.copy(mode = m) } }
     Spacer(Modifier.height(4.dp))
     val styles = ThemeStyle.forPlatform(Platform.ANDROID)
     styles.chunked(2).forEach { row ->
@@ -80,13 +71,7 @@ fun AppearanceSettings() {
     Text(p.style.blurb, style = MaterialTheme.typography.bodySmall, color = Fx.c.textSecondary)
 
     Text("Accent colour", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
-    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-        AccentMode.entries.forEachIndexed { i, m ->
-            SegmentedButton(p.accentMode == m, { set { it.copy(accentMode = m) } }, SegmentedButtonDefaults.itemShape(i, AccentMode.entries.size)) {
-                Text(when (m) { AccentMode.AUTOMATIC -> "Album art"; AccentMode.THEME -> "Theme"; AccentMode.CUSTOM -> "Custom" }, maxLines = 1)
-            }
-        }
-    }
+    PillTabs(AccentMode.entries, p.accentMode, { when (it) { AccentMode.AUTOMATIC -> "Album art"; AccentMode.THEME -> "Theme"; AccentMode.CUSTOM -> "Custom" } }, Modifier.fillMaxWidth()) { m -> set { it.copy(accentMode = m) } }
     if (p.accentMode == AccentMode.CUSTOM) AccentPicker(p.customAccent) { c -> set { it.copy(customAccent = c) } }
     if (ThemeState.tokens.accentAdjusted && p.accentMode != AccentMode.AUTOMATIC)
         Text("Adjusted slightly so text and controls stay readable in this theme.", style = MaterialTheme.typography.bodySmall, color = Fx.c.textSecondary)

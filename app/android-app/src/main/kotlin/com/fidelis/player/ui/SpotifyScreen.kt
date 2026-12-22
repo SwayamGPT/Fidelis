@@ -75,10 +75,8 @@ private fun openLink(): (String) -> Unit {
 fun SpotifyScreen(spotify: AndroidSpotify, onBack: () -> Unit) {
     val ui by spotify.ui.collectAsState()
     val open = openLink()
-    Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onBack) { Text("‹ Library") }
-            Text("Spotify", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+    Column(Modifier.fillMaxSize().padding(horizontal = Fx.t.spacing.page.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        PageHeader("Spotify", onBack, subtitle = "Optional · controls the Spotify app") {
             if (ui.loggedIn) TextButton(onClick = { spotify.logout() }) { Text("Disconnect") }
         }
         ui.message?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }

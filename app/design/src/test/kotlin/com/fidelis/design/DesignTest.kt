@@ -154,6 +154,29 @@ class DesignBoundaryTest {
         assertTrue(hits.joinToString(), hits.isEmpty())
     }
 
+    private fun screenSources() = listOf(File("../android-app/src/main/kotlin"), File("../desktop-app/src/main/kotlin")).flatMap { d ->
+        d.walk().filter { it.extension == "kt" && !it.path.contains("/theme/") }.toList()
+    }
+
+    @Test fun menusDialogsAndSheetsAreOpaque() {
+        // A translucent surface (Glass, Vibrant) under a menu or dialog lets the page show through its text.
+        val call = Regex("""(AlertDialog|DropdownMenu|ModalBottomSheet)\(""")
+        val bad = Regex("""containerColor = Fx\.c\.(surface|surfaceRaised)\b""")
+        val hits = screenSources().flatMap { f ->
+            val lines = f.readLines()
+            lines.indices.filter { i -> call.containsMatchIn(lines[i]) && (i..minOf(i + 8, lines.lastIndex)).any { bad.containsMatchIn(lines[it]) } }.map { "${f.name}:${it + 1}" }
+        }
+        assertTrue(hits.joinToString(), hits.isEmpty())
+    }
+
+    @Test fun screensUseTokensNotLiterals() {
+        // Colours and corner radii come from the theme, so every style (square Brutalist, light modes) applies.
+        val hits = screenSources().flatMap { f ->
+            f.readLines().mapIndexedNotNull { i, l -> if (Regex("""Color\(0x[0-9A-Fa-f]{8}\)|RoundedCornerShape\(""").containsMatchIn(l)) "${f.name}:${i + 1}" else null }
+        }
+        assertTrue(hits.joinToString(), hits.isEmpty())
+    }
+
     @Test fun themeRenderersDoNotTouchPlayback() {
         val renderers = listOf(
             File("../android-app/src/main/kotlin/com/fidelis/player/ui/theme"),

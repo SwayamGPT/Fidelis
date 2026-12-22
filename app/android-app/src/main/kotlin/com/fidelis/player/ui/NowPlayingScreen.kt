@@ -96,7 +96,7 @@ fun NowPlayingScreen(
                 var menu by remember { mutableStateOf(false) }
                 Box {
                     IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "More", tint = Fx.c.textSecondary) }
-                    DropdownMenu(menu, { menu = false }, containerColor = Fx.c.surfaceRaised) {
+                    DropdownMenu(menu, { menu = false }, containerColor = Fx.c.surfaceOverlay) {
                         DropdownMenuItem({ Text("Sound & EQ") }, { menu = false; onOverlay(Overlay.SOUND) })
                         DropdownMenuItem({ Text("Hub (optional)") }, { menu = false; onOverlay(Overlay.HUB) })
                         DropdownMenuItem({ Text("Network sources") }, { menu = false; onOverlay(Overlay.SOURCES) })
@@ -215,7 +215,7 @@ private fun PlayerDetails(svc: PlayerService, ui: PlayerUiState, title: String, 
             IconButton(onClick = { queueOpen = true }) { Icon(FIcons.Queue, "Queue", tint = Fx.c.textSecondary) }
             Box {
                 IconButton(onClick = { sleepOpen = true }) { Icon(FIcons.Timer, "Sleep timer", tint = if (ui.sleepAt != null || ui.sleepAtTrackEnd) accent else Fx.c.textSecondary) }
-                DropdownMenu(sleepOpen, { sleepOpen = false }, containerColor = Fx.c.surfaceRaised) {
+                DropdownMenu(sleepOpen, { sleepOpen = false }, containerColor = Fx.c.surfaceOverlay) {
                     listOf(15, 30, 45, 60, 90).forEach { m -> DropdownMenuItem({ Text("$m minutes") }, { sleepOpen = false; svc.setSleepTimer(m) }) }
                     DropdownMenuItem({ Text("End of this track") }, { sleepOpen = false; svc.setSleepTimer(null, endOfTrack = true) })
                     if (ui.sleepAt != null || ui.sleepAtTrackEnd) DropdownMenuItem({ Text("Cancel timer") }, { sleepOpen = false; svc.setSleepTimer(null) })
@@ -361,7 +361,7 @@ private fun InspectDialog(item: com.fidelis.playback.QueueItem, onClose: () -> U
         }
     }
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
-    AlertDialog(onDismissRequest = onClose, containerColor = Fx.c.surfaceRaised,
+    AlertDialog(onDismissRequest = onClose, containerColor = Fx.c.surfaceOverlay,
         confirmButton = { TextButton(onClick = onClose) { Text("Close") } },
         dismissButton = { report?.let { r -> TextButton(onClick = { clipboard.setText(androidx.compose.ui.text.AnnotatedString(r.toText())) }) { Text("Copy") } } },
         title = { Text("Inspect: ${item.title}") },
@@ -411,7 +411,7 @@ private fun CastDialog(svc: PlayerService, onClose: () -> Unit) {
     var status by remember { mutableStateOf<String?>(null) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     LaunchedEffect(Unit) { found = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { svc.discoverRenderers() }.getOrDefault(emptyList()) } }
-    AlertDialog(onDismissRequest = onClose, containerColor = Fx.c.surfaceRaised,
+    AlertDialog(onDismissRequest = onClose, containerColor = Fx.c.surfaceOverlay,
         confirmButton = { TextButton(onClick = onClose) { Text("Close") } },
         title = { Text("Cast to a streamer") },
         text = {
@@ -464,7 +464,7 @@ private fun CastPanel(svc: PlayerService, st: com.fidelis.cast.CastState) {
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 private fun QueueSheet(svc: PlayerService, ui: PlayerUiState, onClose: () -> Unit) {
-    androidx.compose.material3.ModalBottomSheet(onDismissRequest = onClose, containerColor = Fx.c.surfaceRaised) {
+    androidx.compose.material3.ModalBottomSheet(onDismissRequest = onClose, containerColor = Fx.c.surfaceOverlay) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Queue · ${ui.queue.size} tracks", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
             TextButton(onClick = svc::toggleShuffle) { Text(if (ui.shuffle) "Shuffle: on" else "Shuffle: off", color = if (ui.shuffle) MaterialTheme.colorScheme.primary else Fx.c.textSecondary) }

@@ -52,7 +52,7 @@ fun DspPane(app: DesktopApp, ui: PlayerUi, modifier: Modifier) {
     val s = ui.dsp
     fun set(n: DspSettings) { player?.setDsp(n) }
     Column(modifier.verticalScroll(rememberScrollState()).padding(horizontal = Fx.t.spacing.page.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        PageTitle("Sound", ui.deviceName ?: "No output device")
+        PageTitle("Sound", ui.deviceName ?: "No output device", inset = false)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Switch(checked = s.enabled, onCheckedChange = { set(s.copy(enabled = it)) }, enabled = player != null && ui.deviceId != null)
             Text(if (s.active) "DSP on: output is processed (EQ/resampling) and is not bit-perfect"
@@ -148,7 +148,7 @@ fun SignalPathView(stages: List<SignalStage>) {
         stages.forEach { st ->
             Row {
                 Text(st.name, Modifier.width(110.dp), fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodySmall,
-                    color = when (st.ok) { true -> Fx.c.success; false -> MaterialTheme.colorScheme.error; null -> Color.Gray })
+                    color = when (st.ok) { true -> Fx.c.success; false -> MaterialTheme.colorScheme.error; null -> Fx.c.textSecondary })
                 Text(st.detail, style = MaterialTheme.typography.bodySmall)
             }
         }

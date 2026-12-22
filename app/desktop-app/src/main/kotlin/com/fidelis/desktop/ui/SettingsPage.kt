@@ -26,9 +26,6 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -112,11 +109,7 @@ fun AppearanceSettings() {
     fun set(f: (ThemePrefs) -> ThemePrefs) = ThemeState.save(f(ThemeState.prefs))
     Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
         Column(Modifier.weight(1.6f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                ThemeMode.entries.forEachIndexed { i, m ->
-                    SegmentedButton(p.mode == m, { set { it.copy(mode = m) } }, SegmentedButtonDefaults.itemShape(i, ThemeMode.entries.size)) { Text(m.label, maxLines = 1) }
-                }
-            }
+            PillTabs(ThemeMode.entries, p.mode, { it.label }, Modifier.fillMaxWidth()) { m -> set { it.copy(mode = m) } }
             ThemeStyle.forPlatform(Platform.WINDOWS).chunked(4).forEach { row ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     row.forEach { s -> PreviewTile(ThemeState.preview(s, dark), s.label, p.style == s, Modifier.weight(1f)) { set { it.copy(style = s) } } }
@@ -130,13 +123,7 @@ fun AppearanceSettings() {
         }
     }
     SettingRow("Accent colour", if (ThemeState.tokens.accentAdjusted && p.accentMode != AccentMode.AUTOMATIC) "Adjusted slightly so text and controls stay readable in this theme." else null) {
-        SingleChoiceSegmentedButtonRow {
-            AccentMode.entries.forEachIndexed { i, m ->
-                SegmentedButton(p.accentMode == m, { set { it.copy(accentMode = m) } }, SegmentedButtonDefaults.itemShape(i, AccentMode.entries.size)) {
-                    Text(when (m) { AccentMode.AUTOMATIC -> "Album art"; AccentMode.THEME -> if (p.style == ThemeStyle.FLUENT) "Windows" else "Theme"; AccentMode.CUSTOM -> "Custom" }, maxLines = 1)
-                }
-            }
-        }
+        PillTabs(AccentMode.entries, p.accentMode, { when (it) { AccentMode.AUTOMATIC -> "Album art"; AccentMode.THEME -> if (p.style == ThemeStyle.FLUENT) "Windows" else "Theme"; AccentMode.CUSTOM -> "Custom" } }, fill = false) { m -> set { it.copy(accentMode = m) } }
     }
     if (p.accentMode == AccentMode.CUSTOM) AccentPicker(p.customAccent) { c -> set { it.copy(customAccent = c) } }
     SettingRow("Reduce motion", "Theme and colour changes apply instantly.") { Switch(p.reduceMotion, { v -> set { it.copy(reduceMotion = v) } }) }

@@ -1,5 +1,7 @@
 package com.fidelis.player.ui
 
+import com.fidelis.player.ui.theme.Fx
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -44,10 +46,9 @@ fun HubScreen(repo: HubRepository, onBack: () -> Unit, onPlay: (List<QueueItem>,
     BackHandler(enabled = album != null) { album = null }
     BackHandler(enabled = acquire) { acquire = false }
     LaunchedEffect(ui.paired?.deviceId) { if (ui.paired != null) repo.syncNow() }
-    Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = { if (album != null) album = null else if (acquire) acquire = false else onBack() }) { Text(if (album != null || acquire) "‹ Hub" else "‹ Library") }
-            Text(ui.paired?.hubName ?: "Hub", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f), maxLines = 1)
+    Column(Modifier.fillMaxSize().padding(horizontal = Fx.t.spacing.page.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        PageHeader(ui.paired?.hubName ?: "Hub", { if (album != null) album = null else if (acquire) acquire = false else onBack() },
+            subtitle = if (ui.paired == null) "Your Windows hub (optional)" else null) {
             if (ui.paired != null && album == null && !acquire) {
                 TextButton(onClick = { acquire = true }) { Text("Get FLACs") }
                 TextButton(onClick = { repo.syncNow() }, enabled = ui.busy == null) { Text("Sync") }

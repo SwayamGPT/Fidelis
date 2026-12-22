@@ -47,7 +47,7 @@ fun PlaylistsPage(app: DesktopApp, st: AppState) {
     var open by remember { mutableStateOf<Pair<String, Long?>?>(null) }
     var note by remember { mutableStateOf<String?>(null) }
     val o = open
-    Column(Modifier.fillMaxSize().padding(28.dp).widthIn(max = 900.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.fillMaxSize().padding(Fx.t.spacing.page.dp).widthIn(max = 900.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (o == null) {
             val lists = remember(refresh) { c.playlists() }
             var name by remember { mutableStateOf("") }
@@ -59,7 +59,7 @@ fun PlaylistsPage(app: DesktopApp, st: AppState) {
             LazyColumn(Modifier.weight(1f)) {
                 items(lists, key = { it.id }) { p ->
                     Row(Modifier.fillMaxWidth().clickable { open = p.name to p.id }.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(if (p.favourites) "♥" else "≡", color = if (p.favourites) MaterialTheme.colorScheme.primary else Fx.c.textSecondary, modifier = Modifier.width(28.dp))
+                        Text(if (p.favourites) "♥" else "≡", color = if (p.favourites) MaterialTheme.colorScheme.primary else Fx.c.textSecondary, modifier = Modifier.width(Fx.t.spacing.page.dp))
                         Text(p.name, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
                         Text("${p.entries} tracks", color = Fx.c.textSecondary)
                     }
@@ -116,7 +116,7 @@ fun AddToPlaylistDialog(app: DesktopApp, tracks: List<DesktopTrack>, onClose: ()
     val lists = remember { dc.collections.playlists() }
     var name by remember { mutableStateOf("") }
     fun add(id: Long) { dc.refresh(); dc.collections.add(id, tracks.mapNotNull { dc.trackOf(it) }); onClose() }
-    AlertDialog(onDismissRequest = onClose, containerColor = Fx.c.surfaceRaised, title = { Text("Add to playlist") },
+    AlertDialog(onDismissRequest = onClose, containerColor = Fx.c.surfaceOverlay, title = { Text("Add to playlist") },
         text = {
             Column {
                 lists.forEach { p -> Text("${p.name} · ${p.entries}", Modifier.fillMaxWidth().clickable { add(p.id) }.padding(vertical = 8.dp)) }

@@ -23,13 +23,14 @@ class ShareIndex(entries: List<SharedEntry>) {
 
     operator fun get(path: String): SharedEntry? = byPath[path]
 
-    fun match(query: String, limit: Int = 100): List<FileInfo> {
+    /** Files matching [query], skipping paths that contain any of [excluded] (already normalised). */
+    fun match(query: String, limit: Int = 100, excluded: List<String> = emptyList()): List<FileInfo> {
         val words = normalize(query).split(' ').filter { it.isNotBlank() }
         val include = words.filter { !it.startsWith('-') }.filter { it.length >= 2 }
         val exclude = words.filter { it.startsWith('-') && it.length > 1 }.map { it.drop(1) }
         if (include.isEmpty()) return emptyList()
         return haystack.asSequence()
-            .filter { (_, h) -> include.all { h.contains(it) } && exclude.none { h.contains(it) } }
+            .filter { (_, h) -> include.all { h.contains(it) } && exclude.none { h.contains(it) } && excluded.none { h.contains(it) } }
             .map { it.first.info }.take(limit).toList()
     }
 
@@ -39,8 +40,10 @@ class ShareIndex(entries: List<SharedEntry>) {
     companion object {
         val EMPTY = ShareIndex(emptyList())
 
+        // Compiled once: normalize runs for every search the network forwards (often dozens a second).
+        private val MARKS = Regex("\\p{M}+")
+        private val SEPARATORS = Regex("[^\\p{L}\\p{N}\\-]+")
         fun normalize(s: String): String =
-            Normalizer.normalize(s.lowercase(), Normalizer.Form.NFKD).replace(Regex("\\p{M}+"), "")
-                .replace(Regex("[^\\p{L}\\p{N}\\-]+"), " ").trim()
+            Normalizer.normalize(s.lowercase(), Normalizer.Form.NFKD).replace(MARKS, "").replace(SEPARATORS, " ").trim()
     }
 }

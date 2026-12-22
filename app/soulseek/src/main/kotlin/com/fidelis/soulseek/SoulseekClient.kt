@@ -39,6 +39,8 @@ data class SoulseekConfig(
     /** Minimum gap between our searches, so the server does not ban the account for flooding. */
     val minSearchIntervalMs: Long = 2_500,
     val reconnectDelaysMs: List<Long> = listOf(5_000, 15_000, 60_000, 300_000),
+    /** Searches from the distributed network handled per second; the rest are dropped to save CPU and battery. */
+    val maxSearchesPerSecond: Int = 20,
     val pingIntervalMs: Long = 4 * 60_000,
 ) {
     override fun toString() = "SoulseekConfig(username=$username, host=$host:$port, listenPort=$listenPort)" // never the password
@@ -110,11 +112,22 @@ class SoulseekClient(val config: SoulseekConfig) : Closeable {
 
     /** Phrases the server bans from the search network (sent after login). */
     @Volatile var excludedPhrases: List<String> = emptyList(); private set
+    /** The excluded phrases, normalised once when the server sends them. */
+    @Volatile private var excludedNorm: List<String> = emptyList()
+    /** Distributed searches handled per second at most; the rest are dropped (the network does not need every reply). */
+    private val searchWindow = java.util.concurrent.atomic.AtomicLong(0)
+    private val searchesInWindow = java.util.concurrent.atomic.AtomicInteger(0)
+    private fun allowSearch(): Boolean {
+        val sec = System.nanoTime() / 1_000_000_000L
+        if (searchWindow.getAndSet(sec) != sec) searchesInWindow.set(0)
+        return searchesInWindow.incrementAndGet() <= config.maxSearchesPerSecond
+    }
 
     /** The banned phrase a query contains, if any: the network returns nothing for it. */
     fun blockedPhrase(query: String): String? {
         val q = " ${ShareIndex.normalize(query)} "
-        return excludedPhrases.firstOrNull { p -> ShareIndex.normalize(p).takeIf { it.isNotBlank() }?.let { q.contains(" $it ") } == true }
+        val i = excludedNorm.indexOfFirst { q.contains(" $it ") }
+        return if (i < 0) null else excludedPhrases.getOrNull(i) ?: excludedNorm[i]
     }
 
     /** Connection counters, for diagnosing searches that get no answers. */
@@ -280,7 +293,12 @@ class SoulseekClient(val config: SoulseekConfig) : Closeable {
                 if (r.u8() == Distrib.SEARCH) Distrib.decodeSearch(r)?.let { onSearchRequest(it.user, it.token, it.query) }
             }
             Server.RESET_DISTRIBUTED -> dropParent()
-            Server.EXCLUDED_SEARCH_PHRASES -> { excludedPhrases = Server.decodeExcludedPhrases(r); log("server: ${excludedPhrases.size} banned search phrases") }
+            Server.EXCLUDED_SEARCH_PHRASES -> {
+                val list = Server.decodeExcludedPhrases(r)
+                val pairs = list.map { it to ShareIndex.normalize(it) }.filter { it.second.isNotBlank() }
+                excludedPhrases = pairs.map { it.first }; excludedNorm = pairs.map { it.second }
+                log("server: ${excludedPhrases.size} banned search phrases")
+            }
             Server.RELOGGED -> { setState(ClientState.Relogged); stopped = true; runCatching { server?.close() } }
         }
     }
@@ -570,11 +588,10 @@ class SoulseekClient(val config: SoulseekConfig) : Closeable {
     private fun slotFree() = sharingEnabled && activeUploads.size < config.uploadSlots
 
     private fun onSearchRequest(user: String, token: Long, query: String) {
-        if (!sharingEnabled || user == config.username) return
+        if (!sharingEnabled || user == config.username || !allowSearch()) return
         // The server's banned phrases: never answer them, and never offer paths containing them.
         if (blockedPhrase(query) != null) return
-        val banned = excludedPhrases.map { ShareIndex.normalize(it) }.filter { it.isNotBlank() }
-        val hits = shares.match(query).filter { f -> val p = ShareIndex.normalize(f.path); banned.none { p.contains(it) } }
+        val hits = shares.match(query, excluded = excludedNorm)
         if (hits.isEmpty() || !searchReplies.tryAcquire()) return
         pool.execute {
             try {

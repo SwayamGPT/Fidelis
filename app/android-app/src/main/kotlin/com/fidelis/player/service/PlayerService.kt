@@ -766,14 +766,33 @@ class PlayerService : Service() {
             .setStyle(Notification.MediaStyle().setMediaSession(session.sessionToken))
             .setOngoing(playing)
             .build()
-        if (playing) {
-            startForegroundService(Intent(this, PlayerService::class.java))
-            startForeground(NOTIFICATION_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
-            foreground = true
-        } else if (foreground) {
+        main.removeCallbacks(leaveForeground)
+        if (playing || foreground) {
+            // Already foreground: only the notification changes (starting the service again from the
+            // background is not allowed and used to crash). Paused: stay foreground for a while, so a
+            // resume from the background (after a call, a notification, a headset button) stays legal.
+            try {
+                if (!foreground) startForegroundService(Intent(this, PlayerService::class.java))
+                startForeground(NOTIFICATION_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+                foreground = true
+            } catch (e: Exception) {
+                // Android refused (app in the background, no exemption). Playing on without the
+                // foreground service would get Fidelis throttled or killed: pause, keep the notification.
+                android.util.Log.w("Fidelis", "foreground not allowed: ${e.message}")
+                if (playing) engine.pause()
+                getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, n)
+                return
+            }
+            if (!playing) main.postDelayed(leaveForeground, 10 * 60_000L)
+        }
+    }
+
+    /** Paused for 10 minutes: stop being a foreground service (the notification stays, dismissible). */
+    private val leaveForeground = Runnable {
+        if (_ui.value.state != PlayState.PLAYING && foreground) {
             stopForeground(STOP_FOREGROUND_DETACH)
-            getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, n)
             foreground = false
+            updateForeground()
         }
     }
 

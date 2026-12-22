@@ -48,10 +48,7 @@ fun SettingsScreen(svc: PlayerService, onBack: () -> Unit) {
     val acq by AcquireController.ui.collectAsState()
     val ctx = LocalContext.current
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = Fx.t.spacing.page.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onBack) { Text("‹ Back") }
-            Text("Settings", style = MaterialTheme.typography.headlineMedium)
-        }
+        PageHeader("Settings", onBack)
 
         SettingsGroup("Appearance") {
             AppearanceSettings()

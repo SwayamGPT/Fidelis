@@ -63,7 +63,7 @@ fun SearchPage(app: DesktopApp, acq: AcquireState) {
     val accent = MaterialTheme.colorScheme.primary
     Column(Modifier.fillMaxSize()) {
         PageTitle("Search", "Soulseek · ${if (acq.connected) "signed in as ${acq.username}" else acq.status} · imports into ${acq.musicDir}")
-        Row(Modifier.padding(horizontal = 28.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(Modifier.padding(horizontal = Fx.t.spacing.page.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             OutlinedTextField(query, { query = it }, Modifier.widthIn(max = 560.dp).weight(1f), singleLine = true, enabled = acq.connected,
                 placeholder = { Text("Artist, album or track") }, leadingIcon = { Icon(Icons.Default.Search, null, tint = Fx.c.textSecondary) }, shape = Fx.shape(14),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { app.acquire.search(query) }))
@@ -73,17 +73,17 @@ fun SearchPage(app: DesktopApp, acq: AcquireState) {
         }
         val s = acq.search
         Spacer(Modifier.height(8.dp))
-        if (s?.searching == true) LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 28.dp).height(2.dp), color = accent, trackColor = Fx.c.surface)
+        if (s?.searching == true) LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = Fx.t.spacing.page.dp).height(2.dp), color = accent, trackColor = Fx.c.surface)
         if (s == null) { Hint("Search Soulseek from this PC: results are grouped into albums with their format and how good the source is. Every download is fully decoded and MD5-checked before it reaches your library."); return@Column }
         val shown = remember(s.albums, losslessOnly) { if (losslessOnly) s.albums.filter { it.lossless } else s.albums }
-        Text((if (s.searching) "Searching… " else "") + "${shown.size} albums · ${s.responses} users answered · ${s.files} files", style = MaterialTheme.typography.bodySmall, color = Fx.c.textSecondary, modifier = Modifier.padding(28.dp, 8.dp))
+        Text((if (s.searching) "Searching… " else "") + "${shown.size} albums · ${s.responses} users answered · ${s.files} files", style = MaterialTheme.typography.bodySmall, color = Fx.c.textSecondary, modifier = Modifier.padding(Fx.t.spacing.page.dp, 8.dp))
         if (shown.isEmpty() && !s.searching) Hint(when {
             s.blocked != null -> "Soulseek's server bans “${s.blocked}” from its search network, so no client returns results for it. Searching an album or track title on its own may still work."
             s.responses == 0 -> "Nobody answered. If other searches also get no answers, peers may not be reaching this PC (see Downloads → diagnostics)."
             else -> "${s.responses} users answered with ${s.files} files, but none as a lossless album. Turn off “Lossless only” to see them."
         })
         Row(Modifier.fillMaxSize()) {
-            LazyColumn(Modifier.weight(1f).fillMaxSize(), state = pinnedToTop(shown.firstOrNull()?.key), contentPadding = PaddingValues(28.dp, 0.dp, 12.dp, 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            LazyColumn(Modifier.weight(1f).fillMaxSize(), state = pinnedToTop(shown.firstOrNull()?.key), contentPadding = PaddingValues(Fx.t.spacing.page.dp, 0.dp, 12.dp, 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 items(shown, key = { it.key }) { hit -> HitCard(app, hit, hit.key == selected?.key) { selected = hit } }
             }
             selected?.takeIf { sel -> shown.any { it.key == sel.key } }?.let { HitDetail(app, it, Modifier.weight(1f).fillMaxSize()) }
@@ -92,7 +92,7 @@ fun SearchPage(app: DesktopApp, acq: AcquireState) {
 }
 
 @Composable
-private fun Hint(text: String) { Text(text, color = Fx.c.textSecondary, modifier = Modifier.padding(28.dp).widthIn(max = 640.dp)) }
+private fun Hint(text: String) { Text(text, color = Fx.c.textSecondary, modifier = Modifier.padding(Fx.t.spacing.page.dp).widthIn(max = 640.dp)) }
 
 @Composable
 private fun scoreColor(s: Int) = when { s >= 70 -> Fx.c.success; s >= 45 -> Fx.c.warning; else -> Fx.c.error }
@@ -132,7 +132,7 @@ private fun Source(hit: AlbumHit) {
 @Composable
 private fun HitDetail(app: DesktopApp, hit: AlbumHit, modifier: Modifier) {
     val accent = MaterialTheme.colorScheme.primary
-    LazyColumn(modifier.padding(end = 28.dp, bottom = 16.dp).fxCard(Fx.shape(16)), contentPadding = PaddingValues(20.dp)) {
+    LazyColumn(modifier.padding(end = Fx.t.spacing.page.dp, bottom = 16.dp).fxCard(Fx.shape(16)), contentPadding = PaddingValues(20.dp)) {
         item {
             AlbumArt(app.acquire.art, hit.artist, hit.album, hit.album, Fx.shape(14), Modifier.size(180.dp))
             Spacer(Modifier.height(12.dp))
@@ -167,7 +167,7 @@ private fun SignIn(app: DesktopApp, acq: AcquireState) {
     var pass by remember { mutableStateOf("") }
     Column(Modifier.fillMaxSize()) {
         PageTitle("Search", "Soulseek, straight from this PC")
-        Column(Modifier.padding(28.dp, 8.dp).widthIn(max = 520.dp).fxCard(Fx.shape(20)).padding(24.dp)) {
+        Column(Modifier.padding(Fx.t.spacing.page.dp, 8.dp).widthIn(max = 520.dp).fxCard(Fx.shape(20)).padding(24.dp)) {
             Text("Sign in to Soulseek", style = MaterialTheme.typography.titleLarge)
             Spacer(Modifier.height(6.dp))
             Text("Fidelis has its own Soulseek client: no slskd, no hub. New to Soulseek? Pick a username and password; the account is created on first sign-in. Soulseek cannot reset passwords. The password is sealed with Windows DPAPI.",
@@ -197,7 +197,7 @@ fun DownloadsPage(app: DesktopApp, acq: AcquireState, st: AppState) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
         item { PageTitle("Downloads", if (acq.active > 0) "${acq.active} in progress" else null) }
         if (acq.username != null) item {
-            Row(Modifier.padding(28.dp, 0.dp, 28.dp, 12.dp).widthIn(max = 760.dp).fillMaxWidth().fxCard(Fx.shape(16)).padding(16.dp),
+            Row(Modifier.padding(Fx.t.spacing.page.dp, 0.dp, Fx.t.spacing.page.dp, 12.dp).widthIn(max = 760.dp).fillMaxWidth().fxCard(Fx.shape(16)).padding(16.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(9.dp).background(if (acq.connected) Fx.c.success else Fx.c.warning, CircleShape))
                 Spacer(Modifier.width(10.dp))
@@ -216,7 +216,7 @@ fun DownloadsPage(app: DesktopApp, acq: AcquireState, st: AppState) {
         if (list.isEmpty()) item { Hint("Nothing downloaded yet. Find an album in Search.") }
         items(list, key = { it.id }) { d -> DownloadRow(app, d, onCancel = { app.acquire.cancel(d.id) }, onSelect = { c -> app.acquire.select(d.id, c) }) }
         if (st.downloads != null) item {
-            Text("HUB REQUESTS (OPTIONAL)", style = MaterialTheme.typography.labelSmall, color = Fx.c.textTertiary, modifier = Modifier.padding(28.dp, 24.dp, 28.dp, 0.dp))
+            Text("HUB REQUESTS (OPTIONAL)", style = MaterialTheme.typography.labelSmall, color = Fx.c.textTertiary, modifier = Modifier.padding(Fx.t.spacing.page.dp, 24.dp, Fx.t.spacing.page.dp, 0.dp))
             AcquirePane(app, st, Modifier.fillMaxWidth().height(420.dp))
         }
     }
@@ -244,7 +244,7 @@ private fun label(d: DownloadDto): Pair<String, Color> = when (d.state) {
 @Composable
 private fun DownloadRow(app: DesktopApp, d: DownloadDto, onCancel: () -> Unit, onSelect: (String) -> Unit) {
     val (text, color) = label(d)
-    Column(Modifier.padding(28.dp, 8.dp).widthIn(max = 760.dp).fillMaxWidth()) {
+    Column(Modifier.padding(Fx.t.spacing.page.dp, 8.dp).widthIn(max = 760.dp).fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             AlbumArt(app.acquire.art, d.artist, d.album, d.album ?: d.title, Fx.shape(8), Modifier.size(44.dp))
             Spacer(Modifier.width(12.dp))

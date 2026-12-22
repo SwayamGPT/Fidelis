@@ -394,6 +394,7 @@ class PlaybackEngine(
             Cmd.Stop -> { generation++; sink.pause(); sinkFlush(); closeDecoder(); boundaries.clear(); pendingNext = null; draining = false; eosSignalled = false; setState(PlayState.IDLE) }
             Cmd.ReleaseOutput -> if (state != PlayState.PLAYING && sinkFormat != null) {
                 sink.pause(); sink.close(); sinkFormat = null
+                tap.reset() // the next output starts its own byte counts; keep both sides of check 4a in step
                 if (state == PlayState.PAUSED) outputFault = true // reopened (and re-cued) on the next play
             }
             Cmd.Reopen -> {
@@ -589,8 +590,9 @@ class PlaybackEngine(
             else Thread.sleep(5)
             return
         }
-        val dec = decoder ?: return
-        val a = ahead ?: return
+        // Nothing to decode while "playing" (e.g. after an output fault): wait, never spin a core.
+        val dec = decoder ?: run { Thread.sleep(10); return }
+        val a = ahead ?: run { Thread.sleep(10); return }
         val f = when (val item = a.poll(2) ?: return) {
             is com.fidelis.playback.pipeline.DecodeAhead.End -> { finishTrack(dec, error = false); return }
             is com.fidelis.playback.pipeline.DecodeAhead.Failed -> { listener.onError(decIndex, queue.getOrNull(decIndex), item.error); finishTrack(dec, error = true); return }
