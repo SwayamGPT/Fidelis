@@ -164,7 +164,9 @@ class DesktopPlayer(
     /** Casts [t] to [r] from [positionMs]; local playback pauses. Blocking. */
     fun castTo(r: com.fidelis.cast.Renderer, t: DesktopTrack, positionMs: Long): com.fidelis.cast.CastFormat {
         playback.pause()
-        return cast.start(r, com.fidelis.cast.CastItem(t.title, t.artist, t.album, t.open), positionMs)
+        val q = _ui.value.queue.ifEmpty { listOf(t) }
+        val at = q.indexOfFirst { it.key == t.key }.coerceAtLeast(0)
+        return cast.start(r, q.map { com.fidelis.cast.CastItem(it.title, it.artist, it.album, it.open) }, at, positionMs)
     }
 
     /** Inspects the current file (full decode and measurements): the report, or null when nothing plays. */

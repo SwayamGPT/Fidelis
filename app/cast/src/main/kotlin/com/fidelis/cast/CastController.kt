@@ -13,13 +13,20 @@ class CastController(private val onState: (CastState?) -> Unit) : AutoCloseable 
     fun discover(timeoutMs: Int = 3000): List<Renderer> = Ssdp.search(timeoutMs).also { renderers = it }
 
     /** Casts [item] to [r] from [startMs]; blocking. Returns the negotiated format. */
-    @Synchronized fun start(r: Renderer, item: CastItem, startMs: Long): CastFormat {
+    @Synchronized fun start(r: Renderer, item: CastItem, startMs: Long): CastFormat = start(r, listOf(item), 0, startMs)
+
+    /** Casts a whole queue from [index]; the renderer moves to the next track when one ends. */
+    @Synchronized fun start(r: Renderer, items: List<CastItem>, index: Int, startMs: Long): CastFormat {
         session?.close()
         val srv = server ?: MediaServer().also { server = it }
         val s = CastSession(r, srv, onState = onState)
         session = s
-        return s.cast(item, startMs).also { if (it is CastFormat.Refused) { s.close(); session = null } }
+        return s.cast(items, index, startMs).also { if (it is CastFormat.Refused) { s.close(); session = null } }
     }
+
+    fun next() = session?.next()
+    fun previous() = session?.previous()
+    fun setVolume(v: Int) = session?.setVolume(v)
 
     val active: Boolean get() = session != null
     fun pause() = session?.pause()

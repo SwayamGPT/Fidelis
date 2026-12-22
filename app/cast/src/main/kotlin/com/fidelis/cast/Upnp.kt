@@ -62,6 +62,30 @@ object Ssdp {
         return found.mapNotNull { (usn, loc) -> runCatching { describe(loc, usn) }.getOrNull() }
     }
 
+    /**
+     * Listens for SSDP NOTIFY on [group]:[port] (best effort: some networks drop multicast) and
+     * calls [onGone] when [usn]'s device says ssdp:byebye. Close the result to stop.
+     */
+    fun monitor(usn: String, port: Int = 1900, group: String? = "239.255.255.250", bind: InetAddress? = null, onGone: () -> Unit): AutoCloseable {
+        val sock = java.net.MulticastSocket(null as java.net.SocketAddress?).apply {
+            reuseAddress = true; bind(InetSocketAddress(bind, port)); soTimeout = 1000
+            if (group != null) runCatching { joinGroup(InetSocketAddress(InetAddress.getByName(group), port), null) }
+        }
+        val uuid = usn.substringBefore("::")
+        val t = Thread({
+            val buf = ByteArray(4096)
+            while (!sock.isClosed) {
+                val p = DatagramPacket(buf, buf.size)
+                try { sock.receive(p) } catch (_: SocketTimeoutException) { continue } catch (_: Exception) { break }
+                val text = String(p.data, 0, p.length, Charsets.UTF_8)
+                if (!text.startsWith("NOTIFY")) continue
+                val h = parseHeaders(text)
+                if (h["nts"] == "ssdp:byebye" && h["usn"]?.substringBefore("::") == uuid) onGone()
+            }
+        }, "fidelis-ssdp-monitor").apply { isDaemon = true; start() }
+        return AutoCloseable { sock.close(); t.interrupt() }
+    }
+
     internal fun parseHeaders(text: String): Map<String, String> = text.split("\r\n", "\n").drop(1)
         .mapNotNull { l -> l.indexOf(':').takeIf { it > 0 }?.let { l.substring(0, it).trim().lowercase() to l.substring(it + 1).trim() } }.toMap()
 

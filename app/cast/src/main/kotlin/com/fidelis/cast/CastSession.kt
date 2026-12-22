@@ -24,6 +24,11 @@ data class CastState(
     /** Bytes of the media the renderer has received (union of ranges) and the total. */
     val deliveredBytes: Long = 0,
     val totalBytes: Long = 0,
+    /** Position in the cast queue and its length. */
+    val index: Int = 0,
+    val count: Int = 1,
+    /** The renderer's own volume (0..100), when it reports one. */
+    val volume: Int? = null,
 ) {
     /** The claim, limited to what is known: delivery, not what the renderer does with it. */
     val status: String get() = when (format) {
@@ -57,19 +62,52 @@ class CastSession(
     @Volatile var state: CastState? = null; private set
     private var media: String? = null
     private var item: CastItem? = null
+    private var queue: List<CastItem> = emptyList()
+    private var index = 0
+    private var monitor: AutoCloseable? = null
     private var wantPlaying = false
     private var lastPositionMs = 0L
 
     private fun avt(action: String, vararg args: Pair<String, String>) = soap.call(renderer.avTransport, Soap.AVT, action, listOf("InstanceID" to "0") + args)
 
     /** Starts [item] at [startMs]. Returns the negotiated format (Refused = nothing was sent). */
-    fun cast(item: CastItem, startMs: Long = 0): CastFormat = run(exec) {
+    fun cast(item: CastItem, startMs: Long = 0): CastFormat = cast(listOf(item), 0, startMs)
+
+    /**
+     * Casts a queue from [start] at [startMs]; when a track ends on the renderer the next one is
+     * set and played (tracks the renderer refuses are skipped and named in the state).
+     */
+    fun cast(items: List<CastItem>, start: Int, startMs: Long = 0): CastFormat = run(exec) {
+        queue = items; index = start.coerceIn(0, items.size - 1)
+        if (monitor == null) monitor = runCatching { Ssdp.monitor(renderer.usn) { gone() } }.getOrNull()
+        prepare(startMs)
+    }
+
+    /** The renderer said goodbye (ssdp:byebye): report it; polling keeps trying and resumes if it returns. */
+    private fun gone() { state?.let { publish(it.copy(connected = false, error = "${renderer.name} left the network")) } }
+
+    fun next() = run(exec) { if (index + 1 < queue.size) { index++; prepare(0) } else null }
+    fun previous() = run(exec) { if ((state?.positionMs ?: 0) > 3000 || index == 0) { avt("Seek", "Unit" to "REL_TIME", "Target" to hms(0)); null } else { index--; prepare(0) } }
+
+    /** Sets the renderer's own volume (RenderingControl), 0..100. */
+    fun setVolume(v: Int) = run(exec) {
+        renderer.renderingControl?.let { soap.call(it, Soap.RC, "SetVolume", listOf("InstanceID" to "0", "Channel" to "Master", "DesiredVolume" to v.coerceIn(0, 100).toString())) }
+        state?.let { publish(it.copy(volume = v)) }; Unit
+    }
+
+    private fun prepare(startMs: Long): CastFormat {
+        val item = queue[index]
         this.item = item
         val (rate, bits, ch, durationMs) = Decoders.open(item.open()).use { d -> listOf(d.info.sampleRate.toLong(), d.info.bitsPerSample.toLong(), d.info.channels.toLong(), d.info.durationMs) }
         val sinks = renderer.connectionManager?.let { runCatching { soap.call(it, Soap.CM, "GetProtocolInfo", emptyList())["Sink"] }.getOrNull() }
         val format = if (sinks == null) CastFormat.Original("audio/flac") // no ConnectionManager: offer the original
             else CastNegotiator.choose(sinks, rate.toInt(), bits.toInt(), ch.toInt())
-        if (format is CastFormat.Refused) { publish(CastState(renderer.name, item.title, format)); return@run format }
+        if (format is CastFormat.Refused) {
+            publish(CastState(renderer.name, item.title, format, index = index, count = queue.size))
+            // In a queue, skip a track the renderer cannot take; the first one's refusal is returned.
+            if (wantPlaying && index + 1 < queue.size) { index++; return prepare(0) }
+            return format
+        }
         val name = UUID.randomUUID().toString() + when (format) { is CastFormat.Original -> ".flac"; is CastFormat.Wav -> ".wav"; else -> ".pcm" }
         media?.let { server.unregister(it) }
         val m = when (format) {
@@ -78,12 +116,13 @@ class CastSession(
             else -> PcmMedia(item.open, wav = false)
         }
         server.register(name, m); media = name
-        publish(CastState(renderer.name, item.title, format, durationMs = durationMs, totalBytes = m.length))
+        publish(CastState(renderer.name, item.title, format, durationMs = durationMs, totalBytes = m.length, index = index, count = queue.size, volume = volume()))
+        lastPositionMs = startMs
         load(startMs)
         wantPlaying = true
         poller?.cancel(false)
         poller = exec.scheduleWithFixedDelay({ poll() }, pollMs, pollMs, TimeUnit.MILLISECONDS)
-        format
+        return format
     }
 
     private fun mimeOf(f: CastFormat) = when (f) { is CastFormat.Original -> f.mime; is CastFormat.Wav -> f.mime; is CastFormat.L16 -> f.mime; else -> "" }
@@ -107,6 +146,11 @@ class CastSession(
             val tr = avt("GetTransportInfo")["CurrentTransportState"] ?: "UNKNOWN"
             val p = parseHms(pos["RelTime"]); val d = parseHms(pos["TrackDuration"]).takeIf { it > 0 } ?: st.durationMs
             // The renderer lost the media (rebooted, or the network dropped long enough): load it again.
+            // The track ended on the renderer: next in the queue.
+            if (wantPlaying && st.connected && tr == "STOPPED" && d > 0 && lastPositionMs >= d - 2500) {
+                if (index + 1 < queue.size) { index++; prepare(0); return }
+                wantPlaying = false
+            }
             if (wantPlaying && (tr == "NO_MEDIA_PRESENT" || (tr == "STOPPED" && !st.connected))) { load(lastPositionMs); publish(st.copy(connected = true, error = null, transport = "RESUMED")); return }
             if (p > 0) lastPositionMs = p
             val cov = media?.let { server.coverage(it) }
@@ -124,9 +168,11 @@ class CastSession(
     fun stop() = run(exec) { wantPlaying = false; runCatching { avt("Stop") }; Unit }
 
     /** The renderer's volume (RenderingControl, 0..100), if it has one. Read only by default. */
-    fun volume(): Int? = renderer.renderingControl?.let { runCatching { soap.call(it, Soap.RC, "GetVolume", listOf("InstanceID" to "0", "Channel" to "Master"))["CurrentVolume"]?.toInt() }.getOrNull() }
+    fun currentVolume(): Int? = volume()
+    private fun volume(): Int? = renderer.renderingControl?.let { runCatching { soap.call(it, Soap.RC, "GetVolume", listOf("InstanceID" to "0", "Channel" to "Master"))["CurrentVolume"]?.toInt() }.getOrNull() }
 
     override fun close() {
+        runCatching { monitor?.close() }
         poller?.cancel(false)
         runCatching { stop() }
         media?.let { server.unregister(it) }

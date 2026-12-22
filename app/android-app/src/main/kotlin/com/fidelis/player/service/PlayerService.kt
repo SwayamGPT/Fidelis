@@ -396,9 +396,9 @@ class PlayerService : Service() {
     /** Casts the current track to [r] from the current position; local playback pauses. Blocking. */
     fun castTo(r: com.fidelis.cast.Renderer): com.fidelis.cast.CastFormat? {
         val u = ui.value
-        val item = u.queue.getOrNull(u.index) ?: return null
+        if (u.queue.getOrNull(u.index) == null) return null
         engine.pause()
-        return cast.start(r, com.fidelis.cast.CastItem(item.title, item.artist, item.album, item.open), u.positionMs)
+        return cast.start(r, u.queue.map { com.fidelis.cast.CastItem(it.title, it.artist, it.album, it.open) }, u.index, u.positionMs)
     }
 
     /** Network sources (Subsonic, WebDAV, SMB): configs in preferences, passwords in the Keystore. */

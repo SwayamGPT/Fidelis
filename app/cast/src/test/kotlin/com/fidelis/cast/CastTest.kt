@@ -20,7 +20,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /** A UPnP renderer double: description, AVTransport/ConnectionManager SOAP, a "player" that fetches the media. */
-class FakeRenderer(private val sinks: String) : AutoCloseable {
+class FakeRenderer(private val sinks: String, private val trackMs: Long = 3000) : AutoCloseable {
     val http: HttpServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
     val base get() = "http://127.0.0.1:${http.address.port}"
     val actions = CopyOnWriteArrayList<String>()
@@ -30,6 +30,10 @@ class FakeRenderer(private val sinks: String) : AutoCloseable {
     @Volatile var received: ByteArray? = null
     @Volatile var startedAt = 0L
     @Volatile var seekMs = 0L
+    @Volatile var volume = 42
+    val uris = java.util.concurrent.CopyOnWriteArrayList<String>()
+    val receivedAll = java.util.concurrent.CopyOnWriteArrayList<ByteArray>()
+    private fun pos(): Long { val p = seekMs + if (state == "PLAYING") System.currentTimeMillis() - startedAt else 0; if (state == "PLAYING" && p >= trackMs) state = "STOPPED"; return minOf(p, trackMs) }
 
     init {
         http.createContext("/desc.xml") { ex ->
@@ -49,14 +53,15 @@ class FakeRenderer(private val sinks: String) : AutoCloseable {
             fun arg(n: String) = Regex("<$n>(.*?)</$n>", RegexOption.DOT_MATCHES_ALL).find(body)?.groupValues?.get(1)?.replace("&amp;", "&")?.replace("&lt;", "<")?.replace("&gt;", ">")?.replace("&quot;", "\"")
             val out = when (action) {
                 "GetProtocolInfo" -> "<Source></Source><Sink>$sinks</Sink>"
-                "SetAVTransportURI" -> { uri = arg("CurrentURI"); state = "STOPPED"; "" }
+                "SetAVTransportURI" -> { uri = arg("CurrentURI"); uris += uri; seekMs = 0; state = "STOPPED"; "" }
                 "Play" -> { state = "PLAYING"; startedAt = System.currentTimeMillis(); Thread { fetch() }.start(); "" }
+                "SetVolume" -> { volume = arg("DesiredVolume")!!.toInt(); "" }
                 "Pause" -> { state = "PAUSED_PLAYBACK"; "" }
                 "Stop" -> { state = "STOPPED"; "" }
                 "Seek" -> { seekMs = CastSession.parseHms(arg("Target")); "" }
-                "GetPositionInfo" -> "<Track>1</Track><TrackDuration>0:00:03</TrackDuration><RelTime>${CastSession.hms(seekMs + if (state == "PLAYING") System.currentTimeMillis() - startedAt else 0)}</RelTime>"
+                "GetPositionInfo" -> "<Track>1</Track><TrackDuration>${CastSession.hms(trackMs)}</TrackDuration><RelTime>${CastSession.hms(pos())}</RelTime>"
                 "GetTransportInfo" -> "<CurrentTransportState>$state</CurrentTransportState>"
-                "GetVolume" -> "<CurrentVolume>42</CurrentVolume>"
+                "GetVolume" -> "<CurrentVolume>$volume</CurrentVolume>"
                 else -> ""
             }
             val b = """<?xml version="1.0"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><u:${action}Response xmlns:u="x">$out</u:${action}Response></s:Body></s:Envelope>""".toByteArray()
@@ -75,6 +80,7 @@ class FakeRenderer(private val sinks: String) : AutoCloseable {
         }
         val head = get("bytes=0-999"); val rest = get("bytes=1000-")
         received = head + rest
+        receivedAll += head + rest
     }
 
     /** "Reboots": forgets the media. */
@@ -123,7 +129,7 @@ class CastTest {
         assertTrue(waitFor(5000) { r.received != null })
         assertContentEquals(flac, r.received)
         assertTrue(waitFor(3000) { s.state?.status == "Cast · Original FLAC delivered" }, "${s.state}")
-        assertTrue(s.state!!.positionMs >= 0); assertEquals(42, s.volume())
+        assertTrue(s.state!!.positionMs >= 0); assertEquals(42, s.currentVolume())
         assertTrue(r.actions.containsAll(listOf("GetProtocolInfo", "SetAVTransportURI", "Play")))
     }
 
@@ -169,5 +175,36 @@ class CastTest {
         assertTrue(waitFor(3000) { r.actions.count { it == "SetAVTransportURI" } > before }, "media set again after the reboot")
         assertTrue(waitFor(3000) { r.actions.contains("Seek") && r.state == "PLAYING" }, "resumed at the last position: ${r.actions}")
         assertTrue(r.seekMs >= 1500, "seek target ${r.seekMs} ms")
+    }
+
+    @Test fun aQueueAdvancesWhenTheRendererFinishesATrack() {
+        val second = run {
+            val pcm = IntArray(44100 * 2 * 2) { (5000 * sin(2 * PI * 550 * (it / 2) / 44100.0)).toInt() }
+            ByteArrayOutputStream().also { FlacWriter.write(it, pcm, 44100, 2, 16) }.toByteArray()
+        }
+        val r = FakeRenderer("http-get:*:audio/flac:*", trackMs = 2500).closing()
+        val server = MediaServer(InetAddress.getByName("127.0.0.1")).closing()
+        val s = CastSession(Ssdp.describe("${r.base}/desc.xml"), server, "127.0.0.1", pollMs = 100).closing()
+        s.cast(listOf(item(), CastItem("Two", "Artist", "Album") { ByteArraySource(second) }), 0)
+        assertTrue(waitFor(12_000) { r.uris.size >= 2 && r.receivedAll.size >= 2 }, "second track set after the first ended: ${r.uris}")
+        assertContentEquals(second, r.receivedAll[1])
+        assertTrue(waitFor(2000) { s.state?.index == 1 && s.state?.title == "Two" })
+        s.setVolume(17); assertEquals(17, r.volume); assertEquals(17, s.state?.volume)
+    }
+
+    @Test fun byebyeMarksTheRendererGone() {
+        val sock = DatagramSocket(0, InetAddress.getByName("127.0.0.1")); val port = sock.localPort; sock.close()
+        var gone = false
+        Ssdp.monitor("uuid:abc::urn:x", port = port, group = null, bind = InetAddress.getByName("127.0.0.1")) { gone = true }.use {
+            Thread.sleep(200)
+            DatagramSocket().use { d ->
+                val other = "NOTIFY * HTTP/1.1\r\nNTS: ssdp:byebye\r\nUSN: uuid:other::urn:x\r\n\r\n".toByteArray()
+                d.send(DatagramPacket(other, other.size, InetSocketAddress("127.0.0.1", port)))
+                Thread.sleep(200); assertTrue(!gone, "another device leaving does not count")
+                val msg = "NOTIFY * HTTP/1.1\r\nNTS: ssdp:byebye\r\nUSN: uuid:abc::urn:schemas-upnp-org:device:MediaRenderer:1\r\n\r\n".toByteArray()
+                d.send(DatagramPacket(msg, msg.size, InetSocketAddress("127.0.0.1", port)))
+            }
+            assertTrue(waitFor(2000) { gone })
+        }
     }
 }

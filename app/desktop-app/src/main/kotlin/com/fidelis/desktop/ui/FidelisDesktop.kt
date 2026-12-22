@@ -556,9 +556,20 @@ private fun CastSection(p: com.fidelis.desktop.player.DesktopPlayer, t: com.fide
         Text("Casting to ${s.renderer}: ${s.status}", color = if (s.status.contains("delivered") && !s.status.contains("%")) Fx.Good else Fx.Warn)
         Text("${s.transport.lowercase().replace('_', ' ')} · ${formatMs(s.positionMs)}" + (if (!s.connected) " · reconnecting" else ""), color = Fx.TextDim, style = MaterialTheme.typography.bodySmall)
         Text(s.note, color = Fx.TextFaint, style = MaterialTheme.typography.labelSmall)
-        Row {
+        if (s.count > 1) Text("Track ${s.index + 1} of ${s.count}: ${s.title}", color = Fx.TextDim, style = MaterialTheme.typography.bodySmall)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = { scope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { p.cast.previous() } } }) { Text("Previous") }
             TextButton(onClick = { scope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { if (s.transport == "PLAYING") p.cast.pause() else p.cast.play() } } }) { Text(if (s.transport == "PLAYING") "Pause" else "Play") }
+            TextButton(onClick = { scope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { p.cast.next() } } }, enabled = s.index + 1 < s.count) { Text("Next") }
             TextButton(onClick = { scope.launch(kotlinx.coroutines.Dispatchers.IO) { p.cast.stop() } }) { Text("Stop casting") }
+        }
+        s.volume?.let { v ->
+            var vol by remember(v) { mutableStateOf(v.toFloat()) }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Streamer volume ${vol.toInt()}", color = Fx.TextDim, style = MaterialTheme.typography.bodySmall)
+                androidx.compose.material3.Slider(vol, { vol = it }, valueRange = 0f..100f, modifier = Modifier.widthIn(max = 260.dp),
+                    onValueChangeFinished = { scope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { p.cast.setVolume(vol.toInt()) } } })
+            }
         }
         return
     }

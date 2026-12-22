@@ -421,9 +421,17 @@ private fun CastPanel(svc: PlayerService, st: com.fidelis.cast.CastState) {
         Text("${st.title} · ${st.transport.lowercase().replace('_', ' ')} · ${st.positionMs / 1000 / 60}:${"%02d".format(st.positionMs / 1000 % 60)}" +
             (if (!st.connected) " · reconnecting" else ""), style = MaterialTheme.typography.bodySmall, color = Fx.TextDim)
         Text(st.note, style = MaterialTheme.typography.labelSmall, color = Fx.TextFaint)
+        if (st.count > 1) Text("Track ${st.index + 1} of ${st.count}", style = MaterialTheme.typography.labelSmall, color = Fx.TextDim)
         Row {
+            TextButton(onClick = { Thread { runCatching { svc.cast.previous() } }.start() }) { Text("‹") }
             TextButton(onClick = { Thread { runCatching { if (st.transport == "PLAYING") svc.cast.pause() else svc.cast.play() } }.start() }) { Text(if (st.transport == "PLAYING") "Pause" else "Play") }
+            TextButton(onClick = { Thread { runCatching { svc.cast.next() } }.start() }, enabled = st.index + 1 < st.count) { Text("›") }
             TextButton(onClick = { Thread { svc.cast.stop() }.start() }) { Text("Stop casting") }
+        }
+        st.volume?.let { v ->
+            var vol by remember(v) { mutableStateOf(v.toFloat()) }
+            Text("Streamer volume: ${vol.toInt()}", style = MaterialTheme.typography.labelSmall, color = Fx.TextDim)
+            androidx.compose.material3.Slider(vol, { vol = it }, valueRange = 0f..100f, onValueChangeFinished = { Thread { runCatching { svc.cast.setVolume(vol.toInt()) } }.start() })
         }
     }
 }
