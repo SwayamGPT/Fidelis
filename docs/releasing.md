@@ -57,3 +57,19 @@ adb install -r fidelis-diagnostics-0.1.0.apk
 You can also open the APK on the phone after allowing installs from your browser or file manager.
 
 Debug APKs from workflow artifacts are signed with a throwaway CI debug key. Uninstall the release build before installing one, and the other way round.
+
+## In-app updates
+
+Both apps update themselves from the GitHub Releases of this repository (Settings → Updates),
+so every release must keep the file names and checksums they look for:
+
+- Android: `fidelis-<version>.apk` (signed) or `fidelis-<version>-debug.apk`, each with its
+  `.sha256`. Android installs an update only if it is signed with the same key as the installed
+  app, so keep the release key (see above).
+- Windows: `fidelis-player-windows-<version>.msi` with `fidelis-player-windows-<version>.msi.sha256`.
+  The MSI upgrade code must not change; MSI versions are numeric, so a `-suffix` build and the
+  plain release of the same number count as the same version to Windows Installer.
+
+The apps download over HTTPS, check the SHA-256 (GitHub's digest or the `.sha256` file) and
+refuse a file without a matching checksum. The repository must stay public for unauthenticated
+update checks to work.

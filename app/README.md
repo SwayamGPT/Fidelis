@@ -9,6 +9,10 @@ This is the production Gradle build. Phase 0 spikes stay in `android/`, `windows
 | `audio-api` | Kotlin/JVM | Output model shared by Android and Windows: `OutputPlanner` (choose BIT_PERFECT / BIT_PERFECT_PADDED / DSP / SHARED), `OutputAssessor` (verification level + reasons from evidence), audio_flinger and USB descriptor parsers. |
 | `core-playback` | Kotlin/JVM | `PlaybackEngine`: one engine thread and a command queue. Gapless when the format matches; drain and reopen when it changes; seek, repeat, skip broken files, re-plan the device on plug/unplug. `PcmPacker` places integer samples MSB-aligned with zero padding. |
 | `library` | Kotlin/JVM | The library database (SQLDelight, SQLite): Recording → MasteringVariant → AudioFile, releases, playlists, history, downloads + import journal, and a trigger-fed change log for sync. Incremental scanner, confidence-based identity matcher (MBID > ISRC > name + duration; live/remix/acoustic never merge into studio), verification (frame CRCs + MD5, padded-bit detection, SHA-256), duplicate detection, symlink-escape protection. `FlacTagWriter` retags atomically after verifying the copy. |
+| `design` | Kotlin/JVM (no UI toolkit) | The Fidelis Design System, shared by both apps: semantic colour roles, typography, shapes, spacing, elevation, borders and effect flags for 12 styles in light and dark (8 per platform); accents from album art, the theme or a custom colour, corrected for readability; `ThemeValidator` (WCAG contrast on composited colours, incl. translucent surfaces over gradients and a blurred cover); versioned preferences. It imports no Compose, Android, AWT, JNA or audio code (a test enforces it). |
+| `update` | Kotlin/JVM | In-app updates: newest release above the installed version on GitHub Releases, the right file for this install, SHA-256 verified before anything is installed. |
+| `netsource` | Kotlin/JVM | Network sources: Subsonic (original files only), WebDAV/HTTP and SMB. |
+| `cast` | Kotlin/JVM | DLNA/UPnP casting: SSDP discovery and availability, queue advance, renderer volume. |
 | `hub-api` | Kotlin/JVM | Hub API v1 wire types (shared by phone, desktop and hub). |
 | `soulseek` | Kotlin/JVM (Android-safe) | Built-in Soulseek client (no slskd), from the Nicotine+ protocol documentation: login, direct and indirect (PierceFirewall) peer connections so devices behind NAT work, search, folder listings, resumable downloads, sharing with 2 upload slots and a switchable gate, distributed search as a leaf. A fake server in its test fixtures drives end-to-end tests. |
 | `acquisition` | Kotlin/JVM | The acquisition engine: MusicBrainz identity, the built-in client (`NativeNetwork`) or slskd (`SlskdNetwork`), two-stage ranking, durable state machine with retries, full-decode verification, verify-then-promote imports through an `ImportSink`, with a journal and crash recovery. `Acquirer` adds album cards for search results, album downloads (folder listing, cover embedded) and the share index. |
@@ -17,7 +21,7 @@ This is the production Gradle build. Phase 0 spikes stay in `android/`, `windows
 | `hub-control` | Kotlin/JVM | Client of the hub's local control pipe (named pipe on Windows, Unix socket elsewhere): status, library snapshot, file resolution, playback status reports. |
 | `hub-server` | Kotlin/JVM (Windows service) | The hub: Ktor HTTPS API (pairing, scoped tokens, Range audio, sync feed, downloads, SSE), SQLite sole writer, backups, ACL'd control pipe. See [hub-server/README.md](hub-server/README.md). |
 | `desktop-app` | Compose Desktop (Windows) | The Windows player. `PlaybackEngine` over `WasapiSink`, a JNA binding to the Rust WASAPI exclusive-mode engine (`windows/fidelis-audio`, ABI 3: pause without underruns, exact per-generation position, raw mode and what Windows granted about its own processing). `WasapiNegotiator` tries the source's own format, then lossless wider containers; it never resamples, so a device that refuses them all is an explicit error. Library from the hub over the control pipe (files opened directly) or from a folder. Reports what it plays to the hub. |
-| `android-app` | Android | The player (replaces Poweramp). Bit-perfect USB output via `setPreferredMixerAttributes` with `MIXER_BEHAVIOR_BIT_PERFECT`, foreground media service, media session, focus (pauses, never ducks), Fidelis' own library index over the FLACs MediaStore lists, Soulseek search and downloads on the phone itself. UI: dark, album-art led, opening on Now Playing (accent from the cover, hi-fi readout with the bit-perfect verdict), bottom bar Now Playing / Library / Search / Downloads. |
+| `android-app` | Android | The player (replaces Poweramp). Bit-perfect USB output via `setPreferredMixerAttributes` with `MIXER_BEHAVIOR_BIT_PERFECT`, foreground media service, media session, focus (pauses, never ducks), Fidelis' own library index over the FLACs MediaStore lists, Soulseek search and downloads on the phone itself. UI: album-art led, opening on Now Playing (accent from the cover, hi-fi readout with the bit-perfect verdict); bottom bar Now Playing / Library / Search / Downloads on phones, side rail on wide screens; 8 themes in light and dark (Settings → Appearance). |
 
 ## Audio honesty
 The badge says `BIT-PERFECT` only when the evidence reaches `FRAMEWORK_CONFIRMED` (audio_flinger shows a bit-perfect output thread at the source's rate and format on the USB device) with no problem found. Reading audio_flinger needs the DUMP permission, granted once from a computer:
@@ -117,7 +121,7 @@ code is in `android-app/src/main/cpp`, and its host tests run with
 
 ## Playback report and verification (Core Pipeline v1)
 
-Every playback segment produces a report (Sound → *Copy playback report*, text or JSON, on the
+Every playback segment produces a report (Settings → Advanced → *Copy playback report*, text or JSON, on the
 phone and on Windows): the source and what its decoder guarantees, every transformation, what
 the output actually granted, the transport counters, and checks at separate scopes:
 
@@ -137,7 +141,7 @@ scope 3; the scope reached is stated ("verified to USB transfer completion" for 
 Golden SHA-256 fixtures pin the decoder output in CI.
 
 ## DSP / AutoEQ (Phase 8)
-- **Where:** the **Sound** tab on Windows, **Sound** on Android. Settings belong to the output device: a USB DAC by product name on Android, the WASAPI endpoint on Windows. Any device without settings plays bit-perfect.
+- **Where:** the **Sound** page on Windows (processing only; output and buffer settings are in Settings), **Sound** on Android. Settings belong to the output device: a USB DAC by product name on Android, the WASAPI endpoint on Windows. Any device without settings plays bit-perfect.
 - **Presets:** import AutoEQ's `ParametricEQ.txt` (Equalizer APO syntax). Lines the parser does not understand are reported, not skipped silently. Each filter can be switched off, and the preamp can be adjusted. The pane warns when the filters' largest boost exceeds the preamp's cut.
 - **Processing:** decoded integers → 64-bit float → preamp → PEQ → optional resampler.
   - **Android:** float32 output through Android's mixer. That is why DSP turns bit-perfect mode off.
@@ -315,13 +319,14 @@ device becomes the playback engine.
 
 ## Certification, release gate and licences
 
-- **Certify this device** (Sound, Android): while you play through Direct USB, Fidelis records
+- **Certify this device** (Settings → Advanced, Android; Settings → Advanced → *Certify this output device* on Windows): while you play through Direct USB, Fidelis records
   only what it observes. Formats verified to USB transfer completion, hardware volume read back,
   a hot unplug that paused playback, and 30 verified minutes become Verified; the descriptors
   alone give Supported. A failure is never overwritten by a later pass. It produces a
   `docs/hardware/<identity>.yaml` draft to send.
-- **Hardware results:** `docs/hardware/` and `docs/hardware-matrix.md` (the ddHiFi DAC is the
-  first row).
+- **Hardware results:** `docs/hardware/` and `docs/hardware-matrix.md`. The ddHiFi DAC is the
+  first row: Direct USB music verified bit-perfect (24-bit / 96 kHz FLAC, to USB transfer
+  completion) on the owner's OnePlus, 2026-12-22.
 - **Audio tests** (CI, `audio-tests.yml`): the JVM audio suite; the native cores under
   ASan/UBSan and ThreadSanitizer; a zero-allocation check of the real-time paths; the licence
   audit.
@@ -332,8 +337,8 @@ device becomes the playback engine.
 
 ## Updates
 
-Both apps check this project's GitHub Releases once a day (Settings → Updates on Android; Sound
-page on Windows; "Check now" anywhere). Nothing installs on its own:
+Both apps check this project's GitHub Releases once a day (Settings → Updates on both; "Check
+now" there, or the update bar at the top). Nothing installs on its own:
 
 - **Android:** the APK is downloaded, checked against its published SHA-256, and handed to
   Android's package installer. You confirm the install, and Android accepts only an APK signed
@@ -342,3 +347,54 @@ page on Windows; "Check now" anywhere). Nothing installs on its own:
   the installed app in place (the upgrade code stays the same) and Fidelis closes.
 - **Test versions:** 0.x and `-suffix` versions are pre-releases. "Include test versions" is on
   by default while every release is 0.x.
+
+## Themes and layout
+
+Both apps render the same design system (`design`), each in its own way (Material 3 on Android,
+a Windows-style layout on Windows). Theme state is UI only: changing it never touches the
+playback service or the engine, never restarts anything, and never interrupts USB audio
+(tested: 500 rapid theme changes during gapless playback leave the stream bit-exact).
+
+| Android (Settings → Appearance) | Windows (Settings → Appearance) |
+|---|---|
+| **Fidelis** (default): the original near-black / warm white | **Fidelis** (default) |
+| **Material You**: wallpaper colours, re-applied when the wallpaper changes | **Fluent**: Mica-like layers, your Windows accent colour, Segoe UI Variable* |
+| **Minimal**: neutral, compact | **Windows**: professional dark grey or light grey |
+| **AMOLED**: true black or pure white | **AMOLED**: true black or pure white |
+| **Glass**: frosted panels over the blurred cover | **Glass**: translucent panels, floating rail |
+| **Soft**: neumorphic, one tone | **Modern Media**: artwork-led, huge cover, big type |
+| **Brutalist**: monospace, square, thick outlines | **Minimal**: clean, tight |
+| **Vibrant**: rich gradients, made for artwork | **Neon**: navy, cyan and magenta, glow on active items only |
+
+\* Real Mica and Acrylic need window effects Compose Desktop cannot use; Fluent recreates the look.
+
+- **Light and dark:** every theme has both. *Follow system* uses the phone's dark mode, or the
+  Windows *apps* setting (read from the registry; if unreadable, dark).
+- **Accent:** from the album art (default; computed once per track), the theme's own (Material
+  You's wallpaper colour, Fluent's Windows accent), or a custom colour (swatches and a hue
+  slider). Accents are adjusted when needed so text stays readable (WCAG 4.5:1 for text, 3:1
+  for controls); Settings says when that happened.
+- **Accessibility:** *Reduce motion* makes colour changes instant (Android also follows the
+  system animation setting). *Reduce transparency* gives solid panels and no blurred cover
+  (also automatic on low-RAM phones). The gallery previews use fixed sample content, so they do
+  not change with the playing song.
+- **Preferences** are stored per device (Android and Windows are separate) and survive updates.
+  The old *Pure black* switch becomes AMOLED dark.
+
+**Layout**
+- **Android:** compact phones get the bottom bar; wider screens (≥ 600 dp) a side rail, and Now
+  Playing puts the artwork beside the details. Library: sections (Albums, Artists, Tracks,
+  Playlists) as one segmented control, adaptive album grid, placeholders while indexing.
+  Settings: grouped cards (Appearance, Playback, Downloads, Updates, Advanced).
+- **Windows:** rail grouped into Listen, Discover and Tools, Settings pinned at the bottom
+  (tooltips on every item). Now Playing stacks below 1000 dp and splits artwork and details
+  above, with a maximum content width on large monitors. The window remembers its size,
+  position and maximised state.
+- **Windows shortcuts:** Space play/pause · Ctrl+→ / Ctrl+← next/previous · Ctrl+F search ·
+  Ctrl+L library · Ctrl+, settings. There is no volume key: Fidelis leaves volume to the device
+  so the signal stays bit-perfect.
+
+**Checks:** `:design:test` validates all 32 platform/style/mode combinations with hostile
+accents; `DesktopThemeTest` renders the 16 Windows combinations to
+`desktop-app/build/theme-shots/` and checks them; CI records the 16 Android combinations with
+Paparazzi (`-Pscreenshots`, uploaded as the `android-theme-shots-*` artifact).

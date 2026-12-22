@@ -19,6 +19,7 @@ summary. Hardware items are filled from `docs/hardware/`; they never come from C
 | 12 | Hardware results documented | `docs/hardware/*.yaml` and `docs/hardware-matrix.md` updated for this release | person |
 | 14 | Cross-platform determinism | Golden SHA-256 decode tests pass on Linux and Windows (App workflow, both jobs) | CI |
 | 13 | Licence audit | `scripts/licence-audit.sh` (every dependency listed; no GPL headers) | CI |
+| 15 | Themes readable and isolated from audio | `:design:test` (32 combinations, WCAG contrast); `DesktopThemeTest` (16 Windows screenshots, rapid switching during gapless playback stays bit-exact); Android Paparazzi images reviewed | CI + person |
 
 ## Notes
 - Processing (DSP) runs on the engine thread that also feeds the output; decoding runs ahead on

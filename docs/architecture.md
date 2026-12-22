@@ -53,6 +53,7 @@ or slskd. The hub and slskd remain an optional route. Sharing and data rules:
 | `data/sync` | Change-log client, Range resume, SHA-256 check, verify-then-promote |
 | `audio/api` | `AudioEngine`, `AudioFormatNegotiator`, `AudioOutputStatus{mode, verificationLevel, sourceFormat, outputFormat, device, reason}` |
 | `audio/android`, `audio/windows` | Platform backends |
+| `design` (`app/design`) | Design system: semantic colour roles, typography, shapes, effects, 12 themes x light/dark, contrast validation, theme preferences. Pure Kotlin; each app renders it (Material 3 on Android, Compose Desktop on Windows). Never depends on playback. |
 | `hub/server`, `ui/compose`, `androidApp`, `desktopApp` | Hub service, shared UI, app shells |
 
 JVM-only libraries stay in platform source sets.

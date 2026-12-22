@@ -10,7 +10,11 @@
 
 A local-first music platform for Android 14+ and Windows. Your own FLAC library plays bit-perfect through a USB DAC. Spotify is an optional remote-controlled fallback. A separate, user-started acquisition workflow (slskd) fills the library.
 
-The architecture is frozen; see [`docs/architecture.md`](docs/architecture.md). Production code lives in [`app/`](app/README.md); Phase 0 spikes live apart from it, so experiments never become accidental architecture. Phases 0–8 are implemented in software: the Android and Windows players, the library, the hub, acquisition, Spotify, phone ↔ hub sync and DSP/AutoEQ are in `app/`. Hardware runs (DAC, phone, PC, slskd, a Spotify account) are still pending.
+The architecture is frozen; see [`docs/architecture.md`](docs/architecture.md). Production code lives in [`app/`](app/README.md); Phase 0 spikes live apart from it, so experiments never become accidental architecture. Phases 0–8 and P0–P10 are implemented in software: the Android and Windows players, the library, the hub, the built-in Soulseek client, Spotify, phone ↔ hub sync, DSP/AutoEQ, Direct USB, the authenticity inspector, loudness and lyrics, network sources, DLNA casting and in-app updates are in `app/`.
+
+**Hardware status:** on the owner's OnePlus (Android 16, no bit-perfect mixer), Direct USB plays a 24-bit / 96 kHz FLAC to the Headphone Zone × DDHiFi DAC **bit-perfect, verified to USB transfer completion** (2026-12-22). Other rates, the full certification run, Windows hardware, slskd and a Spotify account are still pending; see [`docs/hardware-matrix.md`](docs/hardware-matrix.md).
+
+**Look and feel:** both apps share one design system (`app/design`): 8 themes on Android (Fidelis, Material You, Minimal, AMOLED, Glass, Soft, Brutalist, Vibrant) and 8 on Windows (Fidelis, Fluent, Windows, AMOLED, Glass, Modern Media, Minimal, Neon), each in light and dark, with Follow system, an accent from the album art, the theme or your own colour, and reduce motion / transparency. Fidelis (the original look) is the default. See [Themes](app/README.md#themes-and-layout).
 
 ```
 .github/workflows/app.yml       CI: production build (tests, lint, player APK); signed player APK on v* tags
@@ -21,18 +25,29 @@ The architecture is frozen; see [`docs/architecture.md`](docs/architecture.md). 
 docs/
   architecture.md           frozen architecture spec
   spotify-policy-review.md  D3: what Fidelis may do with Spotify (quoted, dated)
-  releasing.md              signing secrets, cutting a release, verifying downloads
+  releasing.md              signing secrets, cutting a release, verifying downloads, in-app updates
+  release-checklist.md      the release gate (CI and person checks)
+  hardware-matrix.md        devices tested, with evidence; profiles in docs/hardware/
+  licenses.md               every dependency and its licence (checked by scripts/licence-audit.sh)
+  windows-asio.md           why Windows output is WASAPI exclusive, not ASIO
 app/                        production Gradle build (see app/README.md)
-  codec-flac/               own FLAC decoder with MD5-verified bit-exact output
+  codec-flac/               own FLAC decoder with MD5-verified bit-exact output (+ DSF/DFF, DoP)
   audio-api/                output planning + verification model (shared Android/Windows)
-  core-playback/            playback engine: gapless, format changes, seek, device re-plan
-  library/                  library DB (SQLDelight), scanner, identity matching, verification
+  core-playback/            playback engine: gapless, crossfade, format changes, seek, device re-plan
+  dsp/                      EQ/AutoEQ, resampler, dither, true-peak limiter (never called bit-perfect)
+  library/                  library DB (SQLDelight), scanner, identity matching, verification, playlists
+  soulseek/, acquisition/   built-in Soulseek client; verified, journalled acquisition engine
+  netsource/                Subsonic, WebDAV/HTTP and SMB sources (original files only)
+  cast/                     DLNA/UPnP casting with queue, volume and availability
+  design/                   design system: tokens, 12 themes x light/dark, contrast checks (pure Kotlin)
+  update/                   in-app updates from GitHub Releases (SHA-256 verified)
   hub-api/, hub-server/     the Windows hub service: HTTPS API, pairing, sync, control pipe
   hub-client/               phone side of the hub: pinned HTTPS, sync, offline copies, resolver
   hub-control/              control-pipe client (desktop app, CLI)
   spotify/                  Spotify provider: PKCE, Connect control, search, session arbiter (policy-gated)
   desktop-app/              the Windows player (Compose Desktop, WASAPI exclusive via the Rust engine)
-  android-app/              the Android player (bit-perfect USB output)
+  android-app/              the Android player (bit-perfect mixer, Direct USB, AAudio exclusive)
+CONTRIBUTING.md             how to contribute (see LICENSE: proprietary, contributions welcome)
 android/                    Phase 0 Android spike (Gradle project)
   core-diag/                pure-Kotlin parsers + pass/fail verdict logic (JVM unit tests)
   audio-diagnostics/        diagnostics APK: DAC detection, direct AudioTrack bit-perfect tests, Media3 spike
