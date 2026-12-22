@@ -3,6 +3,7 @@ package com.fidelis.player.audio.usb
 import android.content.Context
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
+import android.os.Build
 import android.os.SystemClock
 import android.util.Log
 import com.fidelis.audio.api.AudioOutputStatus
@@ -13,25 +14,35 @@ import com.fidelis.audio.api.FormatSpec
 import com.fidelis.audio.api.MixerSelection
 import com.fidelis.audio.api.OutputMode
 import com.fidelis.audio.api.OutputPlan
+import com.fidelis.audio.api.SoftwareVolume
 import com.fidelis.audio.api.UsbAudioCapability
 import com.fidelis.audio.api.UsbAudioDescriptors
 import com.fidelis.audio.api.UsbCapabilities
 import com.fidelis.audio.api.UsbChoice
 import com.fidelis.audio.api.UsbClockQuery
+import com.fidelis.audio.api.UsbDacIdentity
+import com.fidelis.audio.api.UsbDacReport
 import com.fidelis.audio.api.UsbFormatChooser
 import com.fidelis.audio.api.UsbStreamStats
+import com.fidelis.audio.api.VerificationLevel
 import com.fidelis.player.audio.AndroidAudioOutput
 import com.fidelis.playback.OutputNegotiator
 import com.fidelis.playback.PcmSink
+import java.util.Locale
 
 /**
  * The output the playback engine sees: Android's output (bit-perfect mixer or shared mixer), or,
  * when Direct USB is switched on and the DAC offers the source format exactly, Fidelis driving
  * the DAC itself. All USB logic stays behind [PcmSink] and [OutputNegotiator].
  *
- * The DAC is claimed only on play() (lazily) and handed back on close() (the service reopens the
- * engine after a long pause so other apps get the DAC back) or on a switch to the mixer. Android's own volume does not apply while it is held, so the
- * session sets and verifies the DAC's hardware volume before any audio is sent.
+ * Threading: every session operation (claim, configure, write, restart, release) runs on the
+ * engine thread. Other threads only read stats, change the volume, or raise flags
+ * ([deviceDetached], [healthCheck]) that the engine thread acts on.
+ *
+ * The DAC is claimed only on play() and handed back on close() (the service reopens the engine
+ * after a long pause, on Bluetooth, and when switched off) or when a track needs the mixer.
+ * Android's own volume does not apply while it is held: the DAC's hardware volume is set and
+ * read back before any audio, or, without one, a dithered software volume attenuates.
  */
 class DirectUsbOutput(
     private val ctx: Context,
@@ -40,26 +51,38 @@ class DirectUsbOutput(
     private val dspActive: () -> Boolean,
     /** Called (any thread) when the DAC is taken or handed back, or the volume changes. */
     private val onChange: () -> Unit,
+    /** Called (engine thread) after falling back to the mixer: the service reopens playback once Android has the DAC again. */
+    private val onFellBack: () -> Unit = {},
 ) : PcmSink, OutputNegotiator {
+    /** DACs (by descriptor fingerprint) where direct USB failed: not retried until re-enabled or re-plugged. */
+    private val failed = java.util.concurrent.ConcurrentHashMap<String, String>()
+    fun clearFailures() { failed.clear(); lastFailure = null }
     private val um = ctx.getSystemService(UsbManager::class.java)
 
     private class Target(val cap: UsbAudioCapability, val choice: UsbChoice, val format: FormatSpec, val device: UsbDevice)
 
     @Volatile private var session: DirectUsbSession? = null
-    /** The latest plan() answer (may be a prediction for the next track)... */
     private var lastPlan: OutputPlan? = null
     private var planned: Target? = null
-    /** ...and what the sink was actually opened for. */
     private var activePlan: OutputPlan? = null
     private var target: Target? = null
-    /** true: this sink plays through [session]; false: through [android]. */
     @Volatile private var direct = false
     @Volatile var lastFailure: String? = null; private set
+    @Volatile var lastNote: String? = null; private set
     @Volatile private var setup: DirectUsbSetup? = null
-    /** Android sees the DAC disappear and reappear when it is claimed and released: those events are ours. */
     @Volatile private var transitionAt = 0L
-    private var playedBase = 0L
+    /** Frames already played (or dropped) by an earlier stream/backend since the last open or flush. */
+    private var base = 0L
     private val fingerprints = mutableMapOf<String, String>()
+    @Volatile private var gone = false
+    @Volatile private var unhealthy: String? = null
+    private var restarts = 0
+
+    // Transform: mono duplication and software volume, into a scratch buffer.
+    private var soft: SoftwareVolume? = null
+    private var dupBytes = 0          // >0: mono samples of this many bytes are sent twice
+    private var scratch = ByteArray(0)
+    private var scratch2 = ByteArray(0)
 
     val holding get() = session != null
     val heldSession get() = session
@@ -73,7 +96,6 @@ class DirectUsbOutput(
         try { c.rawDescriptors?.let { DacProfile.fingerprint(it) } } finally { c.close() }
     }?.also { fingerprints[dev.deviceName] = it }
 
-    /** Capabilities from the held session, else from descriptors plus cached clock rates. */
     private fun capabilities(dev: UsbDevice): List<UsbAudioCapability>? {
         session?.takeIf { it.device.deviceName == dev.deviceName }?.let { return it.caps }
         val fp = fingerprint(dev) ?: return null
@@ -83,16 +105,18 @@ class DirectUsbOutput(
         return UsbCapabilities.discover(UsbAudioDescriptors.parse(raw), object : UsbClockQuery { override fun ranges(clockId: Int) = ranges[clockId] })
     }
 
-    /** Why direct USB is not used for [source], or null with the target when it is. */
     private fun decide(source: FormatSpec): Pair<Target?, String> {
         if (!prefs.enabled) return null to "Direct USB is off"
         if (dspActive()) return null to "DSP is on"
+        android.bluetoothOutput()?.let { return null to "a Bluetooth output (${it.productName}) is connected" }
         val dev = audioDevice() ?: return null to "no USB audio device"
-        if (!um.hasPermission(dev)) return null to "no USB permission yet (turn Direct USB off and on in Sound)"
+        if (!um.hasPermission(dev)) return null to "no USB permission (turn Direct USB off and on in Sound)"
+        fingerprint(dev)?.let { fp -> failed[fp]?.let { return null to "it failed on this DAC ($it); turn Direct USB off and on to retry" } }
         val caps = capabilities(dev) ?: return null to "this DAC's rates are not known yet (open Sound and turn Direct USB on)"
         val c = UsbFormatChooser.choose(caps, source.sampleRate, source.sourceBits, source.channels)
         val cap = c.capability ?: return null to (c.explanation.lastOrNull() ?: "no matching setting")
         val enc = cap.encoding ?: return null to "unsupported subslot"
+        // The engine packs the source's channels; a duplicated mono stream is widened here.
         return Target(cap, c, FormatSpec(source.sampleRate, enc, source.channels, source.sourceBits), dev) to c.explanation.last()
     }
 
@@ -102,7 +126,6 @@ class DirectUsbOutput(
             OutputPlan(OutputMode.DIRECT_USB, source, t.format, MixerSelection.None("direct USB"),
                 "Direct USB (experimental): Fidelis drives the DAC itself, bypassing Android's mixer; $why")
         } else if (holding) {
-            // Android cannot see the DAC while Fidelis holds it: plan its shared mixer at the source format.
             OutputPlan(OutputMode.SHARED, source, source, MixerSelection.None("direct USB not used"),
                 "Direct USB not used ($why): Android's mixer is used")
         } else {
@@ -120,33 +143,36 @@ class DirectUsbOutput(
         val t = planned
         activePlan = p
         target = t
+        base = 0
+        restarts = 0
         if (p?.mode == OutputMode.DIRECT_USB && t != null && t.format == format) {
             android.close()
             direct = true
             lastFailure = null
-            // The DAC is claimed on play(); keep a held session only if it is the same DAC.
             session?.let { if (it.device.deviceName != t.device.deviceName) releaseSession(false) }
             session?.let { configure(it, t) }
         } else {
             if (holding) releaseSession(waitForAndroid = true)
             direct = false
-            // Re-plan now that Android sees the DAC again, so a bit-perfect mixer is requested if offered.
             p?.let { android.plan(it.source) }
             android.open(format)
         }
-        playedBase = 0
     }
 
     private fun configure(s: DirectUsbSession, t: Target): Boolean {
         if (s.capability == t.cap && s.rate == t.format.sampleRate && s.handle != 0L) return true
         val err = s.configure(t.cap, t.format.sampleRate, prefs.bufferMs)
-        setup = DirectUsbSetup(t.device.productName ?: "USB DAC", t.cap, t.choice, t.format.sampleRate, s.rateReadback, s.currentDb,
-            DacProfile.match(DacProfile.BUILT_IN, t.device.vendorId, t.device.productId, s.raw)?.confirmed == true)
+        dupBytes = if (t.choice.duplicateMono) t.cap.subslotBytes else 0
+        soft = if (s.softwareVolume) t.cap.encoding?.let { SoftwareVolume(t.format.sourceBits.coerceAtLeast(8), it) }?.also { it.gainDb = s.currentDb } else null
+        setup = DirectUsbSetup(t.device.productName ?: "USB DAC", t.cap, t.choice, t.format.sampleRate, s.rateReadback,
+            if (s.softwareVolume) null else s.currentDb,
+            DacProfile.match(DacProfile.BUILT_IN, t.device.vendorId, t.device.productId, s.raw)?.confirmed == true,
+            if (s.softwareVolume) s.currentDb else null)
         if (err != null) { fallBack("could not configure the DAC: $err"); return false }
+        lastNote = "rate change took ${s.lastConfigureMs} ms"
         return true
     }
 
-    /** Claims the DAC and configures it for the current target. False = fell back to the mixer. */
     private fun ensureDirect(): Boolean {
         val t = target ?: return false
         val s = session ?: run {
@@ -156,15 +182,21 @@ class DirectUsbOutput(
         return configure(s, t)
     }
 
-    /** Direct USB failed: hand the DAC back and continue through Android's mixer at the same format. */
+    /** Direct USB failed: hand the DAC back and continue through Android's mixer, keeping the position. */
     private fun fallBack(why: String) {
         Log.w(TAG, "Direct USB: $why")
         lastFailure = why
+        (session?.fingerprint ?: target?.device?.let { fingerprint(it) })?.let { failed[it] = why }
+        base += carriedFrames()
         releaseSession(waitForAndroid = true)
         direct = false
         activePlan?.let { android.plan(it.source) }
-        activePlan?.trackFormat?.let { android.open(it) }
+        activePlan?.trackFormat?.let { android.open(it); android.play() }
+        onFellBack()
     }
+
+    /** Frames the current stream accounted for: queued audio is treated as played (it is dropped). */
+    private fun carriedFrames(): Long = session?.stats()?.queuedFrames ?: 0
 
     private fun releaseSession(waitForAndroid: Boolean, deviceGone: Boolean = false) {
         val s = session ?: return
@@ -182,25 +214,72 @@ class DirectUsbOutput(
 
     private val h get() = session?.handle?.takeIf { it != 0L }
 
+    /**
+     * The stream stopped (failure, lost device, revoked permission) or a health check failed:
+     * restart it once on the same settings, else hand the DAC to Android's mixer. The position is
+     * carried over; only the audio queued in the failed stream (at most the buffer) is skipped.
+     * Returns false when playback cannot continue at all (the DAC is gone).
+     */
+    private fun recover(why: String): Boolean {
+        unhealthy = null
+        val dev = target?.device
+        val present = dev != null && um.deviceList.values.any { it.deviceName == dev.deviceName }
+        if (gone || !present) {
+            base += carriedFrames()
+            releaseSession(waitForAndroid = false, deviceGone = true)
+            gone = false
+            throw IllegalStateException("The USB DAC was disconnected")
+        }
+        val s = session
+        if (s != null && restarts == 0 && um.hasPermission(dev!!)) {
+            restarts++
+            val carried = carriedFrames()
+            val err = s.restart(prefs.bufferMs)
+            if (err == null) {
+                base += carried
+                lastNote = "stream restarted after: $why"
+                h?.let { UsbNative.streamPlay(it) }
+                return true
+            }
+        }
+        fallBack(why)
+        return true
+    }
+
     override fun write(data: ByteArray, off: Int, len: Int): Int {
         if (!direct) return android.write(data, off, len)
+        unhealthy?.let { recover(it); return if (direct) 0 else android.write(data, off, len) }
         val handle = h ?: run { if (!ensureDirect()) return android.write(data, off, len); h ?: return 0 }
-        val n = UsbNative.streamWrite(handle, data, off, len, 5)
-        if (n < 0) throw IllegalStateException("Direct USB stream stopped (errno ${-n})")
-        return n
+        // Mono duplication and software volume go through scratch buffers.
+        var src = data; var so = off; var sl = len; var factor = 1
+        if (dupBytes > 0) {
+            if (scratch2.size < len * 2) scratch2 = ByteArray(len * 2)
+            var o = 0; var i = off
+            while (i + dupBytes <= off + len) { System.arraycopy(data, i, scratch2, o, dupBytes); System.arraycopy(data, i, scratch2, o + dupBytes, dupBytes); o += 2 * dupBytes; i += dupBytes }
+            src = scratch2; so = 0; sl = o; factor = 2
+        }
+        val sv = soft
+        if (sv != null && !sv.unity) {
+            if (scratch.size < sl) scratch = ByteArray(sl)
+            sv.process(src, so, sl, scratch)
+            src = scratch; so = 0
+        }
+        val n = UsbNative.streamWrite(handle, src, so, sl, 5)
+        if (n < 0) { recover("stream stopped (errno ${-n})"); return 0 }
+        return n / factor
     }
 
     override fun play() {
         if (!direct) return android.play()
-        if (h == null && !ensureDirect()) return android.play()
+        if (h == null && !ensureDirect()) return
         h?.let { UsbNative.streamPlay(it) }
     }
 
     override fun pause() { if (direct) h?.let { UsbNative.streamPause(it) } else android.pause() }
 
     override fun flush() {
+        base = 0
         if (!direct) return android.flush()
-        playedBase = 0
         h?.let { UsbNative.streamFlush(it) }
     }
 
@@ -208,7 +287,7 @@ class DirectUsbOutput(
 
     fun stats(): UsbStreamStats? = if (direct) session?.stats() else null
 
-    override fun playedFrames(): Long = if (!direct) android.playedFrames() else playedBase + (stats()?.playedFrames ?: 0)
+    override fun playedFrames(): Long = base + if (!direct) android.playedFrames() else (stats()?.playedFrames ?: 0)
     override fun pendingFrames(): Long {
         if (!direct) return android.pendingFrames()
         val s = stats() ?: return 0
@@ -219,36 +298,77 @@ class DirectUsbOutput(
         android.close()
         releaseSession(waitForAndroid = false, deviceGone = gone)
         gone = false
+        unhealthy = null
         direct = false
     }
 
-    @Volatile private var gone = false
+    /** The DAC was unplugged (any thread): acted on by the engine thread. */
+    fun deviceDetached() { fingerprints.clear(); failed.clear(); if (holding) gone = true }
 
     /**
-     * The DAC was unplugged (any thread). Only marks it: the native stream already stops on
-     * ENODEV, and the session is dropped on the engine thread when the service reopens the engine.
+     * Called periodically (any thread). Flags a held DAC whose USB permission was revoked, that
+     * disappeared without a detach broadcast, or whose stream died (e.g. another app took it);
+     * the engine thread then restarts or falls back on its next write.
      */
-    fun deviceDetached() { fingerprints.clear(); if (holding) gone = true }
+    fun healthCheck() {
+        val s = session ?: return
+        val dev = s.device
+        val why = when {
+            um.deviceList.values.none { it.deviceName == dev.deviceName } -> { gone = true; "the DAC disappeared" }
+            !um.hasPermission(dev) -> "USB permission for the DAC was revoked"
+            else -> s.stats()?.takeIf { !it.alive }?.let { "stream ${it.stateName} (errno ${it.lastErrno})" }
+        }
+        if (why != null) unhealthy = why
+    }
 
-    // ---- status and volume -------------------------------------------------------------------
-    /** Status for the UI when the current plan is direct, null otherwise (the mixer verifier applies). */
+    // ---- status, volume, report --------------------------------------------------------------
     fun status(plan: OutputPlan): AudioOutputStatus? {
         if (plan.mode != OutputMode.DIRECT_USB) return null
         lastFailure?.let { why ->
-            return AudioOutputStatus(OutputMode.SHARED, com.fidelis.audio.api.VerificationLevel.NONE, plan.source, plan.trackFormat, null,
+            return AudioOutputStatus(OutputMode.SHARED, VerificationLevel.NONE, plan.source, plan.trackFormat, null,
                 listOf("Direct USB failed: $why", "Playing through Android's mixer instead"), mixerNote = "direct USB failed")
         }
         val su = setup ?: return null
         val st = stats() ?: return null
-        return DirectUsbAssessor.assess(plan, su.copy(volumeDb = session?.currentDb ?: su.volumeDb), st)
+        val s = session
+        val now = if (s?.softwareVolume == true) su.copy(volumeDb = null, softwareVolumeDb = s.currentDb) else su.copy(volumeDb = s?.currentDb ?: su.volumeDb)
+        return DirectUsbAssessor.assess(plan, now, st)
     }
 
     fun setVolumeDb(db: Double): Double? {
         val s = session ?: return null
         val v = s.setVolume(db) ?: return null
+        soft?.gainDb = s.currentDb
         prefs.setLastDb(s.fingerprint, v.toFloat())
         onChange()
         return v
+    }
+
+    /** The USB DAC report with the live playback section, while Fidelis holds the DAC. */
+    fun liveReport(redact: Boolean): String? {
+        val s = session ?: return null
+        val d = s.device
+        val id = UsbDacIdentity(d.productName ?: "USB audio device", d.manufacturerName, d.vendorId, d.productId,
+            runCatching { d.version.split('.').let { (a, b) -> (a.toInt() shl 8) or b.toInt(16) } }.getOrNull(), runCatching { d.serialNumber }.getOrNull(), d.deviceName)
+        val st = stats()
+        val rate = s.rate.takeIf { it > 0 }
+        val live = buildList {
+            add("Setting: " + (s.capability?.let { "${it.label} at ${s.rate} Hz, DAC reads back ${s.rateReadback ?: "nothing"} Hz" } ?: "not configured"))
+            add(if (s.softwareVolume) "Volume: software %.0f dB (%s)".format(Locale.ROOT, s.currentDb, s.softwareVolumeReason) else "Volume: DAC hardware %.1f dB (read back)".format(Locale.ROOT, s.currentDb))
+            add("Buffer setting: ${prefs.bufferMs} ms; ${lastNote ?: ""}".trimEnd(' ', ';'))
+            if (st != null) {
+                add("Stream: ${st.stateName}, ${st.packetsPerUrb} packets × ${st.serviceUs} µs per URB, thread priority ${st.priorityName}")
+                add("Frames: queued ${st.queuedFrames}, submitted ${st.submittedFrames}, completed ${st.completedFrames} (transport), played ≈ ${st.playedFrames} (estimate)")
+                add("Buffer now: ${st.ringFrames} of ${st.ringCapacityFrames} frames" + (rate?.let { " (${st.ringFrames * 1000 / it} ms)" } ?: ""))
+                add("Underruns ${st.underruns}, URB errors ${st.urbErrors}, packet errors ${st.packetErrors}, recoveries ${st.recoveries}, URBs completed ${st.urbsCompleted}, last errno ${st.lastErrno}")
+                add("Clock: ${st.feedbackName}" + if (st.feedbackKind != 0) ", DAC at %.2f Hz, %d accepted, %d rejected, %d re-arms%s".format(Locale.ROOT,
+                    st.feedbackRateHz, st.feedbackAccepted, st.feedbackRejected, st.feedbackRearms, if (st.feedbackLost) ", FEEDBACK LOST" else "") else "")
+                add("Segment integrity: " + if (st.interrupted) "interrupted (underrun, transport error or feedback loss since the last track/seek)" else "intact")
+            }
+            lastFailure?.let { add("Last failure: $it") }
+        }
+        val android = "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}) · ${Build.MANUFACTURER} ${Build.MODEL}"
+        return UsbDacReport.build(id, s.raw, s.desc, s.caps, android, null, DacProfile.match(DacProfile.BUILT_IN, d.vendorId, d.productId, s.raw), redact, live)
     }
 
     companion object { private const val TAG = "FidelisDirectUsb" }

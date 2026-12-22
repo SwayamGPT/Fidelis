@@ -28,11 +28,13 @@ JNIEXPORT jstring JNICALL Java_com_fidelis_player_audio_usb_UsbNative_probeStrea
 
 #define STREAM(h) ((usb_stream *)(intptr_t)(h))
 
-/* Returns a handle, or -errno. */
+/* Returns a handle, or -errno. fbKind: 0 none, 1 explicit, 2 implicit. */
 JNIEXPORT jlong JNICALL Java_com_fidelis_player_audio_usb_UsbNative_streamCreate(JNIEnv *env, jclass cls, jint fd, jint ep, jint maxPacket,
-        jint bInterval, jboolean highSpeed, jint frameBytes, jint rate, jint bufferMs) {
+        jint bInterval, jboolean highSpeed, jint frameBytes, jint rate, jint bufferMs,
+        jint fbKind, jint fbEp, jint fbMax, jint fbInterval, jint fbFrameBytes, jboolean quirk1616) {
     (void)env; (void)cls;
-    usb_stream_config c = { fd, ep, maxPacket, bInterval, highSpeed ? 1 : 0, frameBytes, rate, bufferMs, 8, 8000 };
+    usb_stream_config c = { usb_ops_fd(fd), ep, maxPacket, bInterval, highSpeed ? 1 : 0, frameBytes, rate, bufferMs, 8, 8000,
+                            fbKind, fbEp, fbMax, fbInterval, fbFrameBytes, quirk1616 ? 1 : 0 };
     int err = 0;
     usb_stream *s = usb_stream_create(&c, &err);
     return s ? (jlong)(intptr_t)s : -(jlong)err;

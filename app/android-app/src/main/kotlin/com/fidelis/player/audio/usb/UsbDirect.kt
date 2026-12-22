@@ -173,6 +173,28 @@ class UsbDirect(private val ctx: Context) {
                 val p = l.split('|', limit = 5)
                 if (p.size == 5) st += ProbeStage(p[0], p[1] == "1", p[4], p[2].toIntOrNull()?.takeIf { it != 0 }, p[3].toLongOrNull())
             }
+            // The streaming engine itself: create, play ~150 ms of silence, read its counters, destroy.
+            if (st.all { it.ok }) {
+                t = t0()
+                val kind = when (cap.feedbackKind) { com.fidelis.audio.api.FeedbackKind.EXPLICIT -> 1; com.fidelis.audio.api.FeedbackKind.IMPLICIT -> 2; else -> 0 }
+                val hs = UsbNative.speed(c.fileDescriptor) >= 3
+                val h = UsbNative.streamCreate(c.fileDescriptor, cap.endpointAddress, cap.endpointMaxBytes, cap.endpointInterval, hs, cap.frameBytes, rate, 200,
+                    kind, cap.feedbackEndpoint ?: 0, cap.feedbackMaxBytes ?: 0, cap.feedbackInterval ?: 1, cap.feedbackFrameBytes ?: 0, false)
+                if (UsbNative.isError(h)) st += ProbeStage("stream engine", false, "streamCreate failed", errno = (-h).toInt(), micros = us(t))
+                else {
+                    val silence = ByteArray(cap.frameBytes * rate / 10)
+                    UsbNative.streamWrite(h, silence, 0, silence.size, 50)
+                    UsbNative.streamPlay(h)
+                    Thread.sleep(150)
+                    val v = LongArray(UsbNative.STATS); UsbNative.streamStats(h, v)
+                    val s = com.fidelis.audio.api.UsbStreamStats.of(v)
+                    UsbNative.streamDestroy(h)
+                    val ok = s.urbsCompleted > 5 && s.urbErrors == 0L && s.packetErrors == 0L && s.alive
+                    st += ProbeStage("stream engine", ok, "${s.stateName}: ${s.urbsCompleted} URBs completed, ${s.completedFrames} frames, " +
+                        "${s.urbErrors} URB errors, ${s.packetErrors} packet errors, priority ${s.priorityName}, ${s.feedbackName}",
+                        errno = s.lastErrno.takeIf { it != 0 }, micros = us(t))
+                }
+            }
         } catch (e: Exception) {
             st += ProbeStage("error", false, "${e.javaClass.simpleName}: ${e.message}")
         } finally {

@@ -34,6 +34,8 @@ object UsbDacReport {
         probe: UsbProbeResult? = null,
         profile: DacProfile? = null,
         redact: Boolean = false,
+        /** Live playback section (stream stats, volume, setup) while Fidelis holds the DAC. */
+        live: List<String> = emptyList(),
     ): String = buildString {
         appendLine("Fidelis USB DAC report")
         appendLine("Device: ${id.name}" + (id.manufacturer?.let { " · $it" } ?: ""))
@@ -57,11 +59,12 @@ object UsbDacReport {
         appendLine("Capabilities:")
         caps.forEach { c ->
             appendLine(" - if ${c.interfaceNumber} ${c.label} · ep 0x%02x max %d B interval %d".format(c.endpointAddress, c.endpointMaxBytes, c.endpointInterval) +
-                (c.feedbackEndpoint?.let { " · feedback 0x%02x".format(it) } ?: "") +
+                (c.feedbackEndpoint?.let { " · ${c.feedbackKind.name.lowercase()} feedback 0x%02x".format(it) + (c.feedbackInterface?.let { i -> " on if $i alt ${c.feedbackAlternate}" } ?: "") } ?: "") +
                 " · rates " + (if (c.rates.isEmpty()) "unknown" else c.rates.joinToString { r -> if (r.first == r.last) "${r.first}" else "${r.first}-${r.last}" }) +
                 (c.clockSourceId?.let { " · clock $it via ${c.clockPath}" } ?: "") +
                 (c.unsupported?.let { " · UNSUPPORTED: $it" } ?: ""))
         }
+        appendLine("DSD: " + DopPacker.support(caps))
         appendLine()
         appendLine("Chooser:")
         for ((rate, bits) in listOf(44100 to 16, 44100 to 24, 48000 to 24, 96000 to 24, 192000 to 24)) {
@@ -75,6 +78,11 @@ object UsbDacReport {
                 appendLine(" ${if (s.ok) "✓" else "✗"} ${s.name}: ${s.detail}" + (s.errno?.let { " (errno $it)" } ?: "") + (s.micros?.let { " [${it} µs]" } ?: ""))
             }
             appendLine("Note: URB completion means the host controller finished the transfer, not that the DAC played it.")
+        }
+        if (live.isNotEmpty()) {
+            appendLine()
+            appendLine("Live direct USB playback:")
+            live.forEach { appendLine(" - $it") }
         }
         appendLine()
         appendLine("Raw descriptors (${raw.size} bytes):")

@@ -78,6 +78,31 @@ speed, synchronous endpoint, 16/24/32-bit at 44.1–384 kHz (no 88.2/176.4).
   direct USB is not used.
 - **Handing back**: 15 s after pausing (or on switching off, on a mixer-only track, or on unplug)
   the DAC returns to Android with its original volume, so other apps (Spotify) can use it.
+- **Clocking**: synchronous/adaptive DACs get nominal packet sizes; asynchronous DACs are
+  followed through their explicit feedback endpoint (validated, averaged, outliers rejected,
+  bounded) or implicit feedback (frame counts of a capture endpoint). Lost feedback keeps the
+  last validated value, withdraws the claim, re-arms the endpoint after 2 s, and fails cleanly if
+  it never returns. An asynchronous DAC with no feedback at all is refused.
+- **Errors**: a stalled endpoint or a burst of transfer errors puts the stream in a recovering
+  state (halt cleared, the cancelled audio re-sent in order); a second failure within 2 s, a
+  revoked permission or a stream another app broke is restarted once, then playback continues
+  through Android's mixer at the same position. Unplugging pauses.
+- **Software volume**: a DAC with no controllable volume gets dithered (TPDF) digital
+  attenuation, shown as "software volume (DSP active)"; at 0 dB it is bit-exact.
+- **Bluetooth**: connecting Bluetooth headphones hands the DAC back and playback continues there.
+- **Position**: completed transfers plus the part of the oldest in-flight transfer already on
+  the wire, minus one packet for the DAC's input FIFO: an estimate, never exact.
+- **Buffer**: if the stream underruns, the buffer is raised one step for the next stream
+  (Android rarely gives apps real-time priority; the priority obtained is in the report).
+- **Formats**: any channel count the DAC offers; mono is duplicated onto stereo-only DACs;
+  multichannel is never downmixed. 32-bit/384 kHz is covered by the simulated-device tests.
+  DSD: the report says whether a DAC offers native DSD or DoP (DSD64 needs 24-bit at 176.4 kHz),
+  and a DoP packer exists; DSF/DFF files are not in the library yet, and the ddHiFi DAC can do
+  neither (no 176.4/352.8 kHz, no raw-data setting).
+- **Report**: *Copy USB DAC report* works during playback and adds live stream statistics;
+  *Test direct USB* also runs the streaming engine for 150 ms of silence.
+- **Tests**: the stream loop runs on the host against a simulated device (exactness, explicit
+  and implicit feedback, loss and re-arm, stalls, repeated stalls, disconnect, flush, position).
 - **Status**: "Direct USB · experimental" with the facts behind it (format, DAC rate read-back,
   transport errors, session integrity). "BIT-PERFECT · DIRECT USB VERIFIED" appears only on a DAC
   profile confirmed by listening tests; none is confirmed yet. An underrun withdraws the claim

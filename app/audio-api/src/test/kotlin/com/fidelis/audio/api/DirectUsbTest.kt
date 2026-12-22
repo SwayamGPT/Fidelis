@@ -128,4 +128,20 @@ class DirectUsbTest {
         assertFalse(DirectUsbAssessor.assess(plan, setup(confirmed = true, readback = 48000), stats()).showBitPerfectBadge)
         assertFalse(DirectUsbAssessor.assess(plan, setup(confirmed = true, readback = null), stats()).showBitPerfectBadge)
     }
+
+    @Test fun ddhifiCannotDoDsd() {
+        val caps = UsbCapabilities.discover(UsbAudioDescriptors.parse(DDHIFI), DdhifiClock)
+        assertEquals("no native DSD setting; DoP not possible (needs 24-bit at 176.4 or 352.8 kHz)", DopPacker.support(caps))
+    }
+
+    @Test fun softwareVolumeAndFeedbackLossWithdrawTheClaim() {
+        val sw = DirectUsbAssessor.assess(plan, setup(confirmed = true).copy(volumeDb = null, softwareVolumeDb = -20.0), stats())
+        assertFalse(sw.showBitPerfectBadge); assertEquals("Direct USB · software volume", sw.badge)
+        val unity = DirectUsbAssessor.assess(plan, setup(confirmed = true).copy(volumeDb = null, softwareVolumeDb = 0.0), stats())
+        assertTrue(unity.showBitPerfectBadge)
+        val lost = DirectUsbAssessor.assess(plan, setup(confirmed = true), stats().copy(feedbackKind = 1, feedbackLost = true, feedbackRateHz = 44100.0))
+        assertFalse(lost.showBitPerfectBadge); assertEquals("Direct USB · feedback lost", lost.badge)
+        val rec = DirectUsbAssessor.assess(plan, setup(confirmed = true), stats().copy(state = 8, recoveries = 1))
+        assertTrue(rec.reasons.any { "Recovered from 1" in it })
+    }
 }

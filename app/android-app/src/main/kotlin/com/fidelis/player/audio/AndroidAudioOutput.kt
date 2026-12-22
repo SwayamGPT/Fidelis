@@ -25,6 +25,7 @@ val MEDIA_ATTRS: AudioAttributes = AudioAttributes.Builder()
     .build()
 
 private val USB_TYPES = setOf(AudioDeviceInfo.TYPE_USB_HEADSET, AudioDeviceInfo.TYPE_USB_DEVICE)
+val BLUETOOTH_TYPES = setOf(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLE_HEADSET, AudioDeviceInfo.TYPE_BLE_SPEAKER, AudioDeviceInfo.TYPE_BLE_BROADCAST)
 
 /**
  * Android output: negotiates a bit-perfect mixer configuration on the USB DAC
@@ -47,6 +48,9 @@ class AndroidAudioOutput(private val ctx: Context, private val dsp: () -> com.fi
     @Volatile var usbDevice: AudioDeviceInfo? = null; private set
 
     fun findUsbOutput(): AudioDeviceInfo? = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).firstOrNull { it.type in USB_TYPES }
+
+    /** A connected Bluetooth media output (A2DP or LE audio), if any. */
+    fun bluetoothOutput(): AudioDeviceInfo? = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).firstOrNull { it.type in BLUETOOTH_TYPES }
 
     // ---- OutputNegotiator ----------------------------------------------------------------
     override fun plan(source: FormatSpec): OutputPlan {

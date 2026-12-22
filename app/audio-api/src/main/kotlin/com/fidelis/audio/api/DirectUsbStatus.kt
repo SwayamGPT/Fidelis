@@ -20,13 +20,25 @@ data class UsbStreamStats(
     val interrupted: Boolean,
     val serviceUs: Int,
     val packetsPerUrb: Int,
+    val recoveries: Long = 0,
+    /** 0 none (synchronous/adaptive), 1 explicit feedback, 2 implicit feedback. */
+    val feedbackKind: Int = 0,
+    val feedbackLost: Boolean = false,
+    /** The DAC's clock as measured from feedback (or the nominal rate). */
+    val feedbackRateHz: Double = 0.0,
+    val feedbackAccepted: Long = 0,
+    val feedbackRejected: Long = 0,
+    val feedbackRearms: Long = 0,
 ) {
-    val stateName get() = when (state) { 1 -> "prepared"; 2 -> "streaming"; 3 -> "paused"; 4 -> "stopping"; 5 -> "stopped"; 6 -> "disconnected"; 7 -> "failed"; else -> "unknown" }
-    val alive get() = state in 1..3
+    val stateName get() = when (state) { 1 -> "prepared"; 2 -> "streaming"; 3 -> "paused"; 4 -> "stopping"; 5 -> "stopped"; 6 -> "disconnected"; 7 -> "failed"; 8 -> "recovering"; else -> "unknown" }
+    val alive get() = state in 1..3 || state == 8
+    val feedbackName get() = when (feedbackKind) { 1 -> "explicit feedback"; 2 -> "implicit feedback"; else -> "no feedback (the DAC follows the USB clock)" }
     val priorityName get() = when (priority) { 2 -> "SCHED_FIFO"; 1 -> "urgent audio (nice -19)"; else -> "normal (raising priority was refused)" }
 
     companion object {
-        fun of(v: LongArray) = UsbStreamStats(v[0].toInt(), v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9], v[10], v[11].toInt(), v[12].toInt(), v[13] != 0L, v[14].toInt(), v[15].toInt())
+        const val SIZE = 23
+        fun of(v: LongArray) = UsbStreamStats(v[0].toInt(), v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9], v[10], v[11].toInt(), v[12].toInt(), v[13] != 0L, v[14].toInt(), v[15].toInt(),
+            v[16], v[17].toInt(), v[18] != 0L, v[19] / 1000.0, v[20], v[21], v[22])
     }
 }
 
@@ -41,6 +53,8 @@ data class DirectUsbSetup(
     /** The verified hardware volume level, null if not verified. */
     val volumeDb: Double?,
     val profileConfirmed: Boolean,
+    /** Software volume in use (no controllable hardware volume): its level; 0 dB is bit-exact. */
+    val softwareVolumeDb: Double? = null,
 )
 
 /**
@@ -55,8 +69,9 @@ object DirectUsbAssessor {
         val reasons = mutableListOf(plan.reason)
         val problems = mutableListOf<String>()
 
+        val channelsOk = cap.channels == src.channels || (setup.choice.duplicateMono && src.channels == 1 && cap.channels == 2)
         val formatOk = cap.supports(src.sampleRate) && setup.requestedRate == src.sampleRate &&
-            cap.bitResolution >= src.sourceBits && cap.channels == src.channels
+            cap.bitResolution >= src.sourceBits && channelsOk
         reasons += if (formatOk) "Format confirmed: ${src.sourceBits}-bit / ${src.sampleRate} Hz sent as ${cap.label}" +
             (if (setup.choice.zeroPadded) " (MSB-aligned, zero-padded)" else " (exact)") + "; no resampling, no depth reduction"
             else "Format NOT confirmed for ${src.sourceBits}/${src.sampleRate}".also { problems += "format mismatch: ${cap.label} at ${setup.requestedRate} Hz" }
@@ -72,13 +87,25 @@ object DirectUsbAssessor {
         if (!stats.alive) problems += "stream ${stats.stateName}: errno ${stats.lastErrno}"
         else if (stats.urbErrors > 0 || stats.packetErrors > 0) problems += "transport errors: ${stats.urbErrors} URB, ${stats.packetErrors} packet"
 
+        if (stats.feedbackKind != 0) {
+            reasons += "Clock: ${stats.feedbackName}, DAC runs at %.2f Hz (%d values accepted, %d rejected, %d re-arms)".format(
+                java.util.Locale.ROOT, stats.feedbackRateHz, stats.feedbackAccepted, stats.feedbackRejected, stats.feedbackRearms)
+            if (stats.feedbackLost) problems += "feedback lost: the DAC's clock is not being followed"
+        }
+        if (stats.recoveries > 0) reasons += "Recovered from ${stats.recoveries} USB stall(s)/error burst(s) this session"
         val integrityOk = !stats.interrupted
         reasons += if (integrityOk) "Session integrity: no underrun or transport error since this track or seek started (${stats.underruns} underruns this session)"
             else "Playback interrupted in this segment (${stats.underruns} underruns this session): the claim stays withdrawn until the next track or seek"
         if (!integrityOk) problems += "interrupted: an underrun or transport error in this segment"
 
-        reasons += setup.volumeDb?.let { "DAC hardware volume %.1f dB (verified by read-back); samples unchanged".format(java.util.Locale.ROOT, it) }
-            ?: "DAC hardware volume not verified"
+        val sw = setup.softwareVolumeDb
+        reasons += when {
+            sw != null && sw < 0 -> "Software volume %.1f dB: samples are scaled with TPDF dither (the DAC has no volume Fidelis can control)".format(java.util.Locale.ROOT, sw)
+            sw != null -> "Software volume at 0 dB: samples pass unchanged"
+            setup.volumeDb != null -> "DAC hardware volume %.1f dB (verified by read-back); samples unchanged".format(java.util.Locale.ROOT, setup.volumeDb)
+            else -> "DAC hardware volume not verified"
+        }
+        if (sw != null && sw < 0) problems += "software volume: digital attenuation is active"
         if (!setup.profileConfirmed) reasons += "This DAC's profile is not confirmed yet, so the bit-perfect badge stays off (experimental)"
         reasons += "Not proven: the DAC's internal processing, its volume implementation and its analogue stage"
 

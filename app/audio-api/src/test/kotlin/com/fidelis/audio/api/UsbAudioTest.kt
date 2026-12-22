@@ -65,6 +65,27 @@ private fun uac1(continuous: Boolean = false): ByteArray = Desc().apply {
     csEp(0x01, 0x01, 0, 0, 0)
 }.bytes()
 
+
+/** A UAC2 DAC with an asynchronous OUT endpoint and no feedback endpoint, plus a capture
+ *  interface whose IN data endpoint is marked "implicit feedback data". */
+private fun uac2Implicit(): ByteArray = Desc().apply {
+    iface(0, 0, 0, 1, 0x20)
+    cs(0x01, *w(0x0200), 0x08, *w(0), 0)
+    cs(0x0A, 0x29, 0x03, 0x07, 0, 0)
+    cs(0x02, 0x02, *w(0x0101), 0, 0x29, 2, *dw(0x3), 0, *w(0), 0)
+    cs(0x03, 0x03, *w(0x0302), 0, 0x02, 0x29, *w(0), 0)
+    iface(1, 0, 0, 2, 0x20)
+    iface(1, 1, 1, 2, 0x20)
+    cs(0x01, 0x02, 0, 0x01, *dw(0x1), 2, *dw(0x3), 0)
+    cs(0x02, 0x01, 4, 24)
+    ep(0x01, 0x05, 0x188, 1)                                                // ISO OUT async, no feedback
+    iface(2, 0, 0, 2, 0x20)
+    iface(2, 1, 1, 2, 0x20)
+    cs(0x01, 0x05, 0, 0x01, *dw(0x1), 2, *dw(0x3), 0)
+    cs(0x02, 0x01, 4, 24)
+    ep(0x82, 0x25, 0x188, 1)                                                // ISO IN async, implicit feedback data
+}.bytes()
+
 private class FakeClock(val ranges: Map<Int, List<IntRange>> = mapOf(0x29 to listOf(44100..44100, 48000..48000, 96000..96000, 192000..192000)),
                         val selected: Int = 1, val validity: Boolean? = true) : UsbClockQuery {
     override fun selectorInput(selectorId: Int) = selected
@@ -195,5 +216,66 @@ class UsbAudioTest {
         assertTrue("SN123" in full && "FAILED at submit" in full && "errno 22" in full && "24/96000: alt 2" in full, full)
         val red = UsbDacReport.build(id, raw, d, UsbCapabilities.discover(d, FakeClock()), "Android 15", probe, redact = true)
         assertFalse("SN123" in red || "/dev/bus/usb" in red)
+    }
+
+    @Test fun asyncWithExplicitFeedbackIsUsable() {
+        val caps = UsbCapabilities.discover(UsbAudioDescriptors.parse(uac2()), FakeClock())
+        assertTrue(caps.all { it.feedbackKind == FeedbackKind.EXPLICIT && it.feedbackEndpoint == 0x81 })
+        assertNotNull(UsbFormatChooser.choose(caps, 48000, 24, 2).capability)
+    }
+
+    @Test fun implicitFeedbackIsFoundOnTheCaptureInterface() {
+        val d = UsbAudioDescriptors.parse(uac2Implicit())
+        assertTrue(d.errors.isEmpty(), d.errors.toString())
+        val out = UsbCapabilities.discover(d, FakeClock()).single { it.endpointAddress == 0x01 }
+        assertNull(out.unsupported)
+        assertEquals(FeedbackKind.IMPLICIT, out.feedbackKind)
+        assertEquals(0x82, out.feedbackEndpoint)
+        assertEquals(2, out.feedbackInterface); assertEquals(1, out.feedbackAlternate)
+        assertEquals(8, out.feedbackFrameBytes)
+        assertTrue(UsbDacReport.build(UsbDacIdentity("x", null, 1, 2, null, null, null), uac2Implicit(), d, listOf(out), "A").contains("implicit feedback 0x82 on if 2 alt 1"))
+    }
+
+    @Test fun monoIsDuplicatedNeverDownmixed() {
+        val caps = UsbCapabilities.discover(UsbAudioDescriptors.parse(uac2()), FakeClock())
+        val mono = UsbFormatChooser.choose(caps, 48000, 16, 1)
+        assertTrue(mono.duplicateMono); assertEquals(2, mono.capability!!.channels)
+        val six = UsbFormatChooser.choose(caps, 48000, 24, 6)
+        assertNull(six.capability); assertTrue(six.explanation.last().contains("does not downmix"))
+    }
+
+    @Test fun softwareVolumeIsExactAtUnityAndDitheredBelow() {
+        val v = SoftwareVolume(24, PcmEncoding.PCM_32)
+        val src = ByteArray(8 * 1000)
+        for (i in 0 until 2000) { val x = ((i * 7919) % 16_000_000 - 8_000_000) shl 8; for (b in 0 until 4) src[i * 4 + b] = (x shr (8 * b)).toByte() }
+        val out = ByteArray(src.size)
+        v.process(src, 0, src.size, out)
+        assertTrue(src.contentEquals(out))                                  // 0 dB: bit-exact
+        v.gainDb = -6.0206                                                   // half
+        v.process(src, 0, src.size, out)
+        var err = 0.0; var lowBitsZero = true
+        for (i in 0 until 2000) {
+            fun rd(a: ByteArray) = (0 until 4).fold(0) { acc, b -> acc or ((a[i * 4 + b].toInt() and 0xFF) shl (8 * b)) }
+            val x = rd(src) shr 8; val y = rd(out)
+            if (y and 0xFF != 0) lowBitsZero = false
+            err += (y shr 8) - x / 2.0
+        }
+        assertTrue(lowBitsZero, "zero padding kept")
+        assertTrue(kotlin.math.abs(err / 2000) < 0.1, "dither is unbiased: mean error ${err / 2000}")
+        val loud = ByteArray(2); loud[0] = 0xFF.toByte(); loud[1] = 0x7F               // 16-bit full scale
+        val v16 = SoftwareVolume(16, PcmEncoding.PCM_16).apply { gainDb = -0.0001 }
+        val o16 = ByteArray(2); v16.process(loud, 0, 2, o16)
+        assertTrue(((o16[0].toInt() and 0xFF) or (o16[1].toInt() shl 8)) <= 32767)     // clamped, no wrap
+    }
+
+    @Test fun dopPackingAndSupport() {
+        val l = byteArrayOf(0x12, 0x34, 0x56, 0x78); val r = byteArrayOf(0x9A.toByte(), 0xBC.toByte(), 0xDE.toByte(), 0xF0.toByte())
+        val out = ByteArray(2 * 2 * 3)
+        DopPacker.pack(arrayOf(l, r), 2, out)
+        assertEquals(listOf(0x34, 0x12, 0x05, 0xBC, 0x9A, 0x05, 0x78, 0x56, 0xFA, 0xF0, 0xDE, 0xFA), out.map { it.toInt() and 0xFF })
+        assertEquals(176400, DopPacker.pcmRate(2822400))
+        val wide = FakeClock(ranges = mapOf(0x29 to listOf(44100..384000)))
+        assertTrue(DopPacker.support(UsbCapabilities.discover(UsbAudioDescriptors.parse(uac2()), wide)).contains("DoP possible for DSD64, DSD128"))
+        assertTrue(DopPacker.support(UsbCapabilities.discover(UsbAudioDescriptors.parse(uac2()), FakeClock())).contains("DoP not possible"))
     }
 }

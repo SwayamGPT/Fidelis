@@ -27,8 +27,12 @@ class DirectUsbSession private constructor(
     val desc: UsbAudioDescription,
     val caps: List<UsbAudioCapability>,
     private val claimed: List<UsbInterface>,
-    val volume: UsbVolume,
+    /** The DAC's hardware volume, or null: then [softwareVolume] attenuates the samples instead. */
+    val volume: UsbVolume?,
     val volumeDb: Double,
+    /** Why software volume is used (null = hardware volume). */
+    val softwareVolumeReason: String?,
+    private val quirk1616: Boolean,
     val highSpeed: Boolean,
     val fingerprint: String,
 ) {
@@ -37,9 +41,15 @@ class DirectUsbSession private constructor(
     var rate = 0; private set
     var rateReadback: Int? = null; private set
     var currentDb = volumeDb; private set
+    val softwareVolume get() = volume == null
+    val floorDb get() = volume?.floorDb ?: -80.0
+    val ceilingDb get() = volume?.ceilingDb ?: 0.0
+    /** How long the last alt-setting/rate change took (the audible gap between tracks of different rates). */
+    var lastConfigureMs = 0L; private set
 
     /** Selects the alt setting and rate, reads the rate back, and starts a stream sending silence. */
     @Synchronized fun configure(cap: UsbAudioCapability, rate: Int, bufferMs: Int): String? {
+        val t0 = android.os.SystemClock.elapsedRealtime()
         stopStream()
         val fd = conn.fileDescriptor
         // Rate changes are made with the interface idle (alt 0), then the alt setting is selected.
@@ -49,9 +59,18 @@ class DirectUsbSession private constructor(
         if (si != 0) return "USBDEVFS_SETINTERFACE ${cap.interfaceNumber}/${cap.alternate} failed (errno ${-si})"
         rateReadback = getRate(cap)
         if (rateReadback != rate) return "the DAC reads back ${rateReadback ?: "nothing"} Hz after setting $rate Hz"
-        val h = UsbNative.streamCreate(fd, cap.endpointAddress, cap.endpointMaxBytes, cap.endpointInterval, highSpeed, cap.frameBytes, rate, bufferMs)
-        if (h <= 0) return "could not start the stream (errno ${-h})"
+        // Implicit feedback: the capture interface runs alongside, at the same rate.
+        if (cap.feedbackKind == com.fidelis.audio.api.FeedbackKind.IMPLICIT) {
+            val fi = cap.feedbackInterface ?: return "implicit feedback interface unknown"
+            val r = UsbNative.setInterface(fd, fi, cap.feedbackAlternate ?: 1)
+            if (r != 0) return "could not start the implicit-feedback interface $fi (errno ${-r})"
+        }
+        val kind = when (cap.feedbackKind) { com.fidelis.audio.api.FeedbackKind.EXPLICIT -> 1; com.fidelis.audio.api.FeedbackKind.IMPLICIT -> 2; else -> 0 }
+        val h = UsbNative.streamCreate(fd, cap.endpointAddress, cap.endpointMaxBytes, cap.endpointInterval, highSpeed, cap.frameBytes, rate, bufferMs,
+            kind, cap.feedbackEndpoint ?: 0, cap.feedbackMaxBytes ?: 0, cap.feedbackInterval ?: 1, cap.feedbackFrameBytes ?: 0, quirk1616)
+        if (UsbNative.isError(h)) return "could not start the stream (errno ${-h})"
         handle = h; capability = cap; this.rate = rate
+        lastConfigureMs = android.os.SystemClock.elapsedRealtime() - t0
         return null
     }
 
@@ -63,11 +82,24 @@ class DirectUsbSession private constructor(
         return UsbStreamStats.of(v)
     }
 
-    @Synchronized fun setVolume(db: Double): Double? = volume.set(db)?.also { currentDb = it }
+    /** Hardware: set and verified by read-back. Software: the level the sink applies. */
+    @Synchronized fun setVolume(db: Double): Double? {
+        val v = volume ?: return db.coerceIn(-80.0, 0.0).let { Math.round(it).toDouble() }.also { currentDb = it }
+        return v.set(db)?.also { currentDb = it }
+    }
 
     @Synchronized private fun stopStream() {
         if (handle != 0L) { UsbNative.streamDestroy(handle); handle = 0 }
+        capability?.takeIf { it.feedbackKind == com.fidelis.audio.api.FeedbackKind.IMPLICIT }?.feedbackInterface?.let { UsbNative.setInterface(conn.fileDescriptor, it, 0) }
         capability = null
+    }
+
+    /** Stops the stream and starts it again on the same settings (after a stream failure). */
+    @Synchronized fun restart(bufferMs: Int): String? {
+        val cap = capability ?: return "not configured"
+        val r = rate
+        stopStream()
+        return configure(cap, r, bufferMs)
     }
 
     /** Hands the DAC back to Android: stream stopped, alt 0, original volume, interfaces released. */
@@ -76,7 +108,7 @@ class DirectUsbSession private constructor(
         stopStream()
         if (!deviceGone) {
             cap?.let { UsbNative.setInterface(conn.fileDescriptor, it.interfaceNumber, 0) }
-            runCatching { volume.restore() }
+            runCatching { volume?.restore() }
             claimed.forEach { runCatching { conn.releaseInterface(it) } }
         }
         conn.close()
@@ -145,22 +177,30 @@ class DirectUsbSession private constructor(
             val clock = Clock(conn, ac)
             val caps = UsbCapabilities.discover(desc, if (desc.uacVersion == 2) clock else null)
             if (clock.answered.isNotEmpty()) prefs.setClockRanges(fp, clock.answered)
-            // Claim every streaming interface that carries an OUT capability.
-            for (n in caps.map { it.interfaceNumber }.distinct()) {
+            // Claim every streaming interface that carries an OUT capability (and implicit-feedback capture interfaces).
+            for (n in (caps.map { it.interfaceNumber } + caps.mapNotNull { it.feedbackInterface }).distinct()) {
                 val i = ifaces.firstOrNull { it.id == n && it.alternateSetting == 0 } ?: ifaces.firstOrNull { it.id == n } ?: continue
                 if (!conn.claimInterface(i, true)) return fail("could not claim streaming interface $n")
                 claimed += i
             }
             val ctl = UsbControl { rt, req, v, idx, buf, len -> conn.controlTransfer(rt, req, v, idx, buf, len, 1000) }
             val streaming = desc.terminals.firstOrNull { it.input && it.isUsbStreaming }?.id
-            val vol = UsbVolume.discover(ctl, desc, streaming)
-                ?: return fail("the DAC has no hardware volume Fidelis can control; direct USB would play at full level, so it is not used")
-            vol.saveOriginal()
             val start = (prefs.lastDb(fp) ?: prefs.initialDb).toDouble()
-            val level = vol.set(start) ?: run { vol.restore(); return fail("the DAC's volume did not read back after setting %.0f dB".format(start)) }
+            // Hardware volume when the DAC has one that reads back; otherwise software volume
+            // (dithered digital attenuation) so the DAC never starts at full level.
+            var vol = UsbVolume.discover(ctl, desc, streaming)
+            var swReason: String? = if (vol == null) "the DAC has no volume control Fidelis can use" else null
+            var level = start.coerceIn(-80.0, 0.0)
+            vol?.let { v ->
+                v.saveOriginal()
+                val got = v.set(start)
+                if (got == null) { v.restore(); vol = null; swReason = "the DAC's volume did not read back after setting %.0f dB".format(java.util.Locale.ROOT, start) }
+                else level = got
+            }
             val speed = UsbNative.speed(conn.fileDescriptor)
-            if (speed < 0) { vol.restore(); return fail("could not read the USB bus speed (errno ${-speed})") }
-            return Result.success(DirectUsbSession(dev, conn, raw, desc, caps, claimed, vol, level, speed >= 3, fp))
+            if (speed < 0) { vol?.restore(); return fail("could not read the USB bus speed (errno ${-speed})") }
+            val quirk = DacProfile.match(DacProfile.BUILT_IN, dev.vendorId, dev.productId, raw)?.feedback1616AtFullSpeed == true
+            return Result.success(DirectUsbSession(dev, conn, raw, desc, caps, claimed, vol, level, swReason, quirk, speed >= 3, fp))
         }
 
         fun isAudio(d: UsbDevice) = (0 until d.interfaceCount).any { d.getInterface(it).interfaceClass == UsbConstants.USB_CLASS_AUDIO }

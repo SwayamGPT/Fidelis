@@ -17,6 +17,8 @@ interface UsbClockQuery {
  * rates its clock supports and how the stream is clocked. Rates are ranges (a discrete rate is
  * n..n). [unsupported] explains why Fidelis will not use it.
  */
+enum class FeedbackKind { NONE, EXPLICIT, IMPLICIT }
+
 data class UsbAudioCapability(
     val interfaceNumber: Int,
     val alternate: Int,
@@ -37,6 +39,15 @@ data class UsbAudioCapability(
     val clockPath: List<Int>,
     val clockSourceId: Int?,
     val unsupported: String? = null,
+    /** How an asynchronous endpoint learns the DAC's clock: an explicit feedback endpoint, or an
+     *  implicit-feedback IN data endpoint on [feedbackInterface]/[feedbackAlternate]. */
+    val feedbackKind: FeedbackKind = if (feedbackEndpoint != null) FeedbackKind.EXPLICIT else FeedbackKind.NONE,
+    val feedbackInterface: Int? = null,
+    val feedbackAlternate: Int? = null,
+    /** Implicit feedback: bytes per frame on the IN endpoint. */
+    val feedbackFrameBytes: Int? = null,
+    /** This alt setting carries raw data (native DSD) rather than PCM. */
+    val rawData: Boolean = false,
 ) {
     fun supports(rate: Int) = rates.any { rate in it }
     /** The Android/Fidelis container encoding for this subslot (samples MSB-aligned, little-endian). */
@@ -50,6 +61,14 @@ object UsbCapabilities {
     fun discover(d: UsbAudioDescription, clock: UsbClockQuery? = null): List<UsbAudioCapability> = d.altSettings.mapNotNull { a ->
         val ep = a.dataEndpoint ?: return@mapNotNull null
         val fb = a.feedbackEndpoint
+        // Implicit feedback: an asynchronous OUT endpoint without its own feedback endpoint follows
+        // the frame counts of an IN data endpoint (usage "implicit feedback data", or bSynchAddress)
+        // on another streaming interface.
+        val implicit = if (ep.syncType == SyncType.ASYNC && fb == null) d.altSettings.firstOrNull { o ->
+            o.interfaceNumber != a.interfaceNumber && o.endpoints.any { e -> e.isIn && e.isIsochronous && e.usage != 1 &&
+                (e.usage == 2 || (ep.synchAddress != 0 && e.address == ep.synchAddress)) }
+        } else null
+        val implicitEp = implicit?.endpoints?.first { e -> e.isIn && e.isIsochronous && e.usage != 1 }
         val terminal = d.terminals.firstOrNull { it.id == a.terminalLink }
         var reason: String? = null
         // Clock: follow the terminal's clock through selectors and multipliers to a source.
@@ -79,18 +98,24 @@ object UsbCapabilities {
             else -> emptyList()
         }
         reason = reason ?: when {
+            !a.pcm && a.rawData -> "raw data (native DSD) setting: not used for PCM"
             !a.pcm -> "not PCM"
             a.formatType != null && a.formatType != 1 -> "format type ${a.formatType} (only Type I PCM)"
             a.subslotBytes == null || a.bitResolution == null || a.channels == null -> "incomplete format descriptor"
             a.subslotBytes !in 2..4 -> "unsupported subslot ${a.subslotBytes} bytes"
             a.bitResolution!! > a.subslotBytes!! * 8 -> "bit resolution ${a.bitResolution} exceeds subslot"
-            ep.syncType == SyncType.ASYNC && fb == null -> "asynchronous endpoint without a feedback endpoint"
+            ep.syncType == SyncType.ASYNC && fb == null && implicitEp == null -> "asynchronous endpoint without a feedback endpoint"
+            implicit != null && (implicit.subslotBytes == null || implicit.channels == null) -> "implicit-feedback endpoint has no usable format"
             rates.isEmpty() -> "sample rates unknown"
             else -> null
         }
+        val fbEp = fb ?: implicitEp
         UsbAudioCapability(a.interfaceNumber, a.alternate, a.uacVersion, ep.address, ep.maxBytes, ep.interval, ep.syncType,
-            fb?.address, fb?.maxBytes, fb?.interval, a.subslotBytes ?: 0, a.bitResolution ?: 0, a.channels ?: 0, rates,
-            terminal?.id, path, sourceId, reason)
+            fbEp?.address, fbEp?.maxBytes, fbEp?.interval, a.subslotBytes ?: 0, a.bitResolution ?: 0, a.channels ?: 0, rates,
+            terminal?.id, path, sourceId, reason,
+            feedbackKind = when { fb != null -> FeedbackKind.EXPLICIT; implicitEp != null -> FeedbackKind.IMPLICIT; else -> FeedbackKind.NONE },
+            feedbackInterface = implicit?.interfaceNumber, feedbackAlternate = implicit?.alternate,
+            feedbackFrameBytes = implicit?.let { (it.subslotBytes ?: 0) * (it.channels ?: 0) }, rawData = a.rawData)
     }
 }
 
@@ -101,6 +126,8 @@ data class UsbChoice(
     val validBits: Int,
     val zeroPadded: Boolean,
     val explanation: List<String>,
+    /** A mono source on a stereo-only DAC: each sample is sent on both channels (lossless). */
+    val duplicateMono: Boolean = false,
 ) {
     val ok get() = capability != null
 }
@@ -114,16 +141,20 @@ object UsbFormatChooser {
         val why = mutableListOf<String>()
         caps.filter { it.unsupported != null }.forEach { why += "${it.label}: skipped (${it.unsupported})" }
         val usable = caps.filter { it.unsupported == null && it.encoding != null }
-        val ch = usable.filter { it.channels == channels }
-        if (ch.isEmpty()) return UsbChoice(null, bits, false, why + "no setting with $channels channels")
+        var ch = usable.filter { it.channels == channels }
+        var dup = false
+        if (ch.isEmpty() && channels == 1) { ch = usable.filter { it.channels == 2 }; dup = ch.isNotEmpty() }
+        if (ch.isEmpty()) return UsbChoice(null, bits, false, why + "no setting with $channels channels" +
+            if (channels > 2) " (Fidelis does not downmix: that would change the samples)" else "")
         val rt = ch.filter { it.supports(rate) }
         if (rt.isEmpty()) return UsbChoice(null, bits, false, why + "the DAC does not offer $rate Hz (Fidelis never resamples on this path)")
         val wide = rt.filter { it.bitResolution >= bits }
         if (wide.isEmpty()) return UsbChoice(null, bits, false, why + "no setting carries $bits bits without truncation")
         val pick = wide.minWith(compareBy<UsbAudioCapability> { it.bitResolution != bits }.thenBy { it.bitResolution }.thenBy { it.subslotBytes }.thenBy { it.alternate })
         val padded = pick.bitResolution > bits || pick.subslotBytes * 8 > bits
-        why += "chose ${pick.label} for $bits-bit / $rate Hz" + if (padded) " ($bits valid bits, MSB-aligned, zero padding)" else " (exact)"
-        return UsbChoice(pick, bits, padded, why)
+        why += "chose ${pick.label} for $bits-bit / $rate Hz" + (if (padded) " ($bits valid bits, MSB-aligned, zero padding)" else " (exact)") +
+            if (dup) "; mono sent identically on both channels" else ""
+        return UsbChoice(pick, bits, padded, why, dup)
     }
 }
 

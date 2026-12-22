@@ -136,9 +136,13 @@ private fun DirectUsbSection(svc: PlayerService, ui: PlayerUiState) {
     fun copy(text: String) {
         ctx.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Fidelis USB DAC report", text))
     }
-    fun run(block: suspend () -> String) {
+    fun run(probe: Boolean, block: suspend () -> String) {
         if (busy) return
-        if (svc.directHolding) { result = "Fidelis is playing through the DAC directly: pause and wait 15 s, or turn Direct USB off, first."; return }
+        if (svc.directHolding) {
+            // The report can be built from the live session; the probe would take the DAC away from playback.
+            if (!probe) { svc.directReport(redact)?.let { result = it; copy(it) }; return }
+            result = "The probe needs the DAC to itself: pause and wait 15 s (Fidelis hands it back), or turn Direct USB off, first."; return
+        }
         busy = true
         scope.launch {
             val text = runCatching { withContext(Dispatchers.IO) { block() } }.getOrElse { "Failed: ${it.javaClass.simpleName}: ${it.message}" }
@@ -179,10 +183,12 @@ private fun DirectUsbSection(svc: PlayerService, ui: PlayerUiState) {
             }
         }
         if (d.held && d.volumeDb != null) {
-            Text("DAC hardware volume: %.0f dB".format(Locale.ROOT, d.volumeDb), style = MaterialTheme.typography.bodyMedium)
+            Text((if (d.softwareVolume) "Software volume (DSP active): %.0f dB" else "DAC hardware volume: %.0f dB").format(Locale.ROOT, d.volumeDb),
+                style = MaterialTheme.typography.bodyMedium, color = if (d.softwareVolume) Color(0xFFFFB300) else MaterialTheme.colorScheme.onSurface)
             var v by remember(d.volumeDb) { mutableStateOf(d.volumeDb.toFloat()) }
             Slider(v, { v = it }, valueRange = d.floorDb.toFloat()..d.ceilingDb.toFloat(), onValueChangeFinished = { svc.setDirectVolume(v.toDouble()) })
-            Text("The DAC's own attenuation (read back from the DAC). Samples are not touched.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(if (d.softwareVolume) "This DAC has no volume Fidelis can control, so Fidelis scales the samples (with dither). Below 0 dB this is not bit-perfect."
+                else "The DAC's own attenuation (read back from the DAC). Samples are not touched.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         } else {
             Text("Starting DAC volume (first use): %.0f dB".format(Locale.ROOT, d.initialDb), style = MaterialTheme.typography.bodyMedium)
             var v by remember(d.initialDb) { mutableStateOf(d.initialDb) }
@@ -190,9 +196,11 @@ private fun DirectUsbSection(svc: PlayerService, ui: PlayerUiState) {
         }
         d.stats?.let { st ->
             Text("Stream: ${st.stateName} · ${st.urbsCompleted} URBs · ${st.underruns} underruns · ${st.urbErrors + st.packetErrors} errors · " +
-                "buffer ${st.ringFrames * 1000 / maxOf(1, ui.plan?.trackFormat?.sampleRate ?: 1)} ms · ${st.priorityName}",
+                "${st.recoveries} recoveries · buffer ${st.ringFrames * 1000 / maxOf(1, ui.plan?.trackFormat?.sampleRate ?: 1)} ms · ${st.priorityName} · ${st.feedbackName}" +
+                (if (st.feedbackLost) " · FEEDBACK LOST" else ""),
                 style = MaterialTheme.typography.bodySmall)
         }
+        d.note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         d.lastFailure?.let { Text("Last direct USB failure: $it (played through the mixer instead)", style = MaterialTheme.typography.bodySmall, color = Color(0xFFFFB300)) }
     }
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -200,8 +208,8 @@ private fun DirectUsbSection(svc: PlayerService, ui: PlayerUiState) {
         Text("Hide serial number and USB path", style = MaterialTheme.typography.bodySmall)
     }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedButton(onClick = { run { usb.report(redact) } }, enabled = !busy) { Text("Copy USB DAC report") }
-        OutlinedButton(onClick = { run { usb.probe(redact) } }, enabled = !busy) { Text("Test direct USB") }
+        OutlinedButton(onClick = { run(false) { usb.report(redact) } }, enabled = !busy) { Text("Copy USB DAC report") }
+        OutlinedButton(onClick = { run(true) { usb.probe(redact) } }, enabled = !busy) { Text("Test direct USB") }
     }
     if (busy) Text("Working… (Android may ask for USB permission)", style = MaterialTheme.typography.bodySmall)
     result?.let {

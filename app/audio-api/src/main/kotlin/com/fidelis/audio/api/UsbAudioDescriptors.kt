@@ -42,6 +42,8 @@ data class UsbAltSetting(
     val terminalLink: Int? = null,
     /** UAC1 wFormatTag (1 = PCM) or UAC2 bmFormats bit 0 = PCM. */
     val pcm: Boolean = false,
+    /** UAC2 bmFormats bit 31 (TYPE_I_RAW_DATA, how DACs offer native DSD) or UAC1 tag 0x2001. */
+    val rawData: Boolean = false,
     val formatType: Int? = null,
     val channels: Int? = null,
     val subslotBytes: Int? = null,
@@ -197,8 +199,9 @@ object UsbAudioDescriptors {
                         }
                         val a = alt
                         if (i.subclass == SUB_STREAMING && a != null) when (sub) {
-                            0x01 -> alt = if (v2) a.copy(terminalLink = b(3), formatType = b(5), pcm = (dw(6) ?: 0) and 0x01 != 0, channels = b(10))
-                                      else a.copy(terminalLink = b(3), pcm = w(5) == 0x0001)
+                            0x01 -> alt = if (v2) a.copy(terminalLink = b(3), formatType = b(5), pcm = (dw(6) ?: 0) and 0x01 != 0,
+                                          rawData = (dw(6) ?: 0) and Int.MIN_VALUE != 0, channels = b(10))
+                                      else a.copy(terminalLink = b(3), pcm = w(5) == 0x0001, rawData = w(5) == 0x2001)
                             0x02 -> alt = if (v2) a.copy(formatType = b(3), subslotBytes = b(4), bitResolution = b(5))
                                       else {
                                           val nFreq = b(7) ?: 0
