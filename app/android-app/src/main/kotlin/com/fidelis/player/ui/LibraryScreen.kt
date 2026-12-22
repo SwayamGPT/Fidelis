@@ -48,6 +48,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -57,8 +58,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.fidelis.library.db.AllReleases
 import com.fidelis.library.db.AllTracks
+import com.fidelis.library.db.ReleasesWithFiles
 import com.fidelis.player.library.LibrarySnapshot
 import com.fidelis.player.ui.theme.Fx
 
@@ -134,10 +135,17 @@ fun LibraryScreen(library: LibrarySnapshot?, denied: Boolean, onRescan: () -> Un
     var tab by rememberSaveable { mutableStateOf(LibTab.ALBUMS) }
     var query by rememberSaveable { mutableStateOf("") }
     var filtering by rememberSaveable { mutableStateOf(false) }
-    var album by remember { mutableStateOf<AllReleases?>(null) }
+    var album by remember { mutableStateOf<ReleasesWithFiles?>(null) }
     var artist by remember { mutableStateOf<String?>(null) }
     BackHandler(enabled = album != null) { album = null }
     BackHandler(enabled = album == null && artist != null) { artist = null }
+
+    // Deleting the last song of the open album (or artist) goes back to the list.
+    LaunchedEffect(library) {
+        val releases = library?.releases ?: return@LaunchedEffect
+        if (album != null && releases.none { it.id == album?.id }) album = null
+        if (artist != null && releases.none { it.artist_name == artist }) artist = null
+    }
 
     val tracks = library?.tracks
     when {
@@ -217,7 +225,7 @@ fun LibraryScreen(library: LibrarySnapshot?, denied: Boolean, onRescan: () -> Un
 }
 
 @Composable
-private fun AlbumTile(r: AllReleases, artPath: String?, tracks: List<AllTracks>, actions: LibraryActions, onClick: () -> Unit) {
+private fun AlbumTile(r: ReleasesWithFiles, artPath: String?, tracks: List<AllTracks>, actions: LibraryActions, onClick: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     val shape = Fx.shape(14)
     Column(Modifier.fxCard(shape).clip(shape).combinedClickable(onClick = onClick, onLongClick = { menu = true }).padding(8.dp)) {
@@ -230,7 +238,7 @@ private fun AlbumTile(r: AllReleases, artPath: String?, tracks: List<AllTracks>,
 }
 
 @Composable
-private fun AlbumPage(a: AllReleases, all: List<AllTracks>, playingId: String?, onBack: () -> Unit, actions: LibraryActions) {
+private fun AlbumPage(a: ReleasesWithFiles, all: List<AllTracks>, playingId: String?, onBack: () -> Unit, actions: LibraryActions) {
     val onPlay = actions.play
     val tracks = remember(all, a.id) { all.filter { it.release_id == a.id } }
     val fmt = tracks.firstOrNull()?.let { com.fidelis.library.FormatLabel.long(it.sample_rate.toInt(), it.bits_per_sample.toInt()) }

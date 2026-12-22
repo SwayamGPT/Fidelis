@@ -10,9 +10,9 @@ import com.fidelis.codec.flac.ChannelSource
 import com.fidelis.library.Library
 import com.fidelis.library.LibraryEntry
 import com.fidelis.library.ScanReport
-import com.fidelis.library.db.AllReleases
 import com.fidelis.library.db.AllTracks
 import com.fidelis.library.db.LibraryDatabase
+import com.fidelis.library.db.ReleasesWithFiles
 import com.fidelis.playback.QueueItem
 import java.io.FileInputStream
 
@@ -29,7 +29,7 @@ internal class MediaStoreEntry(private val ctx: Context, val uri: Uri, override 
     override fun open(): ByteSource = openSource(ctx, uri)
 }
 
-data class LibrarySnapshot(val tracks: List<AllTracks>, val releases: List<AllReleases>, val report: ScanReport?)
+data class LibrarySnapshot(val tracks: List<AllTracks>, val releases: List<ReleasesWithFiles>, val report: ScanReport?)
 
 fun AllTracks.toQueueItem(ctx: Context) =
     QueueItem(path, title, artist_name, album ?: "") { openSource(ctx, Uri.parse(path)) }
@@ -48,7 +48,7 @@ object LocalLibrary {
 
     fun snapshot(ctx: Context, report: ScanReport? = null): LibrarySnapshot {
         val q = get(ctx).db.catalogQueries
-        return LibrarySnapshot(q.allTracks().executeAsList(), q.allReleases().executeAsList(), report)
+        return LibrarySnapshot(q.allTracks().executeAsList(), q.releasesWithFiles().executeAsList(), report)
     }
 
     /** Incremental: only new or changed files are read. Removed files are dropped (phone storage is the truth here). */

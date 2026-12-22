@@ -110,6 +110,19 @@ class LibraryTest {
         assertEquals(paths.sorted(), paths)
     }
 
+    @Test fun albumsWithoutSongsAreNotListed() {
+        val gone = listOf("1" to "One", "2" to "Two").map { (n, t) -> flac("g$n.flac", tags = arrayOf("ARTIST" to "X", "ALBUM" to "Gone", "TITLE" to t, "TRACKNUMBER" to n)) }
+        flac("k.flac", tags = arrayOf("ARTIST" to "X", "ALBUM" to "Kept", "TITLE" to "Three", "TRACKNUMBER" to "1"))
+        fun albums() = q.catalogQueries.releasesWithFiles().executeAsList().map { it.title }
+        fun rescan() = lib.scan(FileEntries.walk(root), removeMissing = true)
+        rescan(); assertEquals(listOf("Gone", "Kept"), albums())
+        val bytes = gone[0].readBytes()
+        gone[0].delete(); rescan(); assertEquals(listOf("Gone", "Kept"), albums())
+        gone[1].delete(); rescan(); assertEquals(listOf("Kept"), albums())
+        // Downloaded again: the album is back.
+        gone[0].writeBytes(bytes); rescan(); assertEquals(listOf("Gone", "Kept"), albums())
+    }
+
     @Test fun filesImportedDuringAScanAreKept() {
         val a = flac("a.flac", tags = arrayOf("ARTIST" to "X", "TITLE" to "One"))
         val b = flac("b.flac", tags = arrayOf("ARTIST" to "X", "TITLE" to "Two"))

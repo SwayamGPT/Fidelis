@@ -124,6 +124,13 @@ allReleases:
 SELECT r.*, a.name AS artist_name FROM releases r JOIN artists a ON a.id = r.artist_id
 ORDER BY a.sort_name COLLATE NOCASE, r.year, r.title COLLATE NOCASE;
 
+-- Albums with at least one playable file: what a library screen lists. An album whose songs were all deleted
+-- keeps its catalog row (identities, history) but is not shown.
+releasesWithFiles:
+SELECT r.*, a.name AS artist_name FROM releases r JOIN artists a ON a.id = r.artist_id
+WHERE r.id IN (SELECT rt.release_id FROM audio_files f JOIN release_tracks rt ON rt.id = f.release_track_id WHERE f.scan_state = 'OK')
+ORDER BY a.sort_name COLLATE NOCASE, r.year, r.title COLLATE NOCASE;
+
 releaseTrackAt:
 SELECT * FROM release_tracks WHERE release_id = ? AND disc = ? AND position = ?;
 insertReleaseTrack:
