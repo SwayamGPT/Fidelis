@@ -78,10 +78,14 @@ object Codecs {
         override fun sniff(head: ByteArray) = test(head)
         override fun open(src: ByteSource): TrackDecoder { src.close(); throw FlacFormatException("$name is recognised but not supported yet") }
     }
+    /** RIFF/RF64/BW64 WAVE (decoder arrives in step 2). */
+    val WAV: CodecProvider = slot("WAV") { (magic(it, "RIFF") || magic(it, "RF64") || magic(it, "BW64")) && magic(it, "WAVE", 8) }
+    val AIFF: CodecProvider = slot("AIFF") { magic(it, "FORM") && (magic(it, "AIFF", 8) || magic(it, "AIFC", 8)) }
+
     /** Declared for the future; recognised so the library can say why a file is skipped. */
     val SLOTS = listOf(
-        slot("WAV") { magic(it, "RIFF") && magic(it, "WAVE", 8) },
-        slot("AIFF") { magic(it, "FORM") && (magic(it, "AIFF", 8) || magic(it, "AIFC", 8)) },
+        WAV,
+        AIFF,
         slot("ALAC/AAC (MP4)") { magic(it, "ftyp", 4) },
         slot("Ogg (Vorbis/Opus)") { magic(it, "OggS") },
         slot("MP3") { magic(it, "ID3") || (it.size >= 2 && it[0] == 0xFF.toByte() && (it[1].toInt() and 0xE0) == 0xE0) },
@@ -118,5 +122,6 @@ object Decoders {
         return p.open(src)
     }
 
-    val EXTENSIONS = setOf("flac", "dsf", "dff")
+    /** Extensions of formats that can be played, from [AudioFormats]. */
+    val EXTENSIONS: Set<String> get() = AudioFormats.playableExtensions
 }
