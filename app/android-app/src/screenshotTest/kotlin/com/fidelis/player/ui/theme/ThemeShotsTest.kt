@@ -32,7 +32,7 @@ import org.junit.Test
 class ThemeShotsTest {
     // Paparazzi 1.3 renders with layoutlib for API 34; the app compiles against 36, so render with the android-34 platform.
     @get:Rule val paparazzi = Paparazzi(
-        environment = app.cash.paparazzi.detectEnvironment().run { copy(compileSdkVersion = 34, platformDir = platformDir.replace(Regex("android-\\d+"), "android-34")) },
+        environment = app.cash.paparazzi.detectEnvironment().copy(compileSdkVersion = 34),
         deviceConfig = DeviceConfig.PIXEL_6, maxPercentDifference = 0.1)
 
     @Test fun everyStyleInLightAndDark() {
