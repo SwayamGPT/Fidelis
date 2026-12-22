@@ -24,10 +24,36 @@ env:
   ANDROID_BUILD_TOOLS: "36.0.0"
 
 jobs:
+  version:
+    name: Version for file names
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      name: ${{ steps.v.outputs.name }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: v
+        env:
+          REF: ${{ github.ref_name }}
+          IS_TAG: ${{ startsWith(github.ref, 'refs/tags/v') }}
+          RUN: ${{ github.run_number }}
+        run: |
+          # Tags: the tag without "v". Other builds: <latest release>-dev.<run>, e.g. 0.0.4-dev.57.
+          if [ "$IS_TAG" = "true" ]; then v="${REF#v}"
+          else
+            last=$(git ls-remote --tags --refs --sort=-v:refname origin 'v*' | head -1 | sed 's#.*refs/tags/v##')
+            v="${last:-0.0.0}-dev.$RUN"
+          fi
+          echo "Version for file names: $v"
+          echo "name=$v" >> "$GITHUB_OUTPUT"
+
   build:
     name: Test, lint, build debug APK
+    needs: version
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      VERSION: ${{ needs.version.outputs.name }}
     defaults:
       run:
         working-directory: app
@@ -55,20 +81,25 @@ jobs:
         run: cargo build --release
 
       - name: Unit tests, lint, debug APK
-        run: ./gradlew --no-daemon test :android-app:lintDebug :android-app:assembleDebug "-PspotifyClientId=$SPOTIFY_CLIENT_ID"
+        run: >-
+          ./gradlew --no-daemon test :android-app:lintDebug :android-app:assembleDebug
+          "-PspotifyClientId=$SPOTIFY_CLIENT_ID" "-PappVersionName=$VERSION" "-PappVersionCode=${{ github.run_number }}"
+
+      - name: Name the debug APK
+        run: mkdir -p dist && cp android-app/build/outputs/apk/debug/android-app-debug.apk "dist/fidelis-$VERSION-debug.apk"
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v7
         with:
-          name: fidelis-player-debug-${{ github.sha }}
-          path: app/android-app/build/outputs/apk/debug/*.apk
+          name: fidelis-${{ env.VERSION }}-debug
+          path: app/dist/fidelis-${{ env.VERSION }}-debug.apk
           retention-days: 14
 
       - name: Upload test and lint reports
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: app-reports-${{ github.sha }}
+          name: app-reports-${{ env.VERSION }}
           path: |
             app/*/build/reports/tests/
             app/android-app/build/reports/lint-results-debug.*
@@ -77,6 +108,7 @@ jobs:
 
   hub-windows:
     name: Hub service on Windows (named pipe, service bundle)
+    needs: version
     runs-on: windows-latest
     timeout-minutes: 30
     defaults:
@@ -138,12 +170,13 @@ jobs:
       - name: Upload hub bundle
         uses: actions/upload-artifact@v7
         with:
-          name: fidelis-hub-windows-${{ github.sha }}
+          name: fidelis-hub-windows-${{ needs.version.outputs.name }}
           path: app/hub-server/build/install/fidelis-hub
           retention-days: 14
 
   desktop-windows:
     name: Windows player (WASAPI engine DLL, tests, MSI)
+    needs: version
     runs-on: windows-latest
     timeout-minutes: 40
     defaults:
@@ -176,27 +209,28 @@ jobs:
 
       - name: Package the MSI (DLL bundled)
         env:
-          REF: ${{ github.ref_name }}
-          IS_TAG: ${{ startsWith(github.ref, 'refs/tags/v') }}
+          VERSION: ${{ needs.version.outputs.name }}
         run: |
           New-Item -ItemType Directory -Force desktop-app/native/windows | Out-Null
           Copy-Item ../windows/fidelis-audio/target/release/fidelis_audio.dll desktop-app/native/windows/
-          $version = if ($env:IS_TAG -eq 'true') { $env:REF.TrimStart('v') } else { '0.1.0' }
-          ./gradlew --no-daemon :desktop-app:packageMsi "-PappVersionName=$version" "-PspotifyClientId=$env:SPOTIFY_CLIENT_ID"
-          Get-ChildItem -Recurse desktop-app/build/compose/binaries/main/msi
+          # The MSI's own version must be numeric (the build takes the part before "-").
+          ./gradlew --no-daemon :desktop-app:packageMsi "-PappVersionName=$env:VERSION" "-PspotifyClientId=$env:SPOTIFY_CLIENT_ID"
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item (Get-ChildItem desktop-app/build/compose/binaries/main/msi/*.msi | Select-Object -First 1).FullName "dist/fidelis-player-windows-$env:VERSION.msi"
+          Get-ChildItem dist
 
       - name: Upload MSI
         uses: actions/upload-artifact@v7
         with:
-          name: fidelis-desktop-windows-${{ github.sha }}
-          path: app/desktop-app/build/compose/binaries/main/msi/*.msi
+          name: fidelis-player-windows-${{ needs.version.outputs.name }}
+          path: app/dist/fidelis-player-windows-${{ needs.version.outputs.name }}.msi
           retention-days: 14
 
       - name: Upload test reports
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: desktop-reports-${{ github.sha }}
+          name: desktop-reports-${{ needs.version.outputs.name }}
           path: app/desktop-app/build/reports/tests/
           retention-days: 14
           if-no-files-found: ignore
@@ -212,12 +246,14 @@ jobs:
     steps:
       - uses: actions/download-artifact@v7
         with:
-          name: fidelis-hub-windows-${{ github.sha }}
+          pattern: fidelis-hub-windows-*
+          merge-multiple: true
           path: fidelis-hub
 
       - uses: actions/download-artifact@v7
         with:
-          name: fidelis-desktop-windows-${{ github.sha }}
+          pattern: fidelis-player-windows-*
+          merge-multiple: true
           path: fidelis-desktop
 
       - name: Zip and attach

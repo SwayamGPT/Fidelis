@@ -4,7 +4,7 @@ CI lives in `.github/workflows/android.yml` (diagnostics APK) and `.github/workf
 
 | Trigger | What happens |
 |---|---|
-| Push to any branch, PR, manual run | Unit tests, lint, debug APK. The APK and reports are uploaded as workflow artifacts (kept 14 days). |
+| Push to any branch, PR, manual run | Unit tests, lint, debug APK. The APKs, the Windows MSI and the hub bundle are uploaded as workflow artifacts (kept 14 days), named after `<latest release>-dev.<run>`: e.g. `fidelis-0.0.4-dev.57-debug.apk`, `fidelis-diagnostics-0.0.4-dev.57-debug.apk`, `fidelis-player-windows-0.0.4-dev.57.msi`. |
 | Push of a tag `vX.Y.Z[-suffix]` | All of the above, then a **signed** release APK is published as a GitHub Release with its `.sha256`. `0.x` and suffixed versions are marked pre-release. |
 | Push of a tag, signing secrets **not** set | The same release, but the APKs are **test builds** signed with CI's throwaway debug key, named `*-debug.apk`, and the release is always a pre-release. The Windows player MSI and hub bundle need no secrets and are attached either way. |
 

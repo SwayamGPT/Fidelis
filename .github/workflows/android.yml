@@ -44,34 +44,55 @@ jobs:
       - name: Fetch Spotify App Remote SDK (SHA-256 pinned)
         run: spotify-remote/fetch-sdk.sh
 
+      - name: Version for file names
+        env:
+          REF: ${{ github.ref_name }}
+          IS_TAG: ${{ startsWith(github.ref, 'refs/tags/v') }}
+          RUN: ${{ github.run_number }}
+        run: |
+          # Tags: the tag without "v". Other builds: <latest release>-dev.<run>, e.g. 0.0.4-dev.57.
+          if [ "$IS_TAG" = "true" ]; then v="${REF#v}"
+          else
+            last=$(git ls-remote --tags --refs --sort=-v:refname origin 'v*' | head -1 | sed 's#.*refs/tags/v##')
+            v="${last:-0.0.0}-dev.$RUN"
+          fi
+          echo "VERSION=$v" >> "$GITHUB_ENV"
+
       - name: Unit tests, lint, debug builds
         env:
           # The client id is not a secret; set it as a repository variable to get a working D1 APK.
           SPOTIFY_CLIENT_ID: ${{ vars.SPOTIFY_CLIENT_ID }}
         run: >-
           ./gradlew --no-daemon -PspotifyClientId="$SPOTIFY_CLIENT_ID"
+          "-PappVersionName=$VERSION" "-PappVersionCode=${{ github.run_number }}"
           :core-diag:test :audio-diagnostics:lintDebug :audio-diagnostics:assembleDebug
           :spotify-remote:lintDebug :spotify-remote:assembleDebug
+
+      - name: Name the debug APKs
+        run: |
+          mkdir -p dist
+          cp audio-diagnostics/build/outputs/apk/debug/audio-diagnostics-debug.apk "dist/fidelis-diagnostics-$VERSION-debug.apk"
+          cp spotify-remote/build/outputs/apk/debug/spotify-remote-debug.apk "dist/fidelis-spotify-remote-$VERSION-debug.apk"
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v7
         with:
-          name: fidelis-diagnostics-debug-${{ github.sha }}
-          path: android/audio-diagnostics/build/outputs/apk/debug/*.apk
+          name: fidelis-diagnostics-${{ env.VERSION }}-debug
+          path: android/dist/fidelis-diagnostics-${{ env.VERSION }}-debug.apk
           retention-days: 14
 
       - name: Upload Spotify App Remote spike APK (D1)
         uses: actions/upload-artifact@v7
         with:
-          name: fidelis-spotify-remote-debug-${{ github.sha }}
-          path: android/spotify-remote/build/outputs/apk/debug/*.apk
+          name: fidelis-spotify-remote-${{ env.VERSION }}-debug
+          path: android/dist/fidelis-spotify-remote-${{ env.VERSION }}-debug.apk
           retention-days: 14
 
       - name: Upload test and lint reports
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: reports-${{ github.sha }}
+          name: reports-${{ env.VERSION }}
           path: |
             android/core-diag/build/reports/tests/
             android/audio-diagnostics/build/reports/lint-results-debug.*
