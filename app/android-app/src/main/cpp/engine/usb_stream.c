@@ -5,6 +5,7 @@
  * asynchronous ones. Stalls and error bursts are recovered once; repeats fail the stream. */
 #include "usb_stream.h"
 #include "../audio/audio_ring_buffer.h"
+#include "../audio/crc32c.h"
 #include "../usb/iso_math.h"
 #include "../usb/usb_feedback.h"
 #include <errno.h>
@@ -66,6 +67,16 @@ struct usb_stream {
     /* DoP: the marker the next frame must carry (0x05 or 0xFA); persistent stream state. */
     uint8_t dop_next;
     _Atomic int64_t dop_marker_errors;  /* audio frames whose marker broke the alternation */
+
+    /* CRC32C checkpoints at every CHECKPOINT bytes of a segment: producer (bytes handed to the
+     * stream) and consumer (bytes placed into URBs). Indexed by checkpoint number mod CK_SLOTS. */
+#define CHECKPOINT 65536
+#define CK_SLOTS 64
+    uint32_t prod_crc; uint64_t prod_bytes;
+    _Atomic uint32_t prod_ck[CK_SLOTS];
+    _Atomic uint64_t prod_ck_no[CK_SLOTS];
+    uint32_t cons_crc; uint64_t cons_bytes;
+    _Atomic int64_t crc_matched, crc_mismatched, cons_bytes_pub;
     int rearms_without_value; int64_t accepted_at_rearm;
 };
 
@@ -116,6 +127,27 @@ static int packet_frames(usb_stream *s) {
     return iso_next_frames(&s->sched);
 }
 
+/* Feeds [n] bytes into a running CRC, recording a checkpoint at every CHECKPOINT boundary. */
+static void ck_feed(uint32_t *crc, uint64_t *count, const uint8_t *p, size_t n, void (*at)(usb_stream *, uint64_t, uint32_t), usb_stream *s) {
+    while (n > 0) {
+        size_t to = CHECKPOINT - (size_t)(*count % CHECKPOINT);
+        size_t k = n < to ? n : to;
+        *crc = crc32c_update(*crc, p, k);
+        *count += k; p += k; n -= k;
+        if (*count % CHECKPOINT == 0) at(s, *count / CHECKPOINT, *crc);
+    }
+}
+static void prod_at(usb_stream *s, uint64_t no, uint32_t crc) {
+    atomic_store_explicit(&s->prod_ck[no % CK_SLOTS], crc, memory_order_relaxed);
+    atomic_store_explicit(&s->prod_ck_no[no % CK_SLOTS], no, memory_order_release);
+}
+static void cons_at(usb_stream *s, uint64_t no, uint32_t crc) {
+    /* The producer passed this offset before the consumer could read it. */
+    if (atomic_load_explicit(&s->prod_ck_no[no % CK_SLOTS], memory_order_acquire) != no) return;   /* overwritten: skip */
+    if (atomic_load_explicit(&s->prod_ck[no % CK_SLOTS], memory_order_relaxed) == crc) atomic_fetch_add(&s->crc_matched, 1);
+    else atomic_fetch_add(&s->crc_mismatched, 1);
+}
+
 static void fill(usb_stream *s, urb_slot *sl) {
     uint32_t req = atomic_load_explicit(&s->flush_req, memory_order_acquire);
     if (req != s->generation) {
@@ -123,6 +155,7 @@ static void fill(usb_stream *s, urb_slot *sl) {
         s->generation = req;
         s->starving = 0;
         s->dop_next = 0x05;
+        s->cons_crc = 0; s->cons_bytes = 0; atomic_store(&s->cons_bytes_pub, 0);
         atomic_store_explicit(&s->flush_done, req, memory_order_release);
     }
     int fb = s->cfg.frame_bytes;
@@ -136,6 +169,7 @@ static void fill(usb_stream *s, urb_slot *sl) {
         int got = 0;
         if (playing) {
             got = (int)ring_read(&s->ring, sl->buf + off, (size_t)bytes) / fb * fb;
+            if (got > 0) { ck_feed(&s->cons_crc, &s->cons_bytes, sl->buf + off, (size_t)got, cons_at, s); atomic_store(&s->cons_bytes_pub, (int64_t)s->cons_bytes); }
             if (got < bytes) short_fill = 1;
         }
         if (s->cfg.dop) {
@@ -438,6 +472,8 @@ usb_stream *usb_stream_create(const usb_stream_config *cfg, int *err) {
     }
     s->dop_next = 0x05;
     s->last_success_ns = now_ns();
+    crc32c_init();
+    for (int i = 0; i < CK_SLOTS; i++) atomic_store(&s->prod_ck_no[i], UINT64_MAX);
     atomic_store(&s->state, US_PREPARED);
     if (pthread_create(&s->thread, NULL, run, s) != 0) { *err = EAGAIN; usb_stream_destroy(s); return NULL; }
     s->thread_started = 1;
@@ -454,7 +490,10 @@ int usb_stream_write(usb_stream *s, const uint8_t *data, int len, int max_wait_m
     for (;;) {
         size_t free_b = ring_writable(&s->ring) / (size_t)fb * (size_t)fb;
         if (free_b > 0 || waited >= max_wait_ms || len == 0) {
-            size_t n = ring_write(&s->ring, data, (size_t)len < free_b ? (size_t)len : free_b);
+            size_t want = (size_t)len < free_b ? (size_t)len : free_b;
+            /* Checkpoints first (they must exist before the consumer can read these bytes). */
+            ck_feed(&s->prod_crc, &s->prod_bytes, data, want, prod_at, s);
+            size_t n = ring_write(&s->ring, data, want);
             atomic_fetch_add(&s->queued, (int64_t)(n / (size_t)fb));
             if (n > 0) atomic_store(&s->eos, 0);
             return (int)n;
@@ -486,6 +525,8 @@ int usb_stream_flush(usb_stream *s) {
     }
     atomic_store(&s->queued, 0); atomic_store(&s->submitted, 0); atomic_store(&s->completed, 0);
     atomic_store(&s->interrupted, 0); atomic_store(&s->eos, 0); atomic_store(&s->last_played, 0);
+    s->prod_crc = 0; s->prod_bytes = 0;
+    for (int i = 0; i < CK_SLOTS; i++) atomic_store(&s->prod_ck_no[i], UINT64_MAX);
     return atomic_load(&s->flush_done) == want ? 0 : -ETIMEDOUT;
 }
 
@@ -540,6 +581,9 @@ void usb_stream_stats(usb_stream *s, int64_t out[ST_COUNT]) {
     out[ST_FB_MAX_MILLIHZ] = atomic_load(&s->fb_max_millihz);
     out[ST_LOST_PACKETS] = atomic_load(&s->lost_packets);
     out[ST_DOP_MARKER_FIXES] = atomic_load(&s->dop_marker_errors);
+    out[ST_CRC_MATCHED] = atomic_load(&s->crc_matched);
+    out[ST_CRC_MISMATCHED] = atomic_load(&s->crc_mismatched);
+    out[ST_CRC_CONSUMED_BYTES] = atomic_load(&s->cons_bytes_pub);
 }
 
 void usb_stream_stop(usb_stream *s) {

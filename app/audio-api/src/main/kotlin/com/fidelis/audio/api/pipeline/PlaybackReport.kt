@@ -35,6 +35,17 @@ data class PlaybackReport(
 ) {
     data class Assessment(val bitPerfect: EvidenceState, val scopeReached: VerificationScope?, val summary: String, val notProven: List<String>)
 
+    /** The one-line claim for badges, from the single assessment rule. */
+    val badge: String get() = when {
+        assessment.bitPerfect == EvidenceState.FAILED -> "Check failed"
+        assessment.bitPerfect == EvidenceState.VERIFIED && grant?.backend == OutputBackend.DIRECT_USB && assessment.scopeReached == VerificationScope.TRANSFER_COMPLETION -> "BIT-PERFECT · verified to USB transfer"
+        assessment.bitPerfect == EvidenceState.VERIFIED && (grant?.backend == OutputBackend.AAUDIO_EXCLUSIVE || grant?.backend == OutputBackend.WASAPI_EXCLUSIVE) -> "EXCLUSIVE · bit-perfect to the backend"
+        assessment.bitPerfect == EvidenceState.VERIFIED && grant?.backend == OutputBackend.CAST -> "CAST · original delivered"
+        assessment.bitPerfect == EvidenceState.VERIFIED -> "BIT-PERFECT · verified to ${assessment.scopeReached?.label?.substringAfter("· ") ?: "?"}"
+        assessment.bitPerfect == EvidenceState.UNSUPPORTED -> "Processed · " + processing.filter { !it.lossless }.joinToString(", ") { it.description.substringBefore(":").substringBefore("(").trim() }.ifEmpty { "system mixer" }
+        else -> "Checking…"
+    }
+
     fun toJson(): String = Json.obj(
         "track" to track,
         "source" to Json.obj("codec" to source.codec, "sample_rate" to source.sampleRate, "bits" to source.bits, "channels" to source.channels,
@@ -80,7 +91,10 @@ data class PlaybackReport(
             val notProven = mutableListOf("what the DAC does internally (conversion, its own DSP, the analogue stage)")
             val lossy = processing.filter { !it.lossless }
             var reached: VerificationScope? = null
-            for (s in ORDER) { if (checks.any { it.scope == s && it.state == EvidenceState.VERIFIED }) reached = s else break }
+            for (s in ORDER) {
+                val at = checks.filter { it.scope == s }
+                if (at.any { it.state == EvidenceState.VERIFIED } && at.none { it.state == EvidenceState.FAILED }) reached = s else break
+            }
             val failed = checks.firstOrNull { it.state == EvidenceState.FAILED }
             if (failed != null) return Assessment(EvidenceState.FAILED, reached, "Check failed at ${failed.scope.label}: ${failed.detail}", notProven)
             if (lossy.isNotEmpty()) return Assessment(EvidenceState.UNSUPPORTED, reached, "Processed: " + lossy.joinToString(", ") { it.description }, notProven)

@@ -77,6 +77,8 @@ static void test_sync_exact(void) {
     int64_t v[ST_COUNT]; stats(s, v);
     CHECK(v[ST_COMPLETED] == n, "completed %lld of %ld", (long long)v[ST_COMPLETED], n);
     CHECK(v[ST_PLAYED] <= v[ST_COMPLETED], "played beyond completed");
+    CHECK(v[ST_CRC_MATCHED] >= 12 && v[ST_CRC_MISMATCHED] == 0, "host submission checkpoints: %lld matched, %lld mismatched",
+        (long long)v[ST_CRC_MATCHED], (long long)v[ST_CRC_MISMATCHED]);
     usb_stream_stop(s); usb_stream_stop(s);   /* idempotent */
     stats(s, v); CHECK(v[ST_STATE] == US_STOPPED, "state %lld", (long long)v[ST_STATE]);
     CHECK(verify(&f, 6, n, 0) == 0, "not exact");
@@ -186,6 +188,7 @@ static void test_stall_recovers_keeping_order(void) {
     usleep(50000);
     stats(s, v);
     CHECK(v[ST_RECOVERIES] == 1, "recoveries %lld", (long long)v[ST_RECOVERIES]);
+    CHECK(v[ST_CRC_MISMATCHED] == 0 && v[ST_CRC_MATCHED] > 0, "checkpoints across a recovery: %lld/%lld", (long long)v[ST_CRC_MATCHED], (long long)v[ST_CRC_MISMATCHED]);
     CHECK(v[ST_STATE] == US_STREAMING, "state after recovery %lld", (long long)v[ST_STATE]);
     CHECK(v[ST_INTERRUPTED] == 1, "integrity not withdrawn");
     CHECK(f.clear_halts >= 1, "halt not cleared");

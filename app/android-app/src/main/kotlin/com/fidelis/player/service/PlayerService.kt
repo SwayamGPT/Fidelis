@@ -63,6 +63,8 @@ data class PlayerUiState(
     val direct: DirectUi = DirectUi(),
     /** The audible file's own format ("DSD64 · 2.8224 MHz" even when it plays as PCM). */
     val sourceLabel: String? = null,
+    /** The playback report of the segment playing now: checks, transformations, the claim. */
+    val report: com.fidelis.audio.api.pipeline.PlaybackReport? = null,
 )
 
 /** Direct USB (experimental): settings and, while Fidelis holds the DAC, its hardware volume. */
@@ -323,7 +325,7 @@ class PlayerService : Service() {
             if (state == PlayState.PLAYING) scheduleVerify(1500)
         }
         override fun onTrackChanged(index: Int, item: QueueItem, plan: OutputPlan) {
-            _ui.update { it.copy(index = index, plan = plan, output = null, md5 = null, sourceLabel = engine.sourceLabel(item)) }
+            _ui.update { it.copy(index = index, plan = plan, output = null, md5 = null, sourceLabel = engine.sourceLabel(item), report = null) }
             refreshPath()
             main.post { updateSession(); updateForeground() }
             scheduleVerify(1500)
@@ -348,11 +350,12 @@ class PlayerService : Service() {
             direct.healthCheck()
             adaptBuffer(direct.stats())
             val status = direct.status(plan) ?: verifier.assess(plan)
-            _ui.update { it.copy(output = status, dumpGranted = verifier.dumpGranted()) }
+            val report = engine.report(1000)
+            _ui.update { it.copy(output = status, dumpGranted = verifier.dumpGranted(), report = report ?: it.report) }
             main.post { refreshDirect() }
             refreshPath()
             // Keep watching: routing or the mixer can change under us (other apps, unplug).
-            scheduleVerify(10_000)
+            scheduleVerify(5_000)
         }, delayMs)
     }
 

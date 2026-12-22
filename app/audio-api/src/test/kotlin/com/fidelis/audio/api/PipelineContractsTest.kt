@@ -86,6 +86,21 @@ class PipelineContractsTest {
         assertEquals(VerificationScope.BACKEND_INPUT, PlaybackReport.assess(emptyList(), ok(VerificationScope.BACKEND_INPUT, VerificationScope.TRANSFER_COMPLETION), OutputBackend.DIRECT_USB).scopeReached)
     }
 
+    @Test fun badgesComeFromTheAssessment() {
+        fun report(backend: OutputBackend, processing: List<Transformation>, checks: List<Check>) = PlaybackReport(
+            "t", com.fidelis.audio.api.pipeline.SourceReport("FLAC", 44100, 24, 2, "d 1", true, false, "md5", "sample-exact", "FLAC 24/44.1"),
+            processing, "Direct USB", com.fidelis.audio.api.pipeline.OutputGrant(backend, "DAC", sampleRate = 44100, layout = null),
+            PcmLayout.source(24, 2), emptyMap(), checks, PlaybackReport.assess(processing, checks, backend))
+        val all = ok(VerificationScope.BACKEND_INPUT, VerificationScope.HOST_SUBMISSION, VerificationScope.TRANSFER_COMPLETION)
+        assertEquals("BIT-PERFECT · verified to USB transfer", report(OutputBackend.DIRECT_USB, emptyList(), all).badge)
+        assertEquals("EXCLUSIVE · bit-perfect to the backend", report(OutputBackend.WASAPI_EXCLUSIVE, emptyList(), all).badge)
+        assertEquals("Processed · system mixer", report(OutputBackend.ANDROID_MIXER, listOf(Transformation.SystemMixer("Android")), all).badge)
+        assertEquals("Check failed", report(OutputBackend.DIRECT_USB, emptyList(), all + Check(VerificationScope.HOST_SUBMISSION, EvidenceState.FAILED, "x")).badge)
+        // An UNKNOWN twin does not cancel a verified check at the same scope; a FAILED one does.
+        val twin = all + Check(VerificationScope.HOST_SUBMISSION, EvidenceState.UNKNOWN, "no checkpoint yet")
+        assertEquals(VerificationScope.TRANSFER_COMPLETION, PlaybackReport.assess(emptyList(), twin, OutputBackend.DIRECT_USB).scopeReached)
+    }
+
     @Test fun jsonQuotesEveryString() {
         assertEquals("""{"t":"{Intro}","n":[1,null,"a\"b\\c\n"],"m":{"k":true}}""", Json.obj("t" to "{Intro}", "n" to listOf(1, null, "a\"b\\c\n"), "m" to mapOf("k" to true)).text)
     }

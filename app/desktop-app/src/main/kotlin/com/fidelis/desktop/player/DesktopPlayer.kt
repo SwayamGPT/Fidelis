@@ -44,6 +44,8 @@ data class PlayerUi(
     val plan: OutputPlan? = null,
     val output: AudioOutputStatus? = null,
     val badge: String = "No output",
+    /** The playback report of the segment playing now (the claim and its checks). */
+    val report: com.fidelis.audio.api.pipeline.PlaybackReport? = null,
     val engine: EngineStatus? = null,
     /** Decode check per track key: VERIFIED = every sample matched the file's MD5. */
     val md5: Map<String, Md5Status> = emptyMap(),
@@ -137,6 +139,8 @@ class DesktopPlayer(
         if (_ui.value.index >= 0) playback.reopen()
     }
 
+    private var lastReportAt = 0L
+
     private fun poll() {
         val st = runCatching { sink.status() }.getOrNull()
         if (st?.state == EngineState.DEVICE_INVALIDATED && !lostDevice) {
@@ -149,7 +153,9 @@ class DesktopPlayer(
         val out = if (u.index >= 0 && u.state != PlayState.IDLE) DesktopOutputAssessor.assess(u.plan, st, u.deviceId, u.deviceName) else null
         val path = if (out != null) SignalPath.build(u.plan, u.current?.let { u.md5[it.key] }, playback.dspDescription, playback.dspReport(), out,
             "WASAPI exclusive · ${u.deviceName ?: u.deviceId ?: "device"}", st?.underrunEvents, processingStage(st)) else emptyList()
-        _ui.update { it.copy(engine = st, output = out, badge = out?.let(DesktopOutputAssessor::badge) ?: "No output", signalPath = path) }
+        // The claim comes from the playback report (one rule everywhere), refreshed every ~2 s.
+        val rep = if (out != null && System.currentTimeMillis() - lastReportAt > 2000) { lastReportAt = System.currentTimeMillis(); playback.report(500) } else if (out == null) null else u.report
+        _ui.update { it.copy(engine = st, output = out, report = rep, badge = rep?.badge ?: out?.let(DesktopOutputAssessor::badge) ?: "No output", signalPath = path) }
         report(out, u)
     }
 

@@ -414,13 +414,22 @@ class DirectUsbOutput(
     override fun transportChecks(): List<com.fidelis.audio.api.pipeline.Check> {
         if (!direct) return emptyList()
         val st = stats() ?: return emptyList()
+        val s0 = session
         val state = when {
             !st.alive -> E.FAILED
             st.urbsCompleted == 0L -> E.UNKNOWN
             st.urbErrors == 0L && st.packetErrors == 0L -> E.VERIFIED
             else -> E.FAILED
         }
-        return listOf(com.fidelis.audio.api.pipeline.Check(S.TRANSFER_COMPLETION, state,
+        val sub = when {
+            st.crcMismatched > 0 -> com.fidelis.audio.api.pipeline.Check(S.HOST_SUBMISSION, E.FAILED,
+                "${st.crcMismatched} of ${st.crcMatched + st.crcMismatched} checkpoints differ between the bytes handed to the driver and the bytes placed into URBs")
+            st.crcMatched > 0 -> com.fidelis.audio.api.pipeline.Check(S.HOST_SUBMISSION, E.VERIFIED,
+                "inside the driver: the bytes placed into URBs equal the bytes handed to it (${st.crcMatched} CRC32C checkpoints, every 64 KiB)" +
+                    if (s0?.dop == true) "; DoP markers corrected: ${st.dopMarkerFixes} (marker byte only)" else "")
+            else -> com.fidelis.audio.api.pipeline.Check(S.HOST_SUBMISSION, E.UNKNOWN, "inside the driver: no 64 KiB checkpoint reached yet")
+        }
+        return listOf(sub, com.fidelis.audio.api.pipeline.Check(S.TRANSFER_COMPLETION, state,
             "${st.urbsCompleted} URBs completed by the host controller, ${st.urbErrors} URB errors, ${st.packetErrors} packet errors (session)"))
     }
 

@@ -36,6 +36,10 @@ data class UsbStreamStats(
     val lostPackets: Long = 0,
     /** DoP frames whose marker was corrected to keep the alternation (marker byte only). */
     val dopMarkerFixes: Long = 0,
+    /** CRC32C checkpoints (every 64 KiB): bytes placed into URBs vs bytes handed to the stream. */
+    val crcMatched: Long = 0,
+    val crcMismatched: Long = 0,
+    val crcConsumedBytes: Long = 0,
 ) {
     /** The DAC's clock vs nominal, in ppm (feedback only). */
     fun driftPpm(nominalRate: Int): Double? = if (feedbackKind == 0 || feedbackRateHz <= 0) null else (feedbackRateHz - nominalRate) / nominalRate * 1e6
@@ -47,9 +51,9 @@ data class UsbStreamStats(
     val priorityName get() = when (priority) { 2 -> "SCHED_FIFO"; 1 -> "urgent audio (nice -19)"; else -> "normal (raising priority was refused)" }
 
     companion object {
-        const val SIZE = 27
+        const val SIZE = 30
         fun of(v: LongArray) = UsbStreamStats(v[0].toInt(), v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9], v[10], v[11].toInt(), v[12].toInt(), v[13] != 0L, v[14].toInt(), v[15].toInt(),
-            v[16], v[17].toInt(), v[18] != 0L, v[19] / 1000.0, v[20], v[21], v[22], v[23] / 1000.0, v[24] / 1000.0, v[25], v[26])
+            v[16], v[17].toInt(), v[18] != 0L, v[19] / 1000.0, v[20], v[21], v[22], v[23] / 1000.0, v[24] / 1000.0, v[25], v[26], v[27], v[28], v[29])
     }
 }
 

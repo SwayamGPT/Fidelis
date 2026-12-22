@@ -78,6 +78,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import java.io.File
 import javax.swing.JFileChooser
+import com.fidelis.audio.api.pipeline.EvidenceState as E
 
 fun formatMs(ms: Long): String { val s = ms / 1000; return "%d:%02d".format(s / 60, s % 60) }
 fun khz(rate: Int): String = if (rate % 1000 == 0) "${rate / 1000}" else "%.1f".format(java.util.Locale.ROOT, rate / 1000.0)
@@ -263,14 +264,25 @@ private fun HiFiReadout(ui: PlayerUi) {
         }
         Spacer(Modifier.height(14.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Pill(ui.badge, color, filled = out?.showBitPerfectBadge == true)
+            Pill(ui.badge, ui.report?.let { reportColor(it) } ?: color, filled = ui.report?.assessment?.bitPerfect == com.fidelis.audio.api.pipeline.EvidenceState.VERIFIED || (ui.report == null && out?.showBitPerfectBadge == true))
             if (ui.current?.let { ui.md5[it.key] } == Md5Status.VERIFIED) Pill("MD5 ✓", Fx.Good)
             if (ui.dsp.active) Pill("DSP", Fx.Warn)
             ui.engine?.takeIf { it.underrunEvents > 0 }?.let { Pill("underruns ${it.underrunEvents}", Fx.Warn) }
         }
         out?.let { o -> (o.problems.ifEmpty { o.reasons.drop(1) }).take(3).forEach { Text("• $it", style = MaterialTheme.typography.bodySmall, color = if (o.problems.isNotEmpty()) Fx.Bad else Fx.TextDim, modifier = Modifier.padding(top = 4.dp)) } }
         Text("Volume: set it on the DAC (exclusive mode applies none).", style = MaterialTheme.typography.bodySmall, color = Fx.TextFaint, modifier = Modifier.padding(top = 6.dp))
-        if (path) { Spacer(Modifier.height(12.dp)); Text("SIGNAL PATH", style = MaterialTheme.typography.labelSmall, color = Fx.TextFaint); SignalPathView(ui.signalPath) }
+        if (path) {
+            ui.report?.let { r ->
+                Spacer(Modifier.height(12.dp)); Text("PIPELINE", style = MaterialTheme.typography.labelSmall, color = Fx.TextFaint)
+                Text(r.assessment.summary, style = MaterialTheme.typography.bodyMedium, color = when (r.assessment.bitPerfect) { E.VERIFIED -> Fx.Good; E.FAILED -> Fx.Bad; else -> Fx.Warn })
+                r.checks.forEach { c ->
+                    Text("${when (c.state) { E.VERIFIED -> "✓"; E.FAILED -> "✗"; E.UNKNOWN -> "?"; else -> "~" }} ${c.scope.label} · ${c.state.label}: ${c.detail}",
+                        style = MaterialTheme.typography.bodySmall, color = when (c.state) { E.VERIFIED -> Fx.Good; E.FAILED -> Fx.Bad; else -> Fx.TextDim })
+                }
+                r.assessment.notProven.forEach { Text("Not proven: $it", style = MaterialTheme.typography.bodySmall, color = Fx.TextFaint) }
+            }
+            Spacer(Modifier.height(12.dp)); Text("SIGNAL PATH", style = MaterialTheme.typography.labelSmall, color = Fx.TextFaint); SignalPathView(ui.signalPath)
+        }
         else Text("Click for the signal path", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 8.dp))
     }
 }
@@ -293,7 +305,8 @@ private fun PlayerBar(app: DesktopApp, ui: PlayerUi, cover: Cover?, onOpen: () -
             Transport(app, ui, big = false)
             Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
                 val out = ui.output
-                Pill(ui.badge, when { out == null -> Fx.TextDim; out.showBitPerfectBadge -> Fx.Good; out.problems.isNotEmpty() -> Fx.Bad; else -> Fx.Warn }, filled = out?.showBitPerfectBadge == true)
+                Pill(ui.badge, ui.report?.let { reportColor(it) } ?: when { out == null -> Fx.TextDim; out.showBitPerfectBadge -> Fx.Good; out.problems.isNotEmpty() -> Fx.Bad; else -> Fx.Warn },
+                    filled = ui.report?.assessment?.bitPerfect == com.fidelis.audio.api.pipeline.EvidenceState.VERIFIED || (ui.report == null && out?.showBitPerfectBadge == true))
             }
         }
     }
@@ -387,4 +400,11 @@ private fun AlbumPage(app: DesktopApp, album: DesktopAlbum, ui: PlayerUi, onBack
             }
         }
     }
+}
+
+
+private fun reportColor(r: com.fidelis.audio.api.pipeline.PlaybackReport) = when (r.assessment.bitPerfect) {
+    com.fidelis.audio.api.pipeline.EvidenceState.VERIFIED -> Fx.Good
+    com.fidelis.audio.api.pipeline.EvidenceState.FAILED -> Fx.Bad
+    else -> Fx.Warn
 }

@@ -53,6 +53,7 @@ import com.fidelis.player.service.PlayerUiState
 import com.fidelis.player.ui.theme.Fx
 import com.fidelis.playback.PlayState
 import com.fidelis.playback.RepeatMode
+import com.fidelis.audio.api.pipeline.EvidenceState as E
 
 @Composable
 fun NowPlayingScreen(
@@ -161,7 +162,7 @@ private fun HiFiReadout(ui: PlayerUiState, onClick: () -> Unit) {
         }
         Spacer(Modifier.height(12.dp))
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            StatusBadge(out, ui.plan?.mode?.label)
+            StatusBadge(out, ui.plan?.mode?.label, ui.report)
             when (ui.md5) {
                 Md5Status.VERIFIED -> Pill("MD5 ✓", Fx.Good)
                 Md5Status.MISMATCH -> Pill("MD5 MISMATCH", Fx.Bad, filled = true)
@@ -173,7 +174,14 @@ private fun HiFiReadout(ui: PlayerUiState, onClick: () -> Unit) {
 }
 
 @Composable
-private fun StatusBadge(status: AudioOutputStatus?, planLabel: String?) {
+private fun StatusBadge(status: AudioOutputStatus?, planLabel: String?, report: com.fidelis.audio.api.pipeline.PlaybackReport? = null) {
+    // One rule for every claim: the playback report's assessment. Until it exists, the mode.
+    if (report != null) {
+        val st = report.assessment.bitPerfect
+        val mixerNote = status?.mixerNote?.takeIf { st != E.VERIFIED }
+        Pill(report.badge + (mixerNote?.let { " · $it" } ?: ""), when (st) { E.VERIFIED -> Fx.Good; E.FAILED -> Fx.Bad; else -> Fx.Warn }, filled = st == E.VERIFIED)
+        return
+    }
     val text = status?.badge ?: (planLabel?.let { "$it · checking…" } ?: "Checking output…")
     val color = when {
         status?.showBitPerfectBadge == true -> Fx.Good
@@ -181,6 +189,25 @@ private fun StatusBadge(status: AudioOutputStatus?, planLabel: String?) {
         else -> Fx.Warn
     }
     Pill(text, color, filled = status?.showBitPerfectBadge == true)
+}
+
+/** The pipeline as the report sees it: each check with its scope and evidence state. */
+@Composable
+private fun PipelineView(r: com.fidelis.audio.api.pipeline.PlaybackReport) {
+    var open by remember { mutableStateOf<com.fidelis.audio.api.pipeline.VerificationScope?>(null) }
+    Text("PIPELINE", style = MaterialTheme.typography.labelSmall, color = Fx.TextFaint)
+    Text(r.assessment.summary, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold,
+        color = when (r.assessment.bitPerfect) { E.VERIFIED -> Fx.Good; E.FAILED -> Fx.Bad; else -> Fx.Warn })
+    if (r.processing.isNotEmpty()) Text("Processing: " + r.processing.joinToString("; ") { it.description }, style = MaterialTheme.typography.bodySmall, color = Fx.TextDim)
+    r.checks.forEach { c ->
+        val mark = when (c.state) { E.VERIFIED -> "✓"; E.FAILED -> "✗"; E.UNKNOWN -> "?"; else -> "~" }
+        val color = when (c.state) { E.VERIFIED -> Fx.Good; E.FAILED -> Fx.Bad; else -> Fx.TextDim }
+        Column(Modifier.fillMaxWidth().clickable { open = if (open == c.scope) null else c.scope }.padding(vertical = 2.dp)) {
+            Text("$mark ${c.scope.label} · ${c.state.label}", style = MaterialTheme.typography.bodySmall, color = color)
+            if (open == c.scope) Text(c.detail, style = MaterialTheme.typography.bodySmall, color = Fx.TextDim)
+        }
+    }
+    r.assessment.notProven.forEach { Text("Not proven: $it", style = MaterialTheme.typography.bodySmall, color = Fx.TextFaint) }
 }
 
 @Composable
@@ -195,6 +222,7 @@ private fun OutputDetails(ui: PlayerUiState, svc: PlayerService) {
             s.reasons.forEach { Text("• $it", style = MaterialTheme.typography.bodySmall, color = Fx.TextDim) }
             if (s.output != null) Text("Output format: ${s.output}", style = MaterialTheme.typography.bodySmall)
         }
+        ui.report?.let { Spacer(Modifier.height(10.dp)); PipelineView(it) }
         Spacer(Modifier.height(10.dp))
         Text("SIGNAL PATH", style = MaterialTheme.typography.labelSmall, color = Fx.TextFaint)
         SignalPathView(ui.signalPath)

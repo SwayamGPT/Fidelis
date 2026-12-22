@@ -179,8 +179,17 @@ class PlaybackEngine(
             m.md5 == Md5Status.NOT_PRESENT -> check(S.FILE_INTEGRITY, E.UNKNOWN, "the file carries no MD5; every frame CRC passed")
             else -> check(S.FILE_INTEGRITY, E.ASSUMED, "every frame CRC so far passed; the MD5 is compared after a complete, unseeked decode")
         }
-        if (isFlac) check(S.DECODED_PCM, E.VERIFIED, "every decoded frame passed its CRC; decoder ${m.caps.decoder} ${m.caps.version} is deterministic")
-        else check(S.DECODED_PCM, E.UNKNOWN, "no checksum to compare the decode with (${m.caps.sampleFormat})")
+        val dsdMode = m.decoderTransforms.firstOrNull()
+        when {
+            isFlac -> check(S.DECODED_PCM, E.VERIFIED, "every decoded frame passed its CRC; decoder ${m.caps.decoder} ${m.caps.version} is deterministic")
+            // DSD rules: no checksum exists. DoP is a repacking (payload = source DSD bytes, markers
+            // alternating), tested against fixtures in CI; a conversion is reported by its configuration.
+            dsdMode is com.fidelis.audio.api.pipeline.Transformation.DopEncapsulation ->
+                check(S.DECODED_PCM, E.SUPPORTED, "DoP words carry the source DSD bytes with alternating 05/FA markers (by construction; payload equality tested in CI)")
+            dsdMode is com.fidelis.audio.api.pipeline.Transformation.DsdToPcm ->
+                check(S.DECODED_PCM, E.SUPPORTED, "DSD converted to PCM: ${dsdMode.detail} (filter response and golden output tested in CI)")
+            else -> check(S.DECODED_PCM, E.UNKNOWN, "no checksum to compare the decode with (${m.caps.sampleFormat})")
+        }
         when {
             tap.decodedSamples == 0L && tap.measured -> check(S.BACKEND_INPUT, E.UNKNOWN, "nothing rendered in this segment yet")
             !tap.measured -> check(S.BACKEND_INPUT, E.UNKNOWN, "processed segment: sample equivalence does not apply")
