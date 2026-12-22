@@ -23,9 +23,9 @@ capabilities:
     how: "USB probe passed every stage including the stream engine: 18 URBs, 0 errors, urgent-audio priority"
     test: hardware
   - capability: "pcm playback via direct usb (music)"
-    state: unknown
-    how: "not yet re-tested on hardware after the P1 to P5 changes; use Sound > Certify this device"
-    test: pending
+    state: verified
+    how: "owner's report with screenshot, 2026-12-22: FLAC 24-bit / 96 kHz (Metro Boomin & Coi Leray, Self Love) played with the badge BIT-PERFECT, verified to USB transfer completion (scope 4b: decoded PCM CRC matched what the USB transfers completed). Other rates and a full Certify run still to do."
+    test: hardware
   - capability: "resampling 88.2/176.4 kHz to the same family"
     state: unknown
     how: "rate policy tested on the host (88.2 to 44.1 kHz); not yet heard on this DAC"

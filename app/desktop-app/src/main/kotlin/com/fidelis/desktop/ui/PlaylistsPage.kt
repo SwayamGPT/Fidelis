@@ -53,15 +53,15 @@ fun PlaylistsPage(app: DesktopApp, st: AppState) {
             var name by remember { mutableStateOf("") }
             PageTitle("Playlists", "Favourites, history and your playlists")
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { open = "Recently played" to null }, shape = RoundedCornerShape(50)) { Text("Recently played") }
-                OutlinedButton(onClick = { open = "Most played" to null }, shape = RoundedCornerShape(50)) { Text("Most played") }
+                OutlinedButton(onClick = { open = "Recently played" to null }, shape = Fx.pill) { Text("Recently played") }
+                OutlinedButton(onClick = { open = "Most played" to null }, shape = Fx.pill) { Text("Most played") }
             }
             LazyColumn(Modifier.weight(1f)) {
                 items(lists, key = { it.id }) { p ->
                     Row(Modifier.fillMaxWidth().clickable { open = p.name to p.id }.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(if (p.favourites) "♥" else "≡", color = if (p.favourites) MaterialTheme.colorScheme.primary else Fx.TextDim, modifier = Modifier.width(28.dp))
+                        Text(if (p.favourites) "♥" else "≡", color = if (p.favourites) MaterialTheme.colorScheme.primary else Fx.c.textSecondary, modifier = Modifier.width(28.dp))
                         Text(p.name, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                        Text("${p.entries} tracks", color = Fx.TextDim)
+                        Text("${p.entries} tracks", color = Fx.c.textSecondary)
                     }
                 }
             }
@@ -84,25 +84,25 @@ fun PlaylistsPage(app: DesktopApp, st: AppState) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TextButton(onClick = { open = null }) { Text("‹ Playlists") }
             Text(o.first, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
-            Button(onClick = { app.playLocal(playable, 0) }, enabled = playable.isNotEmpty(), shape = RoundedCornerShape(50)) { Icon(FIcons.Play, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Play") }
-            OutlinedButton(onClick = { app.player?.shufflePlay(playable) }, enabled = playable.isNotEmpty(), shape = RoundedCornerShape(50)) { Icon(FIcons.Shuffle, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Shuffle") }
+            Button(onClick = { app.playLocal(playable, 0) }, enabled = playable.isNotEmpty(), shape = Fx.pill) { Icon(FIcons.Play, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Play") }
+            OutlinedButton(onClick = { app.player?.shufflePlay(playable) }, enabled = playable.isNotEmpty(), shape = Fx.pill) { Icon(FIcons.Shuffle, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Shuffle") }
             TextButton(onClick = {
                 val fc = javax.swing.JFileChooser().apply { dialogTitle = "Export playlist"; selectedFile = java.io.File("${o.first}.m3u8") }
                 if (fc.showSaveDialog(null) == javax.swing.JFileChooser.APPROVE_OPTION) {
                     fc.selectedFile.writeText(c.m3u8(o.first, ats)); note = "Saved ${fc.selectedFile.name}"
                 }
             }, enabled = ats.isNotEmpty()) { Text("Export M3U8…") }
-            if (o.second != null && o.first != Collections.FAVOURITES) TextButton(onClick = { c.delete(o.second!!); open = null; refresh++ }) { Text("Delete playlist", color = Fx.Bad) }
+            if (o.second != null && o.first != Collections.FAVOURITES) TextButton(onClick = { c.delete(o.second!!); open = null; refresh++ }) { Text("Delete playlist", color = Fx.c.error) }
         }
-        note?.let { Text(it, color = Fx.TextDim) }
-        if (ats.size > playable.size) Text("${ats.size - playable.size} track(s) are in another folder: open that folder to play them.", color = Fx.TextFaint, style = MaterialTheme.typography.bodySmall)
-        if (ats.isEmpty()) Text(if (o.second == null) "Nothing played yet." else "Empty. Use “Add to playlist…” on an album or a track.", color = Fx.TextDim)
+        note?.let { Text(it, color = Fx.c.textSecondary) }
+        if (ats.size > playable.size) Text("${ats.size - playable.size} track(s) are in another folder: open that folder to play them.", color = Fx.c.textTertiary, style = MaterialTheme.typography.bodySmall)
+        if (ats.isEmpty()) Text(if (o.second == null) "Nothing played yet." else "Empty. Use “Add to playlist…” on an album or a track.", color = Fx.c.textSecondary)
         LazyColumn(Modifier.weight(1f)) {
             itemsIndexed(ats, key = { i, t -> "${t.file_id}#$i" }) { _, t ->
                 val d = playable.firstOrNull { p -> dc.trackOf(p)?.file_id == t.file_id }
                 Row(Modifier.fillMaxWidth().clickable(enabled = d != null) { d?.let { app.playLocal(playable, playable.indexOf(it)) } }.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(t.title + " · " + t.artist_name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (d != null) Fx.Text else Fx.TextFaint)
-                    if (o.second != null) TextButton(onClick = { c.removeRecording(o.second!!, t.recording_id); refresh++ }) { Text("Remove", color = Fx.TextFaint) }
+                    Text(t.title + " · " + t.artist_name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (d != null) Fx.c.onSurface else Fx.c.textTertiary)
+                    if (o.second != null) TextButton(onClick = { c.removeRecording(o.second!!, t.recording_id); refresh++ }) { Text("Remove", color = Fx.c.textTertiary) }
                 }
             }
         }
@@ -116,7 +116,7 @@ fun AddToPlaylistDialog(app: DesktopApp, tracks: List<DesktopTrack>, onClose: ()
     val lists = remember { dc.collections.playlists() }
     var name by remember { mutableStateOf("") }
     fun add(id: Long) { dc.refresh(); dc.collections.add(id, tracks.mapNotNull { dc.trackOf(it) }); onClose() }
-    AlertDialog(onDismissRequest = onClose, containerColor = Fx.SurfaceHigh, title = { Text("Add to playlist") },
+    AlertDialog(onDismissRequest = onClose, containerColor = Fx.c.surfaceRaised, title = { Text("Add to playlist") },
         text = {
             Column {
                 lists.forEach { p -> Text("${p.name} · ${p.entries}", Modifier.fillMaxWidth().clickable { add(p.id) }.padding(vertical = 8.dp)) }
@@ -133,6 +133,6 @@ fun FavouriteButton(app: DesktopApp, t: DesktopTrack) {
     val dc = app.collections
     var fav by remember(t.key) { mutableStateOf(runCatching { dc.trackOf(t)?.let { dc.collections.isFavourite(it) } }.getOrNull() ?: false) }
     TextButton(onClick = { dc.refresh(); dc.trackOf(t)?.let { fav = dc.collections.toggleFavourite(it) } }) {
-        Text(if (fav) "♥ Favourite" else "♡ Favourite", color = if (fav) MaterialTheme.colorScheme.primary else Fx.TextDim)
+        Text(if (fav) "♥ Favourite" else "♡ Favourite", color = if (fav) MaterialTheme.colorScheme.primary else Fx.c.textSecondary)
     }
 }

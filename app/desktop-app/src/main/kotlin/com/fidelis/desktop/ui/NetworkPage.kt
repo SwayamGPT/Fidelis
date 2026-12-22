@@ -62,8 +62,8 @@ fun NetworkPage(app: DesktopApp) {
                 }
                 val e = entries
                 when {
-                    error != null -> Text("Could not list: $error", color = Fx.Bad)
-                    e == null -> Text("Loading…", color = Fx.TextDim)
+                    error != null -> Text("Could not list: $error", color = Fx.c.error)
+                    e == null -> Text("Loading…", color = Fx.c.textSecondary)
                     else -> LazyColumn {
                         items(e) { it ->
                             Row(Modifier.fillMaxWidth().clickable {
@@ -75,21 +75,21 @@ fun NetworkPage(app: DesktopApp) {
                                 }
                             }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Text((if (it.dir) "▸ " else "♪ ") + it.name, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                it.size?.let { s -> Text("%.1f MB".format(s / 1e6), color = Fx.TextFaint, style = MaterialTheme.typography.labelSmall) }
+                                it.size?.let { s -> Text("%.1f MB".format(s / 1e6), color = Fx.c.textTertiary, style = MaterialTheme.typography.labelSmall) }
                             }
                         }
                     }
                 }
             }
-            list.isEmpty() -> Text("No sources yet.", color = Fx.TextDim)
+            list.isEmpty() -> Text("No sources yet.", color = Fx.c.textSecondary)
             else -> LazyColumn {
                 items(list) { s ->
                     Row(Modifier.fillMaxWidth().clickable { current = s; path = emptyList() }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(s.name, style = MaterialTheme.typography.titleMedium)
-                            Text("${s.kind} · ${s.url}" + (s.certificateSha256?.let { " · pinned" } ?: ""), color = Fx.TextDim, style = MaterialTheme.typography.bodySmall)
+                            Text("${s.kind} · ${s.url}" + (s.certificateSha256?.let { " · pinned" } ?: ""), color = Fx.c.textSecondary, style = MaterialTheme.typography.bodySmall)
                         }
-                        TextButton(onClick = { sources.remove(s.id); list = sources.sources() }) { Text("Remove", color = Fx.TextFaint) }
+                        TextButton(onClick = { sources.remove(s.id); list = sources.sources() }) { Text("Remove", color = Fx.c.textTertiary) }
                     }
                 }
             }
@@ -110,7 +110,7 @@ private fun AddSourceForm(sources: SourceManager, done: () -> Unit) {
     var status by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row { listOf("subsonic" to "Subsonic / Navidrome", "webdav" to "WebDAV", "smb" to "SMB share").forEach { (k, l) -> TextButton(onClick = { kind = k; pin = null }) { Text(l, color = if (kind == k) Fx.Text else Fx.TextFaint) } } }
+        Row { listOf("subsonic" to "Subsonic / Navidrome", "webdav" to "WebDAV", "smb" to "SMB share").forEach { (k, l) -> TextButton(onClick = { kind = k; pin = null }) { Text(l, color = if (kind == k) Fx.c.onSurface else Fx.c.textTertiary) } } }
         OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(url, { url = it; pin = null }, label = { Text(if (kind == "smb") "Server" else "Address (https://…)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         if (kind == "smb") Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -119,8 +119,8 @@ private fun AddSourceForm(sources: SourceManager, done: () -> Unit) {
         }
         OutlinedTextField(user, { user = it }, label = { Text("User") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(password, { password = it }, label = { Text("Password") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
-        pin?.let { Text("Certificate fingerprint to pin: $it", color = Fx.TextDim, style = MaterialTheme.typography.bodySmall) }
-        Text("The password is sealed with Windows DPAPI. A self-signed certificate is pinned after you confirm its fingerprint.", color = Fx.TextFaint, style = MaterialTheme.typography.bodySmall)
+        pin?.let { Text("Certificate fingerprint to pin: $it", color = Fx.c.textSecondary, style = MaterialTheme.typography.bodySmall) }
+        Text("The password is sealed with Windows DPAPI. A self-signed certificate is pinned after you confirm its fingerprint.", color = Fx.c.textTertiary, style = MaterialTheme.typography.bodySmall)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = {
                 scope.launch {
@@ -136,6 +136,6 @@ private fun AddSourceForm(sources: SourceManager, done: () -> Unit) {
             }) { Text("Check") }
             Button(onClick = { sources.add(kind, name, url, user, password, share, domain, pin); done() }, enabled = status?.startsWith("Connected") == true) { Text("Save") }
         }
-        status?.let { Text(it, color = if (it.startsWith("Connected")) Fx.Good else Fx.TextDim) }
+        status?.let { Text(it, color = if (it.startsWith("Connected")) Fx.c.success else Fx.c.textSecondary) }
     }
 }

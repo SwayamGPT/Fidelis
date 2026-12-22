@@ -45,22 +45,21 @@ fun rateLabel(r: Int?) = r?.let { "%s kHz".format(Locale.ROOT, if (it % 1000 == 
 /** EQ / resampler for the current output device. Off is the bit-perfect path; on is labelled DSP everywhere. */
 @Composable
 fun DspPane(app: DesktopApp, ui: PlayerUi, modifier: Modifier) {
-    // Settings → Advanced on Windows lives here.
-    var inspectText by remember { mutableStateOf<String?>(null) }
+    // Sound: processing only. Output, appearance, updates and technical tools are in Settings.
     val player = app.player
     var presets by remember { mutableStateOf(app.dspStore.profiles().presets) }
     var note by remember { mutableStateOf<String?>(null) }
     val s = ui.dsp
     fun set(n: DspSettings) { player?.setDsp(n) }
-    Column(modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("Sound · ${ui.deviceName ?: "no device"}", style = MaterialTheme.typography.titleMedium)
+    Column(modifier.verticalScroll(rememberScrollState()).padding(horizontal = Fx.t.spacing.page.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        PageTitle("Sound", ui.deviceName ?: "No output device")
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Switch(checked = s.enabled, onCheckedChange = { set(s.copy(enabled = it)) }, enabled = player != null && ui.deviceId != null)
             Text(if (s.active) "DSP on: output is processed (EQ/resampling) and is not bit-perfect"
-                else "DSP off: bit-perfect path", color = if (s.active) Color(0xFFFFB300) else Color(0xFF4CAF50))
+                else "DSP off: bit-perfect path", color = if (s.active) Fx.c.warning else Fx.c.success)
         }
         Text("Settings are kept per output device. Processing is 64-bit float; integer output gets TPDF dither.",
-            style = MaterialTheme.typography.bodySmall, color = Color.Gray)
+            style = MaterialTheme.typography.bodySmall, color = Fx.c.textSecondary)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             var menu by remember { mutableStateOf(false) }
             Box {
@@ -94,7 +93,7 @@ fun DspPane(app: DesktopApp, ui: PlayerUi, modifier: Modifier) {
                 Slider(p.preampDb.toFloat(), { v -> set(s.copy(preset = p.copy(preampDb = Math.round(v * 2) / 2.0))) }, valueRange = -24f..0f, modifier = Modifier.weight(1f))
             }
             if (boost > 0 && p.preampDb > -boost) Text("Filters boost up to %.1f dB: a preamp of %.1f dB or lower avoids clipping.".format(Locale.ROOT, boost, -boost),
-                color = Color(0xFFFFB300), style = MaterialTheme.typography.bodySmall)
+                color = Fx.c.warning, style = MaterialTheme.typography.bodySmall)
             Column(Modifier.fillMaxWidth()) {
                 p.filters.forEachIndexed { i, f ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -118,28 +117,6 @@ fun DspPane(app: DesktopApp, ui: PlayerUi, modifier: Modifier) {
             Checkbox(s.ditherKind == com.fidelis.dsp.DitherKind.SHAPED, { set(s.copy(ditherKind = if (it) com.fidelis.dsp.DitherKind.SHAPED else com.fidelis.dsp.DitherKind.TPDF)) }); Text("noise-shaped")
             Checkbox(s.limiter, { set(s.copy(limiter = it)) }); Text("True-peak limiter (-1 dBTP)")
         }
-        player?.let { p ->
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                var bm by remember { mutableStateOf(false) }
-                var buffer by remember { mutableStateOf(p.bufferMs) }
-                Text("Device buffer")
-                Box {
-                    OutlinedButton(onClick = { bm = true }) { Text(if (buffer == 0) "driver default" else "$buffer ms") }
-                    DropdownMenu(bm, { bm = false }) { listOf(0, 3, 5, 10, 20, 50).forEach { ms -> DropdownMenuItem(text = { Text(if (ms == 0) "driver default" else "$ms ms") }, onClick = { bm = false; buffer = ms; p.bufferMs = ms }) } }
-                }
-                var prof by remember { mutableStateOf(p.bufferProfile) }
-                var pm by remember { mutableStateOf(false) }
-                Box {
-                    OutlinedButton(onClick = { pm = true }) { Text(prof.label) }
-                    DropdownMenu(pm, { pm = false }) { com.fidelis.audio.api.pipeline.BufferProfile.entries.forEach { b -> DropdownMenuItem(text = { Text(b.label) }, onClick = { pm = false; prof = b; p.bufferProfile = b; buffer = p.bufferMs }) } }
-                }
-                var adaptive by remember { mutableStateOf(p.adaptiveQuality) }
-                Checkbox(adaptive, { adaptive = it; p.adaptiveQuality = it }); Text("Lower DSP quality if needed (disclosed)")
-                var shared by remember { mutableStateOf(p.sharedFallback) }
-                Checkbox(shared, { shared = it; p.sharedFallback = it })
-                Text("Use WASAPI shared mode when the device refuses exclusive mode (Windows mixes and converts: reported as processed)")
-            }
-        }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             var qm by remember { mutableStateOf(false) }
             Text("Resampling quality")
@@ -160,62 +137,6 @@ fun DspPane(app: DesktopApp, ui: PlayerUi, modifier: Modifier) {
                 DropdownMenu(cm, { cm = false }) { com.fidelis.dsp.ChannelMap.entries.forEach { c -> DropdownMenuItem(text = { Text(c.label) }, onClick = { cm = false; set(s.copy(channelMap = c, enabled = s.enabled || c != com.fidelis.dsp.ChannelMap.NONE)) }) } }
             }
         }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            androidx.compose.material3.Switch(UiSettings.advanced, { UiSettings.showAdvanced(it) })
-            Text("Show technical details (signal path, checks, reports)")
-            androidx.compose.foundation.layout.Spacer(Modifier.width(16.dp))
-            androidx.compose.material3.Switch(Fx.black, { UiSettings.useBlack(it) })
-            Text("Pure black (AMOLED)")
-        }
-        // Updates
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            val u = app.updates
-            val us by u.state.collectAsState()
-            var auto by remember { mutableStateOf(u.autoCheck) }
-            Checkbox(auto, { auto = it; u.autoCheck = it }); Text("Check for updates daily")
-            var pre by remember { mutableStateOf(u.testBuilds) }
-            Checkbox(pre, { pre = it; u.testBuilds = it }); Text("Include test versions")
-            OutlinedButton(onClick = { u.check() }) { Text("Check now") }
-            Text(when (val s = us) {
-                is com.fidelis.desktop.DesktopUpdate.Checking -> "Checking…"
-                is com.fidelis.desktop.DesktopUpdate.UpToDate -> "Up to date (${s.version})"
-                is com.fidelis.desktop.DesktopUpdate.Available -> "${s.release.version} available"
-                is com.fidelis.desktop.DesktopUpdate.Downloading -> "Downloading ${s.percent}%"
-                is com.fidelis.desktop.DesktopUpdate.Failed -> s.message
-                else -> "Version ${u.currentVersion}"
-            }, color = Fx.TextDim, style = MaterialTheme.typography.bodySmall)
-        }
-        // The playback report: every transformation and check, with what each proves.
-        var reportNote by remember { mutableStateOf<String?>(null) }
-        if (UiSettings.advanced) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            fun copy(json: Boolean) {
-                val r = app.player?.playbackReport(json)
-                if (r == null) { reportNote = "Nothing is playing."; return }
-                java.awt.Toolkit.getDefaultToolkit().systemClipboard.setContents(java.awt.datatransfer.StringSelection(r), null)
-                reportNote = (r.lineSequence().firstOrNull { it.startsWith("Assessment:") } ?: "Report") + " · copied"
-            }
-            OutlinedButton(onClick = { copy(false) }) { Text("Copy playback report") }
-            TextButton(onClick = { copy(true) }) { Text("as JSON") }
-            OutlinedButton(onClick = {
-                inspectText = "Decoding the whole file and measuring…"
-                Thread {
-                    inspectText = runCatching { app.player?.inspectCurrent()?.toText() ?: "Inspection covers FLAC files; nothing FLAC is playing." }
-                        .getOrElse { "Inspection failed: ${it.message}" }
-                }.apply { isDaemon = true }.start()
-            }) { Text("Inspect this file") }
-            OutlinedButton(onClick = {
-                reportNote = "Probing the device's formats…"
-                Thread {
-                    reportNote = runCatching {
-                        val y = app.player?.certificationYaml() ?: return@runCatching "No output device."
-                        java.awt.Toolkit.getDefaultToolkit().systemClipboard.setContents(java.awt.datatransfer.StringSelection(y), null)
-                        "Device profile copied (formats probed; those you played are marked verified)."
-                    }.getOrElse { "Could not probe: ${it.message}" }
-                }.apply { isDaemon = true }.start()
-            }) { Text("Certify this output device") }
-        }
-        reportNote?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-        inspectText?.let { SelectionContainer { Text(it, style = MaterialTheme.typography.bodySmall) } }
     }
 }
 
@@ -227,7 +148,7 @@ fun SignalPathView(stages: List<SignalStage>) {
         stages.forEach { st ->
             Row {
                 Text(st.name, Modifier.width(110.dp), fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodySmall,
-                    color = when (st.ok) { true -> Color(0xFF4CAF50); false -> MaterialTheme.colorScheme.error; null -> Color.Gray })
+                    color = when (st.ok) { true -> Fx.c.success; false -> MaterialTheme.colorScheme.error; null -> Color.Gray })
                 Text(st.detail, style = MaterialTheme.typography.bodySmall)
             }
         }

@@ -13,6 +13,7 @@ appears in the sources.
 | androidx.activity, androidx.compose, androidx.core, androidx.lifecycle | Apache-2.0 | Android |
 | com.android.application (AGP) | Apache-2.0 | build |
 | app.cash.sqldelight:* | Apache-2.0 | library |
+| app.cash.paparazzi:paparazzi-gradle-plugin | Apache-2.0 | build, Android screenshot tests only (opt-in, CI) |
 | io.ktor:* | Apache-2.0 | hub server, tests |
 | com.squareup.okhttp3:okhttp (+ okio) | Apache-2.0 | netsource |
 | com.hierynomus:smbj (+ asn-one Apache-2.0, mbassador MIT, bcprov MIT, slf4j-api MIT) | Apache-2.0 | netsource |

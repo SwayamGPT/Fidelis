@@ -1,5 +1,12 @@
 package com.fidelis.desktop.ui
 
+import androidx.compose.ui.graphics.toArgb
+
+import androidx.compose.ui.unit.sp
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -89,22 +96,37 @@ fun formatMs(ms: Long): String { val s = ms / 1000; return "%d:%02d".format(s / 
 fun khz(rate: Int): String = if (rate % 1000 == 0) "${rate / 1000}" else "%.1f".format(java.util.Locale.ROOT, rate / 1000.0)
 fun mb(bytes: Long): String = if (bytes >= 1_000_000_000) "%.2f GB".format(bytes / 1e9) else "%.0f MB".format(bytes / 1e6)
 
-enum class Page(val label: String) { NOW("Now Playing"), LIBRARY("Library"), SEARCH("Search"), DOWNLOADS("Downloads"), PLAYLISTS("Playlists"), SOUND("Sound"), NETWORK("Network"), SPOTIFY("Spotify") }
+enum class Page(val label: String) { NOW("Now Playing"), LIBRARY("Library"), PLAYLISTS("Playlists"), SEARCH("Search"), SPOTIFY("Spotify"), DOWNLOADS("Downloads"), NETWORK("Network"), SOUND("Sound"), SETTINGS("Settings") }
+
+/** Rail groups: Listen, Discover, Tools; Settings is pinned at the bottom. */
+private val RAIL_GROUPS = listOf(
+    "Listen" to listOf(Page.NOW, Page.LIBRARY, Page.PLAYLISTS),
+    "Discover" to listOf(Page.SEARCH, Page.SPOTIFY, Page.DOWNLOADS, Page.NETWORK),
+    "Tools" to listOf(Page.SOUND),
+)
 
 @Composable
-fun FidelisDesktop(app: DesktopApp) {
+fun FidelisDesktop(app: DesktopApp, nav: NavRequests = remember { NavRequests() }) {
     val st by app.state.collectAsState()
     val acq by app.acquire.state.collectAsState()
     val ui by (app.player?.ui ?: remember { MutableStateFlow(PlayerUi()) }).collectAsState()
     val sp by app.spotify.ui.collectAsState()
     val spState by (app.spotify.provider?.state ?: remember { MutableStateFlow(StreamingState()) }).collectAsState()
     var page by remember { mutableStateOf(Page.NOW) }
+    LaunchedEffect(nav) { nav.pages.collect { page = it } }
 
     val current = ui.current
     val cover by produceState<Cover?>(null, current?.key) { value = current?.let { ArtCache.load(it.key, open = it.open) } }
+    // Album accent: computed once per cover (ArtCache), so the palette changes only when the track does.
+    LaunchedEffect(current?.key, cover) { ThemeState.albumAccent = cover?.accent?.toArgb() }
 
-    FidelisTheme(cover?.accent ?: Fx.DefaultAccent) {
-        Surface(Modifier.fillMaxSize(), color = Fx.Bg) {
+    FidelisTheme {
+        val fx = Fx.t
+        Box(Modifier.fillMaxSize().fxBackground()) {
+            // Glass: the playing cover, small (96 px, cached) and blurred, behind everything.
+            val backdrop = current?.let { if (cover != null) BackdropCache.get(it.key) else null }
+            if (fx.effects.blurArtwork && backdrop != null)
+                Image(backdrop, null, Modifier.fillMaxSize().blur(48.dp), contentScale = ContentScale.Crop, alpha = fx.effects.artworkAlpha)
             Row(Modifier.fillMaxSize()) {
                 Rail(page, acq.active) { page = it }
                 Column(Modifier.weight(1f).fillMaxHeight()) {
@@ -120,11 +142,12 @@ fun FidelisDesktop(app: DesktopApp) {
                             Page.NETWORK -> NetworkPage(app)
                             Page.PLAYLISTS -> PlaylistsPage(app, st)
                             Page.SPOTIFY -> SpotifyPane(app, sp, Modifier.fillMaxSize())
+                            Page.SETTINGS -> SettingsPage(app)
                         }
                         acq.message?.let { Toast(it) { app.acquire.dismissMessage() } }
                     }
                     // Spotify gets its own surface with attribution; it never shares the local Now Playing.
-                    if (st.session == Session.SPOTIFY && spState.item != null) Box(Modifier.background(Fx.Surface)) { SpotifyNowPlaying(app, spState) }
+                    if (st.session == Session.SPOTIFY && spState.item != null) Box(Modifier.fxCard(androidx.compose.ui.graphics.RectangleShape)) { SpotifyNowPlaying(app, spState) }
                     else if (page != Page.NOW) PlayerBar(app, ui, cover) { page = Page.NOW }
                 }
             }
@@ -132,37 +155,68 @@ fun FidelisDesktop(app: DesktopApp) {
     }
 }
 
+/** Page requests from keyboard shortcuts (Ctrl+F, Ctrl+L, Ctrl+,). */
+class NavRequests { val pages = kotlinx.coroutines.flow.MutableSharedFlow<Page>(extraBufferCapacity = 4); fun go(p: Page) { pages.tryEmit(p) } }
+
+private fun Page.icon(): ImageVector = when (this) {
+    Page.NOW -> FIcons.NowPlaying; Page.LIBRARY -> FIcons.Library; Page.SEARCH -> Icons.Default.Search
+    Page.DOWNLOADS -> FIcons.Download; Page.SOUND -> FIcons.Tune; Page.SPOTIFY -> FIcons.Spotify; Page.NETWORK -> FIcons.Network
+    Page.PLAYLISTS -> FIcons.Queue; Page.SETTINGS -> Icons.Default.Settings
+}
+
+/** Fixed-width rail: grouped pages, a selected indicator bar, tooltips, Settings at the bottom. Floats as a card in Glass and Neon. */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun Rail(page: Page, active: Int, onSelect: (Page) -> Unit) {
-    NavigationRail(containerColor = Fx.Bg, modifier = Modifier.fillMaxHeight().padding(vertical = 8.dp), header = {
-        Text("Fidelis", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Black, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(vertical = 12.dp))
-    }) {
-        Page.entries.forEach { p ->
-            val icon: ImageVector = when (p) {
-                Page.NOW -> FIcons.NowPlaying; Page.LIBRARY -> FIcons.Library; Page.SEARCH -> Icons.Default.Search
-                Page.DOWNLOADS -> FIcons.Download; Page.SOUND -> FIcons.Tune; Page.SPOTIFY -> FIcons.Spotify; Page.NETWORK -> FIcons.Library; Page.PLAYLISTS -> FIcons.Queue
+internal fun Rail(page: Page, active: Int, onSelect: (Page) -> Unit) {
+    val fx = Fx.t
+    val floating = fx.effects.floatingNavigation
+    val outer = if (floating) Modifier.padding(10.dp).fxCard(Fx.shape(18), high = true) else Modifier.background(if (fx.effects.translucent) Fx.c.surface else Fx.c.background)
+    Column(Modifier.width(if (floating) 116.dp else 100.dp).fillMaxHeight().then(outer).padding(vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Text("Fidelis", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Black, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(bottom = 10.dp))
+        RAIL_GROUPS.forEachIndexed { gi, (group, pages) ->
+            if (gi > 0) Box(Modifier.padding(vertical = 6.dp).width(36.dp).height(1.dp).background(Fx.c.divider))
+            Text(group.uppercase(), style = MaterialTheme.typography.labelSmall, color = Fx.c.textTertiary, modifier = Modifier.padding(vertical = 4.dp))
+            pages.forEach { p -> RailItem(p, page == p, active) { onSelect(p) } }
+        }
+        Spacer(Modifier.weight(1f))
+        RailItem(Page.SETTINGS, page == Page.SETTINGS, 0) { onSelect(Page.SETTINGS) }
+    }
+}
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun RailItem(p: Page, selected: Boolean, active: Int, onClick: () -> Unit) {
+    val accent = MaterialTheme.colorScheme.primary
+    val ms = com.fidelis.design.Transitions.selection(ThemeState.prefs.reduceMotion)
+    val bar by androidx.compose.animation.core.animateDpAsState(if (selected) 18.dp else 0.dp, androidx.compose.animation.core.tween(ms), label = "rail")
+    androidx.compose.foundation.TooltipArea(tooltip = {
+        Text(p.label, Modifier.fxCard(Fx.shape(6), high = true).padding(8.dp, 4.dp), style = MaterialTheme.typography.bodySmall)
+    }, delayMillis = 500) {
+        Row(Modifier.width(96.dp).padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.width(3.dp).height(bar).background(accent, Fx.pill))
+            Column(Modifier.weight(1f).padding(horizontal = 6.dp).clip(Fx.shape(10)).background(if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+                .then(if (selected) Modifier.fxGlow(Fx.shape(10)) else Modifier).clickable(onClick = onClick).padding(vertical = 6.dp),
+                horizontalAlignment = Alignment.CenterHorizontally) {
+                Box {
+                    Icon(p.icon(), p.label, tint = if (selected) accent else Fx.c.textSecondary)
+                    if (p == Page.DOWNLOADS && active > 0) Box(Modifier.size(8.dp).align(Alignment.TopEnd).background(accent, CircleShape))
+                }
+                Text(if (p == Page.NOW) "Playing" else p.label, style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.sp), color = if (selected) accent else Fx.c.textSecondary, maxLines = 1, softWrap = false)
             }
-            NavigationRailItem(
-                selected = page == p, onClick = { onSelect(p) },
-                icon = { Box { Icon(icon, p.label); if (p == Page.DOWNLOADS && active > 0) Box(Modifier.size(8.dp).align(Alignment.TopEnd).background(MaterialTheme.colorScheme.primary, CircleShape)) } },
-                label = { Text(p.label, style = MaterialTheme.typography.labelMedium, maxLines = 1) },
-                colors = NavigationRailItemDefaults.colors(selectedIconColor = MaterialTheme.colorScheme.primary, selectedTextColor = MaterialTheme.colorScheme.primary,
-                    indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f), unselectedIconColor = Fx.TextDim, unselectedTextColor = Fx.TextDim),
-            )
         }
     }
 }
 
 @Composable
 private fun Banner(text: String) {
-    Text(text, Modifier.fillMaxWidth().background(Fx.Warn.copy(alpha = 0.12f)).padding(12.dp, 8.dp), color = Fx.Warn, style = MaterialTheme.typography.bodySmall)
+    Text(text, Modifier.fillMaxWidth().background(Fx.c.warning.copy(alpha = 0.12f)).padding(12.dp, 8.dp), color = Fx.c.warning, style = MaterialTheme.typography.bodySmall)
 }
 
 @Composable
 private fun Toast(text: String, onDismiss: () -> Unit) {
     LaunchedEffect(text) { delay(3500); onDismiss() }
     Box(Modifier.fillMaxSize().padding(20.dp), contentAlignment = Alignment.BottomCenter) {
-        Text(text, Modifier.background(Fx.SurfaceHigh, RoundedCornerShape(12.dp)).clickable(onClick = onDismiss).padding(16.dp, 10.dp), color = Fx.Text)
+        Text(text, Modifier.fxCard(Fx.shape(12), high = true).clickable(onClick = onDismiss).padding(16.dp, 10.dp), color = Fx.c.onSurface)
     }
 }
 
@@ -171,7 +225,7 @@ fun PageTitle(title: String, subtitle: String? = null, trailing: @Composable () 
     Row(Modifier.fillMaxWidth().padding(28.dp, 24.dp, 20.dp, 12.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.headlineMedium)
-            subtitle?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Fx.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            subtitle?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Fx.c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis) }
         }
         trailing()
     }
@@ -184,31 +238,52 @@ private fun NowPlayingPage(app: DesktopApp, ui: PlayerUi, cover: Cover?, onBrows
     val t = ui.current
     val accent = MaterialTheme.colorScheme.primary
     Box(Modifier.fillMaxSize()) {
-        if (cover != null) {
-            Image(cover.image, null, Modifier.fillMaxSize().blur(90.dp), contentScale = ContentScale.Crop, alpha = 0.5f)
-            Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(listOf(Fx.Bg.copy(alpha = 0.5f), Fx.Bg.copy(alpha = 0.9f)))))
+        val small = t?.let { BackdropCache.get(it.key) }
+        if (cover != null && small != null && !Fx.t.effects.translucent && !ThemeState.prefs.reduceTransparency) {
+            Image(small, null, Modifier.fillMaxSize().blur(48.dp), contentScale = ContentScale.Crop, alpha = if (Fx.t.dark) 0.5f else 0.3f)
+            Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(listOf(Fx.c.background.copy(alpha = 0.5f), Fx.c.background.copy(alpha = 0.9f)))))
         }
         if (t == null) {
             Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-                Icon(FIcons.Disc, null, tint = Fx.TextFaint, modifier = Modifier.size(72.dp))
+                Icon(FIcons.Disc, null, tint = Fx.c.textTertiary, modifier = Modifier.size(72.dp))
                 Spacer(Modifier.height(16.dp))
                 Text("Nothing playing", style = MaterialTheme.typography.headlineSmall)
-                Text("Pick an album from your library, or find one on Soulseek.", color = Fx.TextDim)
+                Text("Pick an album from your library, or find one on Soulseek.", color = Fx.c.textSecondary)
                 Spacer(Modifier.height(16.dp))
-                Button(onClick = onBrowse, shape = RoundedCornerShape(50)) { Text("Browse library") }
+                Button(onClick = onBrowse, shape = Fx.pill) { Text("Browse library") }
             }
             return@Box
         }
-        Row(Modifier.fillMaxSize().padding(48.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(48.dp)) {
-            Box(Modifier.weight(1f).widthIn(max = 560.dp).aspectRatio(1f)) {
-                Artwork(t.key, t.album.ifBlank { t.title }, RoundedCornerShape(20.dp), Modifier.fillMaxSize(), open = t.open)
-            }
-            Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-                Text("NOW PLAYING", style = MaterialTheme.typography.labelSmall, color = Fx.TextDim)
+        // Responsive: stacked below 1000 dp; otherwise artwork (clamped) beside the details, with a maximum content width.
+        // Modern Media (large artwork) gives the cover more of the page and oversized controls.
+        val large = Fx.t.effects.largeArtwork
+        BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+          val wide = maxWidth >= 1000.dp
+          val pad = if (wide) 48.dp else 28.dp
+          val artMax = if (large) 640.dp else 560.dp
+          val art = @Composable { m: Modifier ->
+              Box(m.aspectRatio(1f).shadow(28.dp, Fx.shape(20), ambientColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f), spotColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f))) {
+                  androidx.compose.animation.Crossfade(t.key, label = "cover", animationSpec = androidx.compose.animation.core.tween(com.fidelis.design.Transitions.colour(ThemeState.prefs.reduceMotion) * 2)) { k ->
+                      Artwork(k, t.album.ifBlank { t.title }, Fx.shape(20), Modifier.fillMaxSize(), open = t.open)
+                  }
+              }
+          }
+          val layout = @Composable { content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit ->
+              if (wide) Row(Modifier.widthIn(max = 1500.dp).fillMaxSize().padding(pad), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(pad)) {
+                  art(Modifier.weight(if (large) 1.2f else 1f).widthIn(min = 320.dp, max = artMax))
+                  Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), content = content)
+              } else Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(pad)) {
+                  art(Modifier.fillMaxWidth(if (large) 0.85f else 0.7f).widthIn(max = artMax).align(Alignment.CenterHorizontally))
+                  Spacer(Modifier.height(24.dp))
+                  content()
+              }
+          }
+          layout {
+                Text("NOW PLAYING", style = MaterialTheme.typography.labelSmall, color = Fx.c.textSecondary)
                 Spacer(Modifier.height(8.dp))
-                Text(t.title, style = MaterialTheme.typography.displaySmall, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                Text(t.title, style = if (Fx.t.effects.largeArtwork) MaterialTheme.typography.displaySmall.copy(fontSize = MaterialTheme.typography.displaySmall.fontSize * 1.25f) else MaterialTheme.typography.displaySmall, maxLines = 3, overflow = TextOverflow.Ellipsis)
                 Text(t.artist, style = MaterialTheme.typography.headlineSmall, color = accent, maxLines = 1)
-                if (t.album.isNotBlank()) Text(t.album, style = MaterialTheme.typography.titleMedium, color = Fx.TextDim, maxLines = 1)
+                if (t.album.isNotBlank()) Text(t.album, style = MaterialTheme.typography.titleMedium, color = Fx.c.textSecondary, maxLines = 1)
                 Spacer(Modifier.height(24.dp))
                 Seek(app, ui)
                 Spacer(Modifier.height(12.dp))
@@ -222,7 +297,7 @@ private fun NowPlayingPage(app: DesktopApp, ui: PlayerUi, cover: Cover?, onBrows
                 HiFiReadout(ui)
                 app.player?.let { p -> LyricsPanel(p, t, ui.positionMs) }
                 app.player?.let { p -> CastSection(p, t, ui.positionMs) }
-            }
+          }
         }
     }
 }
@@ -234,10 +309,10 @@ private fun Seek(app: DesktopApp, ui: PlayerUi) {
     Column {
         Slider(drag ?: ui.positionMs.toFloat(), { drag = it }, valueRange = 0f..ui.durationMs.coerceAtLeast(1).toFloat(),
             onValueChangeFinished = { drag?.let { app.player?.seek(it.toLong()) }; drag = null },
-            colors = SliderDefaults.colors(thumbColor = accent, activeTrackColor = accent, inactiveTrackColor = Fx.Line))
+            colors = SliderDefaults.colors(thumbColor = accent, activeTrackColor = accent, inactiveTrackColor = Fx.c.divider))
         Row(Modifier.fillMaxWidth()) {
-            Text(formatMs(drag?.toLong() ?: ui.positionMs), style = MaterialTheme.typography.labelMedium, color = Fx.TextDim, modifier = Modifier.weight(1f))
-            Text(formatMs(ui.durationMs), style = MaterialTheme.typography.labelMedium, color = Fx.TextDim)
+            Text(formatMs(drag?.toLong() ?: ui.positionMs), style = MaterialTheme.typography.labelMedium, color = Fx.c.textSecondary, modifier = Modifier.weight(1f))
+            Text(formatMs(ui.durationMs), style = MaterialTheme.typography.labelMedium, color = Fx.c.textSecondary)
         }
     }
 }
@@ -248,14 +323,14 @@ private fun Transport(app: DesktopApp, ui: PlayerUi, big: Boolean) {
     val accent = MaterialTheme.colorScheme.primary
     val size = if (big) 72.dp else 48.dp
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (big) 20.dp else 8.dp)) {
-        IconButton(onClick = { p?.toggleShuffle() }) { Icon(FIcons.Shuffle, if (ui.shuffle) "Shuffle on" else "Shuffle off", tint = if (ui.shuffle) accent else Fx.TextFaint) }
-        IconButton(onClick = { p?.previous() }, enabled = p != null) { Icon(FIcons.Prev, "Previous", tint = Fx.Text, modifier = Modifier.size(if (big) 34.dp else 26.dp)) }
+        IconButton(onClick = { p?.toggleShuffle() }) { Icon(FIcons.Shuffle, if (ui.shuffle) "Shuffle on" else "Shuffle off", tint = if (ui.shuffle) accent else Fx.c.textTertiary) }
+        IconButton(onClick = { p?.previous() }, enabled = p != null) { Icon(FIcons.Prev, "Previous", tint = Fx.c.onSurface, modifier = Modifier.size(if (big) 34.dp else 26.dp)) }
         Box(Modifier.size(size).background(accent, CircleShape).clickable(enabled = p != null && ui.queue.isNotEmpty()) { app.toggleLocal() }, contentAlignment = Alignment.Center) {
-            Icon(if (ui.state == PlayState.PLAYING) FIcons.Pause else FIcons.Play, "Play or pause", tint = Fx.Bg, modifier = Modifier.size(size * 0.5f))
+            Icon(if (ui.state == PlayState.PLAYING) FIcons.Pause else FIcons.Play, "Play or pause", tint = Fx.c.background, modifier = Modifier.size(size * 0.5f))
         }
-        IconButton(onClick = { p?.next() }, enabled = p != null) { Icon(FIcons.Next, "Next", tint = Fx.Text, modifier = Modifier.size(if (big) 34.dp else 26.dp)) }
+        IconButton(onClick = { p?.next() }, enabled = p != null) { Icon(FIcons.Next, "Next", tint = Fx.c.onSurface, modifier = Modifier.size(if (big) 34.dp else 26.dp)) }
         IconButton(onClick = { p?.setRepeat(RepeatMode.entries[(ui.repeat.ordinal + 1) % RepeatMode.entries.size]) }) {
-            Icon(if (ui.repeat == RepeatMode.ONE) FIcons.RepeatOne else FIcons.Repeat, "Repeat", tint = if (ui.repeat == RepeatMode.OFF) Fx.TextFaint else accent)
+            Icon(if (ui.repeat == RepeatMode.ONE) FIcons.RepeatOne else FIcons.Repeat, "Repeat", tint = if (ui.repeat == RepeatMode.OFF) Fx.c.textTertiary else accent)
         }
     }
 }
@@ -267,30 +342,30 @@ private fun QueueAndTimer(p: com.fidelis.desktop.player.DesktopPlayer, ui: Playe
     var sleep by remember { mutableStateOf(false) }
     var showQueue by remember { mutableStateOf(false) }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        TextButton(onClick = { showQueue = !showQueue }) { Icon(FIcons.Queue, null, tint = Fx.TextDim, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(if (showQueue) "Hide queue" else "Queue (${ui.queue.size})") }
+        TextButton(onClick = { showQueue = !showQueue }) { Icon(FIcons.Queue, null, tint = Fx.c.textSecondary, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(if (showQueue) "Hide queue" else "Queue (${ui.queue.size})") }
         Box {
             TextButton(onClick = { sleep = true }) {
-                Icon(FIcons.Timer, null, tint = if (ui.sleepAt != null || ui.sleepAtTrackEnd) accent else Fx.TextDim, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(6.dp))
+                Icon(FIcons.Timer, null, tint = if (ui.sleepAt != null || ui.sleepAtTrackEnd) accent else Fx.c.textSecondary, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(6.dp))
                 Text(ui.sleepAt?.let { "Sleep in ${((it - System.currentTimeMillis()) / 60_000).coerceAtLeast(0) + 1} min" } ?: if (ui.sleepAtTrackEnd) "Sleep after this track" else "Sleep timer")
             }
-            DropdownMenu(sleep, { sleep = false }, containerColor = Fx.SurfaceHigh) {
+            DropdownMenu(sleep, { sleep = false }, containerColor = Fx.c.surfaceRaised) {
                 listOf(15, 30, 45, 60, 90).forEach { m -> DropdownMenuItem(text = { Text("$m minutes") }, onClick = { sleep = false; p.setSleepTimer(m) }) }
                 DropdownMenuItem(text = { Text("End of this track") }, onClick = { sleep = false; p.setSleepTimer(null, endOfTrack = true) })
                 if (ui.sleepAt != null || ui.sleepAtTrackEnd) DropdownMenuItem(text = { Text("Cancel timer") }, onClick = { sleep = false; p.setSleepTimer(null) })
             }
         }
     }
-    if (showQueue) Column(Modifier.fillMaxWidth().background(Fx.Surface, RoundedCornerShape(12.dp)).padding(8.dp)) {
+    if (showQueue) Column(Modifier.fillMaxWidth().fxCard(Fx.shape(12)).padding(8.dp)) {
         ui.queue.forEachIndexed { i, t ->
             val cur = i == ui.index
             Row(Modifier.fillMaxWidth().clickable { p.jumpTo(i) }.padding(horizontal = 8.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("${i + 1}", Modifier.width(32.dp), color = Fx.TextFaint, style = MaterialTheme.typography.labelSmall)
+                Text("${i + 1}", Modifier.width(32.dp), color = Fx.c.textTertiary, style = MaterialTheme.typography.labelSmall)
                 Text(t.title + " · " + t.artist, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    color = if (cur) accent else if (i < ui.index) Fx.TextFaint else Fx.Text, fontWeight = if (cur) FontWeight.SemiBold else FontWeight.Normal)
+                    color = if (cur) accent else if (i < ui.index) Fx.c.textTertiary else Fx.c.onSurface, fontWeight = if (cur) FontWeight.SemiBold else FontWeight.Normal)
                 if (!cur) {
                     TextButton(onClick = { p.moveInQueue(i, i - 1) }, enabled = i > 0) { Text("↑") }
                     TextButton(onClick = { p.moveInQueue(i, i + 1) }, enabled = i < ui.queue.size - 1) { Text("↓") }
-                    IconButton(onClick = { p.removeFromQueue(i) }) { Icon(FIcons.Delete, "Remove from queue", tint = Fx.TextFaint, modifier = Modifier.size(18.dp)) }
+                    IconButton(onClick = { p.removeFromQueue(i) }) { Icon(FIcons.Delete, "Remove from queue", tint = Fx.c.textTertiary, modifier = Modifier.size(18.dp)) }
                 }
             }
         }
@@ -302,40 +377,40 @@ private fun QueueAndTimer(p: com.fidelis.desktop.player.DesktopPlayer, ui: Playe
 private fun HiFiReadout(ui: PlayerUi) {
     var path by remember { mutableStateOf(false) }
     val out = ui.output
-    val color = when { out == null -> Fx.TextDim; out.showBitPerfectBadge -> Fx.Good; out.problems.isNotEmpty() -> Fx.Bad; else -> Fx.Warn }
-    Column(Modifier.fillMaxWidth().background(Fx.Surface.copy(alpha = 0.85f), RoundedCornerShape(16.dp)).clickable { path = !path }.padding(20.dp)) {
+    val color = when { out == null -> Fx.c.textSecondary; out.showBitPerfectBadge -> Fx.c.success; out.problems.isNotEmpty() -> Fx.c.error; else -> Fx.c.warning }
+    Column(Modifier.fillMaxWidth().background(Fx.c.surface.copy(alpha = 0.85f), Fx.shape(16)).clickable { path = !path }.padding(20.dp)) {
         Row {
             Column(Modifier.weight(1f)) {
-                Text("SOURCE", style = MaterialTheme.typography.labelSmall, color = Fx.TextFaint)
+                Text("SOURCE", style = MaterialTheme.typography.labelSmall, color = Fx.c.textTertiary)
                 Text(ui.current?.format?.let { "FLAC $it" } ?: "—", style = MaterialTheme.typography.titleLarge)
             }
             Column(Modifier.weight(1f)) {
-                Text("OUTPUT", style = MaterialTheme.typography.labelSmall, color = Fx.TextFaint)
+                Text("OUTPUT", style = MaterialTheme.typography.labelSmall, color = Fx.c.textTertiary)
                 Text(ui.deviceName ?: "No device", style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                out?.output?.let { Text("${it.sourceBits}-bit in ${it.encoding.containerBits} · ${khz(it.sampleRate)} kHz", style = MaterialTheme.typography.bodySmall, color = Fx.TextDim) }
+                out?.output?.let { Text("${it.sourceBits}-bit in ${it.encoding.containerBits} · ${khz(it.sampleRate)} kHz", style = MaterialTheme.typography.bodySmall, color = Fx.c.textSecondary) }
             }
         }
         Spacer(Modifier.height(14.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Pill(ui.badge, ui.report?.let { reportColor(it) } ?: color, filled = ui.report?.assessment?.bitPerfect == com.fidelis.audio.api.pipeline.EvidenceState.VERIFIED || (ui.report == null && out?.showBitPerfectBadge == true))
-            if (ui.current?.let { ui.md5[it.key] } == Md5Status.VERIFIED) Pill("MD5 ✓", Fx.Good)
-            if (ui.dsp.active) Pill("DSP", Fx.Warn)
-            if (UiSettings.advanced) ui.engine?.takeIf { it.underrunEvents > 0 }?.let { Pill("underruns ${it.underrunEvents}", Fx.Warn) }
+            if (ui.current?.let { ui.md5[it.key] } == Md5Status.VERIFIED) Pill("MD5 ✓", Fx.c.success)
+            if (ui.dsp.active) Pill("DSP", Fx.c.warning)
+            if (UiSettings.advanced) ui.engine?.takeIf { it.underrunEvents > 0 }?.let { Pill("underruns ${it.underrunEvents}", Fx.c.warning) }
         }
-        if (!UiSettings.advanced) ui.report?.assessment?.summary?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Fx.TextDim, modifier = Modifier.padding(top = 6.dp)) }
-        if (UiSettings.advanced) out?.let { o -> (o.problems.ifEmpty { o.reasons.drop(1) }).take(3).forEach { Text("• $it", style = MaterialTheme.typography.bodySmall, color = if (o.problems.isNotEmpty()) Fx.Bad else Fx.TextDim, modifier = Modifier.padding(top = 4.dp)) } }
-        Text("Volume: set it on the DAC (exclusive mode applies none).", style = MaterialTheme.typography.bodySmall, color = Fx.TextFaint, modifier = Modifier.padding(top = 6.dp))
+        if (!UiSettings.advanced) ui.report?.assessment?.summary?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Fx.c.textSecondary, modifier = Modifier.padding(top = 6.dp)) }
+        if (UiSettings.advanced) out?.let { o -> (o.problems.ifEmpty { o.reasons.drop(1) }).take(3).forEach { Text("• $it", style = MaterialTheme.typography.bodySmall, color = if (o.problems.isNotEmpty()) Fx.c.error else Fx.c.textSecondary, modifier = Modifier.padding(top = 4.dp)) } }
+        Text("Volume: set it on the DAC (exclusive mode applies none).", style = MaterialTheme.typography.bodySmall, color = Fx.c.textTertiary, modifier = Modifier.padding(top = 6.dp))
         if (path && UiSettings.advanced) {
             ui.report?.let { r ->
-                Spacer(Modifier.height(12.dp)); Text("PIPELINE", style = MaterialTheme.typography.labelSmall, color = Fx.TextFaint)
-                Text(r.assessment.summary, style = MaterialTheme.typography.bodyMedium, color = when (r.assessment.bitPerfect) { E.VERIFIED -> Fx.Good; E.FAILED -> Fx.Bad; else -> Fx.Warn })
+                Spacer(Modifier.height(12.dp)); Text("PIPELINE", style = MaterialTheme.typography.labelSmall, color = Fx.c.textTertiary)
+                Text(r.assessment.summary, style = MaterialTheme.typography.bodyMedium, color = when (r.assessment.bitPerfect) { E.VERIFIED -> Fx.c.success; E.FAILED -> Fx.c.error; else -> Fx.c.warning })
                 r.checks.forEach { c ->
                     Text("${when (c.state) { E.VERIFIED -> "✓"; E.FAILED -> "✗"; E.UNKNOWN -> "?"; else -> "~" }} ${c.scope.label} · ${c.state.label}: ${c.detail}",
-                        style = MaterialTheme.typography.bodySmall, color = when (c.state) { E.VERIFIED -> Fx.Good; E.FAILED -> Fx.Bad; else -> Fx.TextDim })
+                        style = MaterialTheme.typography.bodySmall, color = when (c.state) { E.VERIFIED -> Fx.c.success; E.FAILED -> Fx.c.error; else -> Fx.c.textSecondary })
                 }
-                r.assessment.notProven.forEach { Text("Not proven: $it", style = MaterialTheme.typography.bodySmall, color = Fx.TextFaint) }
+                r.assessment.notProven.forEach { Text("Not proven: $it", style = MaterialTheme.typography.bodySmall, color = Fx.c.textTertiary) }
             }
-            Spacer(Modifier.height(12.dp)); Text("SIGNAL PATH", style = MaterialTheme.typography.labelSmall, color = Fx.TextFaint); SignalPathView(ui.signalPath)
+            Spacer(Modifier.height(12.dp)); Text("SIGNAL PATH", style = MaterialTheme.typography.labelSmall, color = Fx.c.textTertiary); SignalPathView(ui.signalPath)
         }
         else if (UiSettings.advanced) Text("Click for the signal path", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 8.dp))
     }
@@ -344,22 +419,22 @@ private fun HiFiReadout(ui: PlayerUi) {
 @Composable
 private fun PlayerBar(app: DesktopApp, ui: PlayerUi, cover: Cover?, onOpen: () -> Unit) {
     val t = ui.current
-    Column(Modifier.fillMaxWidth().background(Fx.Surface)) {
+    Column(Modifier.fillMaxWidth().background(Fx.c.surface)) {
         LinearProgressIndicator(progress = { (ui.positionMs.toFloat() / ui.durationMs.coerceAtLeast(1)).coerceIn(0f, 1f) }, Modifier.fillMaxWidth().height(2.dp),
             color = MaterialTheme.colorScheme.primary, trackColor = Color.Transparent, drawStopIndicator = {})
         Row(Modifier.fillMaxWidth().padding(12.dp, 10.dp), verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.weight(1f).clickable(onClick = onOpen), verticalAlignment = Alignment.CenterVertically) {
-                if (t != null) Artwork(t.key, t.album.ifBlank { t.title }, RoundedCornerShape(8.dp), Modifier.size(52.dp), open = t.open)
+                if (t != null) Artwork(t.key, t.album.ifBlank { t.title }, Fx.shape(8), Modifier.size(52.dp), open = t.open)
                 Spacer(Modifier.width(12.dp))
                 Column {
                     Text(t?.title ?: "Nothing playing", style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(t?.let { "${it.artist} · ${it.album}" } ?: "", style = MaterialTheme.typography.bodySmall, color = Fx.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(t?.let { "${it.artist} · ${it.album}" } ?: "", style = MaterialTheme.typography.bodySmall, color = Fx.c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
             Transport(app, ui, big = false)
             Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
                 val out = ui.output
-                Pill(ui.badge, ui.report?.let { reportColor(it) } ?: when { out == null -> Fx.TextDim; out.showBitPerfectBadge -> Fx.Good; out.problems.isNotEmpty() -> Fx.Bad; else -> Fx.Warn },
+                Pill(ui.badge, ui.report?.let { reportColor(it) } ?: when { out == null -> Fx.c.textSecondary; out.showBitPerfectBadge -> Fx.c.success; out.problems.isNotEmpty() -> Fx.c.error; else -> Fx.c.warning },
                     filled = ui.report?.assessment?.bitPerfect == com.fidelis.audio.api.pipeline.EvidenceState.VERIFIED || (ui.report == null && out?.showBitPerfectBadge == true))
             }
         }
@@ -377,7 +452,7 @@ private fun LibraryPage(app: DesktopApp, st: AppState, ui: PlayerUi) {
     Column(Modifier.fillMaxSize()) {
         PageTitle("Library", "${st.albums.size} albums · ${st.albums.sumOf { it.tracks.size }} tracks · ${st.source}${if (st.loading) " · loading…" else ""} · ${st.hub}") {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Button(onClick = { app.player?.shufflePlay(st.albums.flatMap { it.tracks }) }, enabled = st.albums.isNotEmpty(), shape = RoundedCornerShape(50)) {
+                Button(onClick = { app.player?.shufflePlay(st.albums.flatMap { it.tracks }) }, enabled = st.albums.isNotEmpty(), shape = Fx.pill) {
                     Icon(FIcons.Shuffle, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Shuffle all")
                 }
                 Spacer(Modifier.width(8.dp))
@@ -385,7 +460,7 @@ private fun LibraryPage(app: DesktopApp, st: AppState, ui: PlayerUi) {
             }
         }
         OutlinedTextField(filter, { filter = it }, Modifier.padding(horizontal = 28.dp).widthIn(max = 420.dp).fillMaxWidth(), singleLine = true,
-            placeholder = { Text("Filter albums and artists") }, leadingIcon = { Icon(Icons.Default.Search, null, tint = Fx.TextDim) }, shape = RoundedCornerShape(14.dp))
+            placeholder = { Text("Filter albums and artists") }, leadingIcon = { Icon(Icons.Default.Search, null, tint = Fx.c.textSecondary) }, shape = Fx.shape(14))
         val q = filter.trim().lowercase()
         var sort by remember { mutableStateOf("Artist") }
         val shown = remember(st.albums, q, sort) {
@@ -397,19 +472,19 @@ private fun LibraryPage(app: DesktopApp, st: AppState, ui: PlayerUi) {
             } }
         }
         Row(Modifier.padding(horizontal = 28.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Sort", color = Fx.TextFaint, style = MaterialTheme.typography.labelMedium)
-            listOf("Artist", "Title", "Year", "Quality").forEach { o -> TextButton(onClick = { sort = o }) { Text(o, color = if (o == sort) MaterialTheme.colorScheme.primary else Fx.TextDim) } }
+            Text("Sort", color = Fx.c.textTertiary, style = MaterialTheme.typography.labelMedium)
+            listOf("Artist", "Title", "Year", "Quality").forEach { o -> TextButton(onClick = { sort = o }) { Text(o, color = if (o == sort) MaterialTheme.colorScheme.primary else Fx.c.textSecondary) } }
         }
-        if (shown.isEmpty()) Text(if (st.albums.isEmpty()) "No music yet: open a folder, start the hub, or find albums in Search." else "Nothing matches.", color = Fx.TextDim, modifier = Modifier.padding(28.dp))
+        if (shown.isEmpty()) Text(if (st.albums.isEmpty()) "No music yet: open a folder, start the hub, or find albums in Search." else "Nothing matches.", color = Fx.c.textSecondary, modifier = Modifier.padding(28.dp))
         LazyVerticalGrid(GridCells.Adaptive(180.dp), Modifier.fillMaxSize(), contentPadding = PaddingValues(28.dp, 16.dp),
             horizontalArrangement = Arrangement.spacedBy(20.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) {
             items(shown, key = { it.key }) { a ->
                 Column(Modifier.clickable { open = a.key }) {
                     val first = a.tracks.firstOrNull()
-                    Artwork(first?.key, a.title, RoundedCornerShape(12.dp), Modifier.fillMaxWidth().aspectRatio(1f), open = first?.open)
+                    Artwork(first?.key, a.title, Fx.shape(12), Modifier.fillMaxWidth().aspectRatio(1f), open = first?.open)
                     Spacer(Modifier.height(8.dp))
                     Text(a.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(a.artist + (a.year?.let { " · $it" } ?: ""), style = MaterialTheme.typography.bodySmall, color = Fx.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(a.artist + (a.year?.let { " · $it" } ?: ""), style = MaterialTheme.typography.bodySmall, color = Fx.c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
@@ -426,8 +501,8 @@ private fun LibraryActions(app: DesktopApp, st: AppState, ui: PlayerUi) {
             if (fc.showOpenDialog(null) == JFileChooser.APPROVE_OPTION) app.openFolder(fc.selectedFile ?: File("."))
         }) { Text("Open folder…") }
         Box {
-            OutlinedButton(onClick = { menu = true }, enabled = st.devices.isNotEmpty(), shape = RoundedCornerShape(50)) { Text(ui.deviceName ?: "Output device", maxLines = 1) }
-            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, containerColor = Fx.SurfaceHigh) {
+            OutlinedButton(onClick = { menu = true }, enabled = st.devices.isNotEmpty(), shape = Fx.pill) { Text(ui.deviceName ?: "Output device", maxLines = 1) }
+            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, containerColor = Fx.c.surfaceRaised) {
                 st.devices.forEach { d -> DropdownMenuItem(text = { Text(d.name + if (d.isDefault) "  (default)" else "") }, onClick = { menu = false; app.selectDevice(d) }) }
             }
         }
@@ -440,13 +515,13 @@ private fun AlbumPage(app: DesktopApp, album: DesktopAlbum, ui: PlayerUi, onBack
     var addOne by remember { mutableStateOf<DesktopTrack?>(null) }
     addOne?.let { t -> AddToPlaylistDialog(app, listOf(t)) { addOne = null } }
     Column(Modifier.fillMaxSize()) {
-        IconButton(onClick = onBack, Modifier.padding(12.dp)) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Fx.Text) }
+        IconButton(onClick = onBack, Modifier.padding(12.dp)) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Fx.c.onSurface) }
         Row(Modifier.padding(horizontal = 28.dp), verticalAlignment = Alignment.Bottom) {
             val first = album.tracks.firstOrNull()
-            Artwork(first?.key, album.title, RoundedCornerShape(16.dp), Modifier.size(220.dp), open = first?.open)
+            Artwork(first?.key, album.title, Fx.shape(16), Modifier.size(220.dp), open = first?.open)
             Spacer(Modifier.width(28.dp))
             Column {
-                Text("ALBUM", style = MaterialTheme.typography.labelSmall, color = Fx.TextFaint)
+                Text("ALBUM", style = MaterialTheme.typography.labelSmall, color = Fx.c.textTertiary)
                 Text(album.title, style = MaterialTheme.typography.displaySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(album.artist, style = MaterialTheme.typography.titleLarge, color = accent)
                 Spacer(Modifier.height(8.dp))
@@ -459,20 +534,20 @@ private fun AlbumPage(app: DesktopApp, album: DesktopAlbum, ui: PlayerUi, onBack
                 var confirm by remember { mutableStateOf(false) }
                 var note by remember { mutableStateOf<String?>(null) }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Button(onClick = { app.playLocal(album.tracks, 0) }, shape = RoundedCornerShape(50)) { Icon(FIcons.Play, null, Modifier.size(20.dp)); Spacer(Modifier.width(6.dp)); Text("Play") }
-                    OutlinedButton(onClick = { app.player?.shufflePlay(album.tracks) }, shape = RoundedCornerShape(50)) { Icon(FIcons.Shuffle, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Shuffle") }
+                    Button(onClick = { app.playLocal(album.tracks, 0) }, shape = Fx.pill) { Icon(FIcons.Play, null, Modifier.size(20.dp)); Spacer(Modifier.width(6.dp)); Text("Play") }
+                    OutlinedButton(onClick = { app.player?.shufflePlay(album.tracks) }, shape = Fx.pill) { Icon(FIcons.Shuffle, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Shuffle") }
                     TextButton(onClick = { app.player?.playNext(album.tracks) }) { Text("Play next") }
                     TextButton(onClick = { app.player?.addToQueue(album.tracks) }) { Text("Add to queue") }
                     var toPlaylist by remember { mutableStateOf(false) }
                     TextButton(onClick = { toPlaylist = true }) { Text("Add to playlist…") }
                     if (toPlaylist) AddToPlaylistDialog(app, album.tracks) { toPlaylist = false }
-                    TextButton(onClick = { confirm = true }) { Icon(FIcons.Delete, null, tint = Fx.Bad, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(4.dp)); Text("Delete album", color = Fx.Bad) }
+                    TextButton(onClick = { confirm = true }) { Icon(FIcons.Delete, null, tint = Fx.c.error, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(4.dp)); Text("Delete album", color = Fx.c.error) }
                 }
-                note?.let { Text(it, color = Fx.TextDim, style = MaterialTheme.typography.bodySmall) }
-                if (confirm) AlertDialog(onDismissRequest = { confirm = false }, containerColor = Fx.SurfaceHigh,
+                note?.let { Text(it, color = Fx.c.textSecondary, style = MaterialTheme.typography.bodySmall) }
+                if (confirm) AlertDialog(onDismissRequest = { confirm = false }, containerColor = Fx.c.surfaceRaised,
                     title = { Text("Delete “${album.title}”?") },
                     text = { Text("${album.tracks.size} files will be moved to the Recycle Bin.") },
-                    confirmButton = { TextButton(onClick = { confirm = false; note = app.deleteTracks(album.tracks); onBack() }) { Text("Delete", color = Fx.Bad) } },
+                    confirmButton = { TextButton(onClick = { confirm = false; note = app.deleteTracks(album.tracks); onBack() }) { Text("Delete", color = Fx.c.error) } },
                     dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } })
             }
         }
@@ -483,20 +558,20 @@ private fun AlbumPage(app: DesktopApp, album: DesktopAlbum, ui: PlayerUi, onBack
                 Row(Modifier.fillMaxWidth().clickable { app.playLocal(album.tracks, i) }.padding(12.dp, 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.width(40.dp)) {
                         if (playing) Icon(FIcons.NowPlaying, "Playing", tint = accent, modifier = Modifier.size(16.dp))
-                        else Text(if (t.number > 0) t.number.toString() else "", color = Fx.TextFaint, style = MaterialTheme.typography.bodySmall)
+                        else Text(if (t.number > 0) t.number.toString() else "", color = Fx.c.textTertiary, style = MaterialTheme.typography.bodySmall)
                     }
-                    Text(t.title, Modifier.weight(1f), color = if (playing) accent else Fx.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (ui.md5[t.key] == Md5Status.VERIFIED) { Pill("MD5 ✓", Fx.Good); Spacer(Modifier.width(10.dp)) }
-                    Text(t.format, Modifier.width(64.dp), style = MaterialTheme.typography.labelMedium, color = Fx.TextFaint)
-                    Text(formatMs(t.durationMs), Modifier.width(56.dp), style = MaterialTheme.typography.bodySmall, color = Fx.TextDim)
+                    Text(t.title, Modifier.weight(1f), color = if (playing) accent else Fx.c.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (ui.md5[t.key] == Md5Status.VERIFIED) { Pill("MD5 ✓", Fx.c.success); Spacer(Modifier.width(10.dp)) }
+                    Text(t.format, Modifier.width(64.dp), style = MaterialTheme.typography.labelMedium, color = Fx.c.textTertiary)
+                    Text(formatMs(t.durationMs), Modifier.width(56.dp), style = MaterialTheme.typography.bodySmall, color = Fx.c.textSecondary)
                     var menu by remember { mutableStateOf(false) }
                     Box {
-                        IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "More", tint = Fx.TextFaint) }
-                        DropdownMenu(menu, { menu = false }, containerColor = Fx.SurfaceHigh) {
+                        IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "More", tint = Fx.c.textTertiary) }
+                        DropdownMenu(menu, { menu = false }, containerColor = Fx.c.surfaceRaised) {
                             DropdownMenuItem(text = { Text("Play next") }, onClick = { menu = false; app.player?.playNext(listOf(t)) })
                             DropdownMenuItem(text = { Text("Add to queue") }, onClick = { menu = false; app.player?.addToQueue(listOf(t)) })
                             DropdownMenuItem(text = { Text("Add to playlist…") }, onClick = { menu = false; addOne = t })
-                            DropdownMenuItem(text = { Text("Delete file", color = Fx.Bad) }, onClick = { menu = false; app.deleteTracks(listOf(t)) })
+                            DropdownMenuItem(text = { Text("Delete file", color = Fx.c.error) }, onClick = { menu = false; app.deleteTracks(listOf(t)) })
                         }
                     }
                 }
@@ -506,10 +581,11 @@ private fun AlbumPage(app: DesktopApp, album: DesktopAlbum, ui: PlayerUi, onBack
 }
 
 
+@Composable
 private fun reportColor(r: com.fidelis.audio.api.pipeline.PlaybackReport) = when (r.assessment.bitPerfect) {
-    com.fidelis.audio.api.pipeline.EvidenceState.VERIFIED -> Fx.Good
-    com.fidelis.audio.api.pipeline.EvidenceState.FAILED -> Fx.Bad
-    else -> Fx.Warn
+    com.fidelis.audio.api.pipeline.EvidenceState.VERIFIED -> Fx.c.success
+    com.fidelis.audio.api.pipeline.EvidenceState.FAILED -> Fx.c.error
+    else -> Fx.c.warning
 }
 
 @Composable
@@ -522,7 +598,7 @@ private fun LyricsPanel(p: com.fidelis.desktop.player.DesktopPlayer, t: com.fide
         if (shown) {
             var online by remember { mutableStateOf(p.lyricsOnline) }
             Checkbox(online, { online = it; p.lyricsOnline = it; loaded = false })
-            Text("Look up online (LRCLIB)", style = MaterialTheme.typography.labelSmall, color = Fx.TextDim)
+            Text("Look up online (LRCLIB)", style = MaterialTheme.typography.labelSmall, color = Fx.c.textSecondary)
         }
     }
     if (!shown) return
@@ -531,15 +607,15 @@ private fun LyricsPanel(p: com.fidelis.desktop.player.DesktopPlayer, t: com.fide
     }
     val l = lyrics
     when {
-        !loaded -> Text("Looking for lyrics…", color = Fx.TextDim)
-        l == null || l.lines.isEmpty() -> Text("No lyrics found (embedded tags, a .lrc next to the file" + (if (p.lyricsOnline) ", LRCLIB)" else ")"), color = Fx.TextDim)
+        !loaded -> Text("Looking for lyrics…", color = Fx.c.textSecondary)
+        l == null || l.lines.isEmpty() -> Text("No lyrics found (embedded tags, a .lrc next to the file" + (if (p.lyricsOnline) ", LRCLIB)" else ")"), color = Fx.c.textSecondary)
         !l.synced -> Text(l.lines.joinToString("\n") { it.text })
         else -> {
             val cur = l.lineAt(positionMs)
             for (i in (cur - 2).coerceAtLeast(0)..minOf(l.lines.size - 1, cur + 4))
                 Text(l.lines[i].text.ifBlank { "♪" }, style = if (i == cur) MaterialTheme.typography.titleLarge else MaterialTheme.typography.bodyLarge,
-                    color = if (i == cur) Fx.Text else Fx.TextFaint)
-            Text("Source: ${l.source}", style = MaterialTheme.typography.labelSmall, color = Fx.TextFaint)
+                    color = if (i == cur) Fx.c.onSurface else Fx.c.textTertiary)
+            Text("Source: ${l.source}", style = MaterialTheme.typography.labelSmall, color = Fx.c.textTertiary)
         }
     }
 }
@@ -554,10 +630,10 @@ private fun CastSection(p: com.fidelis.desktop.player.DesktopPlayer, t: com.fide
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val s = st
     if (s != null) {
-        Text("Casting to ${s.renderer}: ${s.status}", color = if (s.status.contains("delivered") && !s.status.contains("%")) Fx.Good else Fx.Warn)
-        Text("${s.transport.lowercase().replace('_', ' ')} · ${formatMs(s.positionMs)}" + (if (!s.connected) " · reconnecting" else ""), color = Fx.TextDim, style = MaterialTheme.typography.bodySmall)
-        Text(s.note, color = Fx.TextFaint, style = MaterialTheme.typography.labelSmall)
-        if (s.count > 1) Text("Track ${s.index + 1} of ${s.count}: ${s.title}", color = Fx.TextDim, style = MaterialTheme.typography.bodySmall)
+        Text("Casting to ${s.renderer}: ${s.status}", color = if (s.status.contains("delivered") && !s.status.contains("%")) Fx.c.success else Fx.c.warning)
+        Text("${s.transport.lowercase().replace('_', ' ')} · ${formatMs(s.positionMs)}" + (if (!s.connected) " · reconnecting" else ""), color = Fx.c.textSecondary, style = MaterialTheme.typography.bodySmall)
+        Text(s.note, color = Fx.c.textTertiary, style = MaterialTheme.typography.labelSmall)
+        if (s.count > 1) Text("Track ${s.index + 1} of ${s.count}: ${s.title}", color = Fx.c.textSecondary, style = MaterialTheme.typography.bodySmall)
         Row(verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = { scope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { p.cast.previous() } } }) { Text("Previous") }
             TextButton(onClick = { scope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { if (s.transport == "PLAYING") p.cast.pause() else p.cast.play() } } }) { Text(if (s.transport == "PLAYING") "Pause" else "Play") }
@@ -567,7 +643,7 @@ private fun CastSection(p: com.fidelis.desktop.player.DesktopPlayer, t: com.fide
         s.volume?.let { v ->
             var vol by remember(v) { mutableStateOf(v.toFloat()) }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Streamer volume ${vol.toInt()}", color = Fx.TextDim, style = MaterialTheme.typography.bodySmall)
+                Text("Streamer volume ${vol.toInt()}", color = Fx.c.textSecondary, style = MaterialTheme.typography.bodySmall)
                 androidx.compose.material3.Slider(vol, { vol = it }, valueRange = 0f..100f, modifier = Modifier.widthIn(max = 260.dp),
                     onValueChangeFinished = { scope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { p.cast.setVolume(vol.toInt()) } } })
             }
@@ -581,7 +657,7 @@ private fun CastSection(p: com.fidelis.desktop.player.DesktopPlayer, t: com.fide
         }) { Text(if (searching) "Looking for streamers…" else "Cast to a streamer") }
     }
     found?.let { list ->
-        if (list.isEmpty()) Text("No DLNA/UPnP renderers found on this network.", color = Fx.TextDim, style = MaterialTheme.typography.bodySmall)
+        if (list.isEmpty()) Text("No DLNA/UPnP renderers found on this network.", color = Fx.c.textSecondary, style = MaterialTheme.typography.bodySmall)
         list.forEach { r ->
             TextButton(onClick = {
                 scope.launch {
@@ -592,7 +668,7 @@ private fun CastSection(p: com.fidelis.desktop.player.DesktopPlayer, t: com.fide
             }) { Text(r.name + (r.model?.let { " · $it" } ?: "")) }
         }
     }
-    note?.let { Text(it, color = Fx.Warn, style = MaterialTheme.typography.bodySmall) }
+    note?.let { Text(it, color = Fx.c.warning, style = MaterialTheme.typography.bodySmall) }
 }
 
 /** "Fidelis X is available": Install / Later, download progress, errors. */
@@ -605,9 +681,9 @@ private fun UpdateBanner(app: DesktopApp) {
         is com.fidelis.desktop.DesktopUpdate.Failed -> s.message
         else -> return
     }
-    Row(Modifier.fillMaxWidth().background(Fx.SurfaceHigh).padding(horizontal = 20.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().background(Fx.c.surfaceRaised).padding(horizontal = 20.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(text, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
         if (st is com.fidelis.desktop.DesktopUpdate.Available) TextButton(onClick = { app.updates.install() }) { Text("Install and restart") }
-        if (st is com.fidelis.desktop.DesktopUpdate.Available || st is com.fidelis.desktop.DesktopUpdate.Failed) TextButton(onClick = { app.updates.dismiss() }) { Text("Later", color = Fx.TextDim) }
+        if (st is com.fidelis.desktop.DesktopUpdate.Available || st is com.fidelis.desktop.DesktopUpdate.Failed) TextButton(onClick = { app.updates.dismiss() }) { Text("Later", color = Fx.c.textSecondary) }
     }
 }

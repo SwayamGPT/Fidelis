@@ -1,79 +1,21 @@
 package com.fidelis.desktop.ui
 
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.Typography
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.addPathNodes
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-
-/** Same palette as the phone: near-black, the accent from the playing album's cover. */
-object Fx {
-    /** AMOLED: pure black backgrounds (a setting). Read in composition, so switching recomposes. */
-    var black by androidx.compose.runtime.mutableStateOf(false)
-    val Bg get() = if (black) Color.Black else Color(0xFF0B0B0D)
-    val Surface get() = if (black) Color(0xFF0C0C0E) else Color(0xFF16161A)
-    val SurfaceHigh get() = if (black) Color(0xFF17171B) else Color(0xFF202026)
-    val Line = Color(0xFF2A2A31)
-    val Text = Color(0xFFF2F2F4)
-    val TextDim = Color(0xFFA0A0AA)
-    val TextFaint = Color(0xFF6C6C76)
-    val Good = Color(0xFF4CD08A)
-    val Warn = Color(0xFFF2B84B)
-    val Bad = Color(0xFFFF6B6B)
-    val DefaultAccent = Color(0xFFE0A050)
-}
-
-private val type = Typography(
-    displaySmall = TextStyle(fontSize = 40.sp, fontWeight = FontWeight.Black, letterSpacing = (-0.6).sp),
-    headlineMedium = TextStyle(fontSize = 30.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.4).sp),
-    headlineSmall = TextStyle(fontSize = 24.sp, fontWeight = FontWeight.Bold),
-    titleLarge = TextStyle(fontSize = 20.sp, fontWeight = FontWeight.Bold),
-    titleMedium = TextStyle(fontSize = 16.sp, fontWeight = FontWeight.SemiBold),
-    titleSmall = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
-    bodyLarge = TextStyle(fontSize = 15.sp),
-    bodyMedium = TextStyle(fontSize = 14.sp),
-    bodySmall = TextStyle(fontSize = 12.5.sp),
-    labelLarge = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
-    labelMedium = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
-    labelSmall = TextStyle(fontSize = 10.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.1.sp),
-)
 
 @Composable
-fun FidelisTheme(accent: Color, content: @Composable () -> Unit) {
-    val a by animateColorAsState(accent, tween(600))
-    MaterialTheme(
-        colorScheme = darkColorScheme(
-            primary = a, onPrimary = Fx.Bg, primaryContainer = a.copy(alpha = 0.18f), onPrimaryContainer = a,
-            secondary = a, secondaryContainer = Fx.SurfaceHigh, onSecondaryContainer = Fx.Text,
-            background = Fx.Bg, onBackground = Fx.Text, surface = Fx.Bg, onSurface = Fx.Text,
-            surfaceVariant = Fx.Surface, onSurfaceVariant = Fx.TextDim, surfaceContainer = Fx.Surface,
-            surfaceContainerHigh = Fx.SurfaceHigh, surfaceContainerHighest = Fx.SurfaceHigh, surfaceContainerLow = Fx.Surface,
-            outline = Fx.Line, outlineVariant = Fx.Line, error = Fx.Bad, errorContainer = Fx.Bad.copy(alpha = 0.18f), onErrorContainer = Fx.Bad,
-        ),
-        typography = type, content = content,
-    )
-}
-
-@Composable
-fun Pill(text: String, color: Color = Fx.TextDim, filled: Boolean = false) {
-    Text(text, style = MaterialTheme.typography.labelMedium, color = if (filled) Fx.Bg else color, maxLines = 1,
-        modifier = Modifier.background(if (filled) color else color.copy(alpha = 0.14f), RoundedCornerShape(50)).padding(horizontal = 9.dp, vertical = 3.dp))
+fun Pill(text: String, color: Color = Fx.c.textSecondary, filled: Boolean = false) {
+    Text(text, style = MaterialTheme.typography.labelMedium, color = if (filled) MaterialTheme.colorScheme.onPrimary else color, maxLines = 1,
+        modifier = Modifier.background(if (filled) color else color.copy(alpha = 0.14f), Fx.pill).padding(horizontal = 9.dp, vertical = 3.dp))
 }
 
 /** Material Symbols paths for icons not in material-icons-core. */
@@ -98,5 +40,6 @@ object FIcons {
     val Shuffle = icon("shuffle", "M10.59,9.17L5.41,4 4,5.41l5.17,5.17 1.42,-1.41zM14.5,4l2.04,2.04L4,18.59 5.41,20 17.96,7.46 20,9.5V4h-5.5zm0.33,9.41l-1.41,1.41 3.13,3.13L14.5,20H20v-5.5l-2.04,2.04 -3.13,-3.13z")
     val Queue = icon("queue", "M15,6H3v2h12V6zm0,4H3v2h12v-2zM3,16h8v-2H3v2zM17,6v8.18C16.69,14.07 16.35,14 16,14c-1.66,0 -3,1.34 -3,3s1.34,3 3,3 3,-1.34 3,-3V8h3V6h-5z")
     val Timer = icon("timer", "M15,1H9v2h6V1zm-4,13h2V8h-2v6zm8.03,-6.61l1.42,-1.42c-0.43,-0.51 -0.9,-0.99 -1.41,-1.41l-1.42,1.42C16.07,4.74 14.12,4 12,4c-4.97,0 -9,4.03 -9,9s4.02,9 9,9 9,-4.03 9,-9c0,-2.12 -0.74,-4.07 -1.97,-5.61zM12,20c-3.87,0 -7,-3.13 -7,-7s3.13,-7 7,-7 7,3.13 7,7 -3.13,7 -7,7z")
+    val Network = icon("network", "M4,6h16v10H4V6zm-2,-2v14h8v2H7v2h10v-2h-3v-2h8V4H2z")
     val Delete = icon("delete", "M6,19c0,1.1 0.9,2 2,2h8c1.1,0 2,-0.9 2,-2V7H6v12zM19,4h-3.5l-1,-1h-5l-1,1H5v2h14V4z")
 }

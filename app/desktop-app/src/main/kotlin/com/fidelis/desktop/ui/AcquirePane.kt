@@ -48,7 +48,7 @@ fun AcquirePane(app: DesktopApp, st: AppState, modifier: Modifier) {
             Button(onClick = { app.requestDownload(artist, title, album, mbid); title = ""; mbid = "" }, enabled = artist.isNotBlank() && title.isNotBlank()) { Text("Request") }
         }
         Text("Identity comes from MusicBrainz. Files are verified (frame CRCs, MD5, duration) before they enter the library. Only acquire music you have the right to.",
-            style = MaterialTheme.typography.bodySmall, color = Color.Gray)
+            style = MaterialTheme.typography.bodySmall, color = Fx.c.textSecondary)
         st.downloadError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         HorizontalDivider()
         if (st.downloads.isEmpty()) Text("No requests yet.", style = MaterialTheme.typography.bodySmall)
@@ -75,7 +75,7 @@ private fun DownloadRow(d: DownloadDto, onSelect: (String) -> Unit, onCancel: ()
                     Column(Modifier.weight(1f)) {
                         Text(c.filename.substringAfterLast('\\').substringAfterLast('/'), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(listOfNotNull(c.user, c.format, c.durationMs?.let(::formatMs), "%.1f MB".format(Locale.ROOT, c.sizeBytes / 1e6)).joinToString(" · ") +
-                            if (c.reasons.isNotEmpty()) " · " + c.reasons.joinToString(", ") else "", style = MaterialTheme.typography.labelSmall, color = Color.Gray)
+                            if (c.reasons.isNotEmpty()) " · " + c.reasons.joinToString(", ") else "", style = MaterialTheme.typography.labelSmall, color = Fx.c.textSecondary)
                     }
                     TextButton(onClick = { onSelect(c.id) }) { Text("Use this") }
                 }
@@ -85,9 +85,10 @@ private fun DownloadRow(d: DownloadDto, onSelect: (String) -> Unit, onCancel: ()
 }
 
 private val FINAL = setOf("Available", "NotFound", "Rejected", "Failed")
+@androidx.compose.runtime.Composable
 private fun stateColor(s: String) = when (s) {
-    "Available" -> Color(0xFF4CAF50)
-    "NotFound", "Rejected", "Failed" -> Color(0xFFE57373)
-    "AwaitingSelection" -> Color(0xFFFFB300)
+    "Available" -> Fx.c.success
+    "NotFound", "Rejected", "Failed" -> Fx.c.error
+    "AwaitingSelection" -> Fx.c.warning
     else -> Color.Unspecified
 }

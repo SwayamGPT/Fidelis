@@ -55,8 +55,8 @@ fun SpotifyPane(app: DesktopApp, sp: SpotifyUi, modifier: Modifier) {
             !sp.loggedIn -> {
                 Text("Spotify", style = MaterialTheme.typography.headlineMedium)
                 Text("Connect your Spotify account (Premium). Fidelis remote-controls the Spotify app and stores only the login token; Spotify audio is never bit-perfect.",
-                    color = Fx.TextDim)
-                Button(onClick = { app.spotifyLogin() }, enabled = !sp.busy, shape = androidx.compose.foundation.shape.RoundedCornerShape(50)) {
+                    color = Fx.c.textSecondary)
+                Button(onClick = { app.spotifyLogin() }, enabled = !sp.busy, shape = Fx.pill) {
                     Text(if (sp.busy) "Waiting for your browser…" else "Connect Spotify")
                 }
                 SpotifySetupCard()
@@ -123,20 +123,20 @@ fun SpotifyNowPlaying(app: DesktopApp, s: StreamingState) {
 @Composable
 fun SpotifySetupCard() {
     fun copy(text: String) = java.awt.Toolkit.getDefaultToolkit().systemClipboard.setContents(java.awt.datatransfer.StringSelection(text), null)
-    Column(Modifier.widthIn(max = 720.dp).background(Fx.Surface, androidx.compose.foundation.shape.RoundedCornerShape(16.dp)).padding(20.dp),
+    Column(Modifier.widthIn(max = 720.dp).background(Fx.c.surface, Fx.shape(16)).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("One-time Spotify dashboard setup", style = MaterialTheme.typography.titleMedium)
         Text("In your app at developer.spotify.com → Settings → Edit, add these Redirect URIs, then Save. If login fails with \"Invalid redirect URI\", this is what's missing.",
-            style = MaterialTheme.typography.bodySmall, color = Fx.TextDim)
+            style = MaterialTheme.typography.bodySmall, color = Fx.c.textSecondary)
         listOf("Windows" to com.fidelis.spotify.SpotifySetup.DESKTOP_REDIRECT, "Phone" to com.fidelis.spotify.SpotifySetup.ANDROID_REDIRECT,
             "Android package" to com.fidelis.spotify.SpotifySetup.ANDROID_PACKAGE).forEach { (label, value) ->
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(label, Modifier.width(130.dp), style = MaterialTheme.typography.labelMedium, color = Fx.TextFaint)
+                Text(label, Modifier.width(130.dp), style = MaterialTheme.typography.labelMedium, color = Fx.c.textTertiary)
                 Text(value, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
                 TextButton(onClick = { copy(value) }) { Text("Copy") }
             }
         }
-        Text("The Android package's SHA-1 fingerprint is in each GitHub release's notes and on the phone's Spotify screen.", style = MaterialTheme.typography.bodySmall, color = Fx.TextFaint)
+        Text("The Android package's SHA-1 fingerprint is in each GitHub release's notes and on the phone's Spotify screen.", style = MaterialTheme.typography.bodySmall, color = Fx.c.textTertiary)
         TextButton(onClick = { openLink(com.fidelis.spotify.SpotifySetup.DASHBOARD_URL) }) { Text("Open the Spotify dashboard") }
     }
 }

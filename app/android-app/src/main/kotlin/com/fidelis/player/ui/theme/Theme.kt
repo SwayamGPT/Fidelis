@@ -251,6 +251,9 @@ fun FidelisTheme(content: @Composable () -> Unit) {
         MaterialTheme(colorScheme = scheme(c, t.dark), typography = typography(t),
             shapes = androidx.compose.material3.Shapes(
                 extraSmall = corner(t, 6), small = corner(t, 10), medium = corner(t, 14), large = corner(t, 20), extraLarge = corner(t, 28)),
-            content = content)
+        ) {
+            // Default text and icon colour for everything not given one explicitly (no Surface needed).
+            CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides c.onSurface, content = content)
+        }
     }
 }

@@ -32,6 +32,25 @@ import javax.imageio.ImageIO
 class Cover(val image: ImageBitmap, val accent: Color)
 
 /** Embedded FLAC cover art, decoded off the UI thread, downscaled and cached in memory. */
+/**
+ * Small (96 px) covers for blurred backdrops, by track key, in an LRU bounded by a byte budget
+ * (8 MB); the least recently used are dropped. Filled off the UI thread when a cover loads.
+ */
+object BackdropCache {
+    private const val BUDGET = 8L * 1024 * 1024
+    private val map = LinkedHashMap<String, Pair<ImageBitmap, Long>>(16, 0.75f, true)
+    private var bytes = 0L
+    @Synchronized fun put(key: String, img: BufferedImage) {
+        val b = img.width.toLong() * img.height * 4
+        map.remove(key)?.let { bytes -= it.second }
+        map[key] = img.toComposeImageBitmap() to b; bytes += b
+        val it = map.entries.iterator()
+        while (bytes > BUDGET && it.hasNext()) { val e = it.next(); bytes -= e.value.second; it.remove() }
+    }
+    @Synchronized fun get(key: String): ImageBitmap? = map[key]?.first
+    @Synchronized fun bytesUsed() = bytes
+}
+
 object ArtCache {
     private object None
     private val cache: MutableMap<String, Any> = Collections.synchronizedMap(object : LinkedHashMap<String, Any>(128, 0.75f, true) {
@@ -49,6 +68,8 @@ object ArtCache {
                 val scale = minOf(1.0, maxPx.toDouble() / maxOf(src.width, src.height))
                 val img = if (scale < 1.0) resize(src, (src.width * scale).toInt(), (src.height * scale).toInt()) else src
                 val small = resize(src, 48, 48)
+                val k = 96.0 / maxOf(src.width, src.height)
+                BackdropCache.put(key, resize(src, (src.width * k).toInt(), (src.height * k).toInt()))
                 Cover(img.toComposeImageBitmap(), Color(ArtPalette.accent(small.getRGB(0, 0, 48, 48, null, 0, 48))))
             }.getOrNull()
         }
