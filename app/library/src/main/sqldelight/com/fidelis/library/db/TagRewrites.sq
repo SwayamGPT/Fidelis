@@ -1,0 +1,36 @@
+-- Crash-consistent journal for tag edits of files already in the library (step 3).
+-- Staging files tagged during acquisition are owned by import_steps instead, never by this table.
+CREATE TABLE tag_rewrites (
+    id INTEGER PRIMARY KEY,
+    file_id INTEGER NOT NULL REFERENCES audio_files(id) ON DELETE CASCADE,
+    path TEXT NOT NULL,                 -- the library file being edited
+    part_path TEXT NOT NULL,            -- its .part sibling
+    state TEXT NOT NULL,                -- PREPARED | TEMP_VERIFIED | FILE_REPLACED | DB_COMMITTED | ABANDONED
+    tags_json TEXT NOT NULL,            -- the intended tag set (canonical JSON)
+    tags_digest TEXT NOT NULL,          -- SHA-256 of tags_json, to recognise a completed rewrite
+    pcm_sha256 TEXT,                    -- the audio identity that must survive the rewrite
+    deferred INTEGER NOT NULL DEFAULT 0, -- 1 = waiting for the file to be released (Windows open-file)
+    error TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+CREATE INDEX tag_rewrites_open ON tag_rewrites(state);
+
+insertRewrite:
+INSERT INTO tag_rewrites(file_id, path, part_path, state, tags_json, tags_digest, pcm_sha256, deferred, created_at, updated_at)
+VALUES (?, ?, ?, 'PREPARED', ?, ?, NULL, ?, ?, ?);
+
+lastRewriteId:
+SELECT last_insert_rowid();
+
+setRewriteState:
+UPDATE tag_rewrites SET state = ?, pcm_sha256 = coalesce(?, pcm_sha256), deferred = ?, error = ?, updated_at = ? WHERE id = ?;
+
+openRewrites:
+SELECT * FROM tag_rewrites WHERE state NOT IN ('DB_COMMITTED', 'ABANDONED') ORDER BY id;
+
+rewriteById:
+SELECT * FROM tag_rewrites WHERE id = ?;
+
+setFileContent:
+UPDATE audio_files SET content_sha256 = ?, file_size = ?, modified_at = ? WHERE id = ?;

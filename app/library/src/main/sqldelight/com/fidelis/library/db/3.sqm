@@ -1,0 +1,17 @@
+-- v3 -> v4 (the formats release; one migration, extended in steps 3, 4 and 6 on the feature branch).
+-- Step 3: the tag-rewrite journal.
+CREATE TABLE tag_rewrites (
+    id INTEGER PRIMARY KEY,
+    file_id INTEGER NOT NULL REFERENCES audio_files(id) ON DELETE CASCADE,
+    path TEXT NOT NULL,
+    part_path TEXT NOT NULL,
+    state TEXT NOT NULL,
+    tags_json TEXT NOT NULL,
+    tags_digest TEXT NOT NULL,
+    pcm_sha256 TEXT,
+    deferred INTEGER NOT NULL DEFAULT 0,
+    error TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+CREATE INDEX tag_rewrites_open ON tag_rewrites(state);

@@ -44,6 +44,7 @@ class LoudnessStoreTest {
         JdbcSqliteDriver("jdbc:sqlite:${file.path}").use { d ->
             com.fidelis.library.db.LibraryDatabase.Schema.create(d)
             d.execute(null, "DROP TABLE loudness", 0)
+            d.execute(null, "DROP TABLE tag_rewrites", 0)      // added in v4
             d.execute(null, "PRAGMA user_version = 2", 0)
         }
         val lib = Library.open(JdbcSqliteDriver("jdbc:sqlite:${file.path}"))
