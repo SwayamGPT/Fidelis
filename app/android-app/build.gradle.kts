@@ -72,6 +72,7 @@ dependencies {
     implementation(project(":library"))
     implementation(project(":spotify"))
     implementation(project(":hub-client"))
+    implementation(project(":netsource")) // Subsonic (original files), WebDAV, SMB
     implementation(project(":acquisition")) // built-in Soulseek search, downloads and sharing
     if (appRemoteAar.exists()) {
         implementation(files(appRemoteAar))

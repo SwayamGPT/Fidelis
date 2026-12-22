@@ -278,6 +278,17 @@ class PlayerService : Service() {
 
     /** "This DAC decodes DoP": per device identity, off by default. */
     fun directDopEnabled(): Boolean? = direct.currentFingerprint()?.let { direct.prefs.dopEnabled(it) }
+    /** Network sources (Subsonic, WebDAV, SMB): configs in preferences, passwords in the Keystore. */
+    val sources: com.fidelis.netsource.SourceManager by lazy {
+        val prefs = getSharedPreferences("netsources", MODE_PRIVATE)
+        val secrets = com.fidelis.player.acquire.SecretStore(this)
+        com.fidelis.netsource.SourceManager({ prefs.getString("list", null) }, { prefs.edit().putString("list", it).apply() },
+            object : com.fidelis.netsource.SecretVault {
+                override fun get(id: String) = secrets.get(id)
+                override fun put(id: String, value: String?) = secrets.put(id, value)
+            }, java.io.File(cacheDir, "netsource"))
+    }
+
     // ---- lyrics -------------------------------------------------------------------------------
     private val lyricsFinder by lazy { com.fidelis.library.lyrics.LyricsFinder(java.io.File(cacheDir, "lyrics")) { lyricsOnline() } }
     fun lyricsOnline(): Boolean = getSharedPreferences("playback", MODE_PRIVATE).getBoolean("lyrics_online", false)

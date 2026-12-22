@@ -79,6 +79,7 @@ fun NowPlayingScreen(
                     DropdownMenu(menu, { menu = false }, containerColor = Fx.SurfaceHigh) {
                         DropdownMenuItem({ Text("Sound & EQ") }, { menu = false; onOverlay(Overlay.SOUND) })
                         DropdownMenuItem({ Text("Hub (optional)") }, { menu = false; onOverlay(Overlay.HUB) })
+                        DropdownMenuItem({ Text("Network sources") }, { menu = false; onOverlay(Overlay.SOURCES) })
                         DropdownMenuItem({ Text("Spotify") }, { menu = false; onOverlay(Overlay.SPOTIFY) })
                         DropdownMenuItem({ Text("Rescan library") }, { menu = false; onRescan() })
                         if (item != null) DropdownMenuItem({ Text("Inspect this file") }, { menu = false; inspecting = item })

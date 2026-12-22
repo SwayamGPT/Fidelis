@@ -56,7 +56,7 @@ import com.fidelis.playback.PlayState
 import kotlinx.coroutines.delay
 
 enum class Dest(val label: String) { NOW("Now Playing"), LIBRARY("Library"), SEARCH("Search"), DOWNLOADS("Downloads") }
-enum class Overlay { SOUND, HUB, SPOTIFY }
+enum class Overlay { SOUND, HUB, SPOTIFY, SOURCES }
 
 /**
  * The app shell: Now Playing first, a bottom bar (Now Playing, Library, Search, Downloads), a
@@ -88,6 +88,7 @@ fun FidelisApp(service: PlayerService?, library: LibrarySnapshot?, permissionDen
                         o == Overlay.SOUND && service != null -> SoundScreen(service, ui) { overlay = null }
                         o == Overlay.SPOTIFY && service != null -> SpotifyScreen(service.spotify) { overlay = null }
                         o == Overlay.HUB && service != null -> HubScreen(service.hub, { overlay = null }) { items, i -> service.playQueue(items, i) }
+                        o == Overlay.SOURCES && service != null -> NetSourcesScreen(service.sources, { overlay = null }) { items, i -> service.playQueue(items, i) }
                         else -> when (dest) {
                             Dest.NOW -> NowPlayingScreen(service, ui, art, onOverlay = { overlay = it }, onRescan = onRescan, onBrowse = { dest = Dest.LIBRARY }, onSearch = { dest = Dest.SEARCH })
                             Dest.LIBRARY -> LibraryScreen(library, permissionDenied, onRescan, ui.queue.getOrNull(ui.index)?.id) { list, i ->

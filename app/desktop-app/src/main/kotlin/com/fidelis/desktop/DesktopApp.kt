@@ -80,6 +80,18 @@ fun parseDevices(json: String): List<OutputDevice> = runCatching {
 
 /** App-level state: library source, hub connection, devices, and the player. */
 class DesktopApp(private val options: Options) : AutoCloseable {
+    /** Network sources: configs in user preferences, each password sealed with DPAPI. */
+    val sources: com.fidelis.netsource.SourceManager by lazy {
+        val prefs = java.util.prefs.Preferences.userRoot().node("fidelis/netsources")
+        val dir = java.io.File(System.getProperty("user.home"), ".fidelis/netsource")
+        com.fidelis.netsource.SourceManager({ prefs.get("list", null) }, { prefs.put("list", it) },
+            object : com.fidelis.netsource.SecretVault {
+                private fun store(id: String) = com.fidelis.desktop.acquire.CredentialStore(java.io.File(dir, id.replace(':', '_') + ".properties"))
+                override fun get(id: String) = store(id).load()?.second
+                override fun put(id: String, value: String?) { if (value == null) store(id).clear() else store(id).save("source", value) }
+            }, java.io.File(dir, "cache"))
+    }
+
     private val prefs = Preferences.userRoot().node("com/fidelis/desktop")
     private val io = Executors.newSingleThreadExecutor { r -> Thread(r, "fidelis-desktop-io").apply { isDaemon = true } }
     private val _state = MutableStateFlow(AppState())

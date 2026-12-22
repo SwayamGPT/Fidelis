@@ -265,3 +265,25 @@ pane on Windows) shows the full report and the spectrum.
   next to the audio file, then LRCLIB (optional, off by default, cached). The LRC parser supports
   several time tags per line, `[offset:]` and enhanced word timing. Now Playing shows the synced
   lines.
+
+## Network sources (P9)
+
+The `netsource` module fetches the **original file** and plays it with Fidelis' own engine, so
+the FLAC CRCs and MD5 are checked exactly as for a local file.
+
+- **Subsonic / OpenSubsonic / Navidrome:** browses by artist and album, and uses only the
+  `download` endpoint (never `stream`, which may transcode). Token authentication is used, so the
+  password itself is never sent.
+- **WebDAV / HTTP:** PROPFIND listings and HTTP Range reads.
+- **SMB2/3:** via smbj (Apache-2.0).
+- **Reliability:** files are read through a block cache (256 KiB blocks, each stored with its
+  SHA-256; a damaged block is discarded and fetched again). An interrupted transfer resumes at the
+  block where it stopped, with bounded retries and backoff. When credentials expire, Fidelis logs
+  in again once, and SMB reconnects after a network change.
+- **Security:** a self-signed server certificate is pinned by its SHA-256 fingerprint after you
+  confirm it. Passwords are kept in the Android Keystore or sealed with Windows DPAPI, never
+  in the source list.
+- **Tests:** local servers with fault injection (dropped bodies, slow responses, 401s and
+  rotated credentials, truncation), WebDAV and Subsonic fakes, an HTTPS pin check, and cache
+  corruption.
+- **UI:** Now Playing → ⋮ → Network sources (Android), and the Network page (Windows).

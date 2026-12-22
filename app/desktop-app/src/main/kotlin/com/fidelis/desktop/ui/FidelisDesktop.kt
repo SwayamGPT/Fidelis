@@ -85,7 +85,7 @@ fun formatMs(ms: Long): String { val s = ms / 1000; return "%d:%02d".format(s / 
 fun khz(rate: Int): String = if (rate % 1000 == 0) "${rate / 1000}" else "%.1f".format(java.util.Locale.ROOT, rate / 1000.0)
 fun mb(bytes: Long): String = if (bytes >= 1_000_000_000) "%.2f GB".format(bytes / 1e9) else "%.0f MB".format(bytes / 1e6)
 
-enum class Page(val label: String) { NOW("Now Playing"), LIBRARY("Library"), SEARCH("Search"), DOWNLOADS("Downloads"), SOUND("Sound"), SPOTIFY("Spotify") }
+enum class Page(val label: String) { NOW("Now Playing"), LIBRARY("Library"), SEARCH("Search"), DOWNLOADS("Downloads"), SOUND("Sound"), NETWORK("Network"), SPOTIFY("Spotify") }
 
 @Composable
 fun FidelisDesktop(app: DesktopApp) {
@@ -112,6 +112,7 @@ fun FidelisDesktop(app: DesktopApp) {
                             Page.SEARCH -> SearchPage(app, acq)
                             Page.DOWNLOADS -> DownloadsPage(app, acq, st)
                             Page.SOUND -> DspPane(app, ui, Modifier.fillMaxSize())
+                            Page.NETWORK -> NetworkPage(app)
                             Page.SPOTIFY -> SpotifyPane(app, sp, Modifier.fillMaxSize())
                         }
                         acq.message?.let { Toast(it) { app.acquire.dismissMessage() } }
@@ -133,7 +134,7 @@ private fun Rail(page: Page, active: Int, onSelect: (Page) -> Unit) {
         Page.entries.forEach { p ->
             val icon: ImageVector = when (p) {
                 Page.NOW -> FIcons.NowPlaying; Page.LIBRARY -> FIcons.Library; Page.SEARCH -> Icons.Default.Search
-                Page.DOWNLOADS -> FIcons.Download; Page.SOUND -> FIcons.Tune; Page.SPOTIFY -> FIcons.Spotify
+                Page.DOWNLOADS -> FIcons.Download; Page.SOUND -> FIcons.Tune; Page.SPOTIFY -> FIcons.Spotify; Page.NETWORK -> FIcons.Library
             }
             NavigationRailItem(
                 selected = page == p, onClick = { onSelect(p) },
