@@ -34,11 +34,11 @@ import com.fidelis.player.acquire.AcquireUi
 import com.fidelis.player.ui.theme.Fx
 
 @Composable
-fun DownloadsScreen(acq: AcquireUi) {
+fun DownloadsScreen(acq: AcquireUi, advanced: Boolean = false) {
     val list = acq.downloads.sortedWith(compareBy<DownloadDto> { it.state in States.TERMINAL }.thenByDescending { it.updatedAt })
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
         item { ScreenTitle("Downloads", if (acq.activeDownloads > 0) "${acq.activeDownloads} in progress" else null) }
-        item { AccountCard(acq) }
+        item { AccountCard(acq, advanced) }
         if (list.isEmpty()) item {
             Text("Nothing downloaded yet. Find an album in Search; it lands in Music/Fidelis after a full decode and MD5 check.",
                 style = MaterialTheme.typography.bodyMedium, color = Fx.TextDim, modifier = Modifier.padding(24.dp))
@@ -48,7 +48,7 @@ fun DownloadsScreen(acq: AcquireUi) {
 }
 
 @Composable
-private fun AccountCard(acq: AcquireUi) {
+private fun AccountCard(acq: AcquireUi, advanced: Boolean) {
     if (acq.username == null) return
     Column(Modifier.fillMaxWidth().padding(16.dp, 4.dp, 16.dp, 12.dp).background(Fx.Surface, RoundedCornerShape(18.dp)).padding(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -61,18 +61,14 @@ private fun AccountCard(acq: AcquireUi) {
             TextButton(onClick = { AcquireController.signOut() }) { Text("Sign out", color = Fx.TextDim) }
         }
         Spacer(Modifier.height(10.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (acq.sharing) Pill("Sharing ${acq.sharedFiles} files · Wi-Fi", Fx.Good) else Pill("Sharing ${acq.conditions.sharingNote}", Fx.Warn)
-            Pill(
-                when { !acq.conditions.metered -> "Wi-Fi"; acq.mobileDataAllowed -> "Mobile data allowed"; else -> "Mobile data: asks first" },
-                if (acq.conditions.metered) Fx.Warn else Fx.TextDim)
-        }
-        if (acq.diagnostics.isNotEmpty()) Text("Diagnostics: ${acq.diagnostics}", style = MaterialTheme.typography.labelMedium, color = Fx.TextFaint, modifier = Modifier.padding(top = 8.dp))
-        val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
-        TextButton(onClick = {
-            clipboard.setText(androidx.compose.ui.text.AnnotatedString(AcquireController.connectionLog()))
-            AcquireController.showMessage("Connection log copied: paste it to Claude")
-        }) { Text("Copy connection log") }
+        // One plain line; the details (peer counts, connection log) are in Settings → Advanced.
+        Text(when {
+            acq.sharing -> "Sharing ${acq.sharedFiles} files"
+            acq.conditions.metered && acq.mobileDataAllowed -> "On mobile data (you allowed downloads); sharing waits for Wi-Fi"
+            acq.conditions.metered -> "On mobile data: downloads ask first, sharing waits for Wi-Fi"
+            else -> "Sharing ${acq.conditions.sharingNote}"
+        }, style = MaterialTheme.typography.bodySmall, color = if (acq.sharing) Fx.Good else Fx.TextDim)
+        if (advanced && acq.diagnostics.isNotEmpty()) Text("Diagnostics: ${acq.diagnostics}", style = MaterialTheme.typography.labelMedium, color = Fx.TextFaint, modifier = Modifier.padding(top = 8.dp))
     }
 }
 

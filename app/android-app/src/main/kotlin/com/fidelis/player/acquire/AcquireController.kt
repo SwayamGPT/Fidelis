@@ -82,10 +82,26 @@ object AcquireController {
         art = com.fidelis.acquisition.AlbumArtLookup(com.fidelis.acquisition.CoverArt(), File(app.cacheDir, "album-art.tsv"))
         secrets = SecretStore(app)
         rules = NetworkRules(app)
-        scope.launch { rules.state.collect { c -> _ui.update { it.copy(conditions = c, mobileDataAllowed = it.mobileDataAllowed && c.metered) }; applyRules() } }
+        _ui.update { it.copy(mobileDataAllowed = mobileAlways()) }
+        scope.launch { rules.state.collect { c -> _ui.update { it.copy(conditions = c, mobileDataAllowed = mobileAlways() || (it.mobileDataAllowed && c.metered)) }; applyRules() } }
         val user = secrets.get("slsk.user"); val pass = secrets.get("slsk.pass")
         if (user != null && pass != null) scope.launch { connect(user, pass) }
     }
+
+    private val settings get() = app.getSharedPreferences("acquire", Context.MODE_PRIVATE)
+    private fun mobileAlways() = settings.getBoolean("mobile_always", false)
+
+    /** Settings: always allow downloads on mobile data (sharing still waits for Wi-Fi). */
+    fun setMobileDataAllowed(on: Boolean) {
+        settings.edit().putBoolean("mobile_always", on).apply()
+        _ui.update { it.copy(mobileDataAllowed = on) }
+        applyRules()
+    }
+
+    /** What the authenticity inspection may reject (default: only damaged files). */
+    fun inspectPolicy(): com.fidelis.library.inspect.InspectPolicy =
+        runCatching { com.fidelis.library.inspect.InspectPolicy.valueOf(settings.getString("inspect_policy", null) ?: "DEFAULT") }.getOrDefault(com.fidelis.library.inspect.InspectPolicy.DEFAULT)
+    fun setInspectPolicy(p: com.fidelis.library.inspect.InspectPolicy) { settings.edit().putString("inspect_policy", p.name).apply() }
 
     fun signIn(user: String, pass: String) = scope.launch {
         _ui.update { it.copy(loginError = null, status = "connecting") }
@@ -103,7 +119,7 @@ object AcquireController {
         val client = SoulseekClient(SoulseekConfig(user, pass, minorVersion = 1))
         val a = Acquirer(LocalLibrary.get(app), client, File(app.filesDir, "acquire"), MediaStoreImportSink(app),
             MusicBrainzClient(userAgent = "Fidelis/1.0 ( https://github.com/SwayamGPT/Fidelis )"), "phone",
-            EngineConfig(musicDir = File(app.filesDir, "acquire")))
+            EngineConfig(musicDir = File(app.filesDir, "acquire"), inspectPolicyOf = { inspectPolicy() }))
         acquirer = a
         client.onState { s ->
             when (s) {

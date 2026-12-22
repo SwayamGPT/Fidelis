@@ -44,6 +44,7 @@ fun rateLabel(r: Int?) = r?.let { "%s kHz".format(Locale.ROOT, if (it % 1000 == 
 /** EQ / resampler for the current output device. Off is the bit-perfect path; on is labelled DSP everywhere. */
 @Composable
 fun DspPane(app: DesktopApp, ui: PlayerUi, modifier: Modifier) {
+    // Settings → Advanced on Windows lives here.
     var inspectText by remember { mutableStateOf<String?>(null) }
     val player = app.player
     var presets by remember { mutableStateOf(app.dspStore.profiles().presets) }
@@ -150,9 +151,13 @@ fun DspPane(app: DesktopApp, ui: PlayerUi, modifier: Modifier) {
                 DropdownMenu(cm, { cm = false }) { com.fidelis.dsp.ChannelMap.entries.forEach { c -> DropdownMenuItem(text = { Text(c.label) }, onClick = { cm = false; set(s.copy(channelMap = c, enabled = s.enabled || c != com.fidelis.dsp.ChannelMap.NONE)) }) } }
             }
         }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            androidx.compose.material3.Switch(UiSettings.advanced, { UiSettings.showAdvanced(it) })
+            Text("Show technical details (signal path, checks, reports)")
+        }
         // The playback report: every transformation and check, with what each proves.
         var reportNote by remember { mutableStateOf<String?>(null) }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (UiSettings.advanced) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             fun copy(json: Boolean) {
                 val r = app.player?.playbackReport(json)
                 if (r == null) { reportNote = "Nothing is playing."; return }

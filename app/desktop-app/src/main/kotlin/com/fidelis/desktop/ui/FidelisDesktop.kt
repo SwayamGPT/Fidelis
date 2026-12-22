@@ -314,11 +314,12 @@ private fun HiFiReadout(ui: PlayerUi) {
             Pill(ui.badge, ui.report?.let { reportColor(it) } ?: color, filled = ui.report?.assessment?.bitPerfect == com.fidelis.audio.api.pipeline.EvidenceState.VERIFIED || (ui.report == null && out?.showBitPerfectBadge == true))
             if (ui.current?.let { ui.md5[it.key] } == Md5Status.VERIFIED) Pill("MD5 ✓", Fx.Good)
             if (ui.dsp.active) Pill("DSP", Fx.Warn)
-            ui.engine?.takeIf { it.underrunEvents > 0 }?.let { Pill("underruns ${it.underrunEvents}", Fx.Warn) }
+            if (UiSettings.advanced) ui.engine?.takeIf { it.underrunEvents > 0 }?.let { Pill("underruns ${it.underrunEvents}", Fx.Warn) }
         }
-        out?.let { o -> (o.problems.ifEmpty { o.reasons.drop(1) }).take(3).forEach { Text("• $it", style = MaterialTheme.typography.bodySmall, color = if (o.problems.isNotEmpty()) Fx.Bad else Fx.TextDim, modifier = Modifier.padding(top = 4.dp)) } }
+        if (!UiSettings.advanced) ui.report?.assessment?.summary?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Fx.TextDim, modifier = Modifier.padding(top = 6.dp)) }
+        if (UiSettings.advanced) out?.let { o -> (o.problems.ifEmpty { o.reasons.drop(1) }).take(3).forEach { Text("• $it", style = MaterialTheme.typography.bodySmall, color = if (o.problems.isNotEmpty()) Fx.Bad else Fx.TextDim, modifier = Modifier.padding(top = 4.dp)) } }
         Text("Volume: set it on the DAC (exclusive mode applies none).", style = MaterialTheme.typography.bodySmall, color = Fx.TextFaint, modifier = Modifier.padding(top = 6.dp))
-        if (path) {
+        if (path && UiSettings.advanced) {
             ui.report?.let { r ->
                 Spacer(Modifier.height(12.dp)); Text("PIPELINE", style = MaterialTheme.typography.labelSmall, color = Fx.TextFaint)
                 Text(r.assessment.summary, style = MaterialTheme.typography.bodyMedium, color = when (r.assessment.bitPerfect) { E.VERIFIED -> Fx.Good; E.FAILED -> Fx.Bad; else -> Fx.Warn })
@@ -330,7 +331,7 @@ private fun HiFiReadout(ui: PlayerUi) {
             }
             Spacer(Modifier.height(12.dp)); Text("SIGNAL PATH", style = MaterialTheme.typography.labelSmall, color = Fx.TextFaint); SignalPathView(ui.signalPath)
         }
-        else Text("Click for the signal path", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 8.dp))
+        else if (UiSettings.advanced) Text("Click for the signal path", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 8.dp))
     }
 }
 

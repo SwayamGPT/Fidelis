@@ -118,16 +118,14 @@ fun SoundScreen(svc: PlayerService, ui: PlayerUiState, onBack: () -> Unit) {
             }
         }
         DspStagesSection(svc, s)
-        CertifySection(svc)
         ExclusiveSection(svc)
-        PlaybackReportSection(svc)
         DirectUsbSection(svc, ui)
     }
 }
 
 /** The playback report: every transformation and check of what is playing, with its scope. */
 @Composable
-private fun PlaybackReportSection(svc: PlayerService) {
+fun PlaybackReportSection(svc: PlayerService) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var note by remember { mutableStateOf<String?>(null) }
@@ -153,6 +151,7 @@ private fun PlaybackReportSection(svc: PlayerService) {
  */
 @Composable
 private fun DirectUsbSection(svc: PlayerService, ui: PlayerUiState) {
+    val advanced by svc.advanced.collectAsState()
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val usb = remember { UsbDirect(ctx.applicationContext) }
@@ -233,7 +232,7 @@ private fun DirectUsbSection(svc: PlayerService, ui: PlayerUiState) {
                 }
             }
         }
-        d.stats?.let { st ->
+        if (advanced) d.stats?.let { st ->
             Text("Stream: ${st.stateName} · ${st.urbsCompleted} URBs · ${st.underruns} underruns · ${st.urbErrors + st.packetErrors} errors · " +
                 "${st.recoveries} recoveries · buffer ${st.ringFrames * 1000 / maxOf(1, ui.plan?.trackFormat?.sampleRate ?: 1)} ms · ${st.priorityName} · ${st.feedbackName}" +
                 (if (st.feedbackLost) " · FEEDBACK LOST" else ""),
@@ -242,13 +241,15 @@ private fun DirectUsbSection(svc: PlayerService, ui: PlayerUiState) {
         d.note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         d.lastFailure?.let { Text("Last direct USB failure: $it (played through the mixer instead)", style = MaterialTheme.typography.bodySmall, color = Color(0xFFFFB300)) }
     }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Checkbox(redact, { redact = it })
-        Text("Hide serial number and USB path", style = MaterialTheme.typography.bodySmall)
-    }
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedButton(onClick = { run(false) { usb.report(redact) } }, enabled = !busy) { Text("Copy USB DAC report") }
-        OutlinedButton(onClick = { run(true) { usb.probe(redact) } }, enabled = !busy) { Text("Test direct USB") }
+    if (advanced) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(redact, { redact = it })
+            Text("Hide serial number and USB path", style = MaterialTheme.typography.bodySmall)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = { run(false) { usb.report(redact) } }, enabled = !busy) { Text("Copy USB DAC report") }
+            OutlinedButton(onClick = { run(true) { usb.probe(redact) } }, enabled = !busy) { Text("Test direct USB") }
+        }
     }
     if (busy) Text("Working… (Android may ask for USB permission)", style = MaterialTheme.typography.bodySmall)
     result?.let {
@@ -313,7 +314,6 @@ private fun DspStagesSection(svc: PlayerService, s: com.fidelis.dsp.DspSettings)
     choice("Loudness normalisation", s.normalize, com.fidelis.dsp.NormalizeMode.entries.toList(), { it.label }) { svc.setDsp(s.copy(normalize = it)) }
     if (s.normalize != com.fidelis.dsp.NormalizeMode.OFF && !s.active)
         Text("Normalisation applies only while processing is on; bit-perfect playback is never changed.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    choice("Crossfade", ui.crossfadeMs.takeIf { it > 0 } ?: svc.crossfadeMs(), listOf(0, 2000, 4000, 6000, 10000), { if (it == 0) "off (gapless)" else "${it / 1000} s" }) { svc.setCrossfade(it) }
     choice("Speed (tempo and pitch)", s.speed, listOf(0.9, 0.95, 1.0, 1.05, 1.1), { if (it == 1.0) "normal" else "×$it" }) { svc.setDsp(s.copy(speed = it, enabled = s.enabled || it != 1.0)) }
 }
 

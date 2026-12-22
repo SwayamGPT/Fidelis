@@ -1,0 +1,107 @@
+package com.fidelis.player.ui
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.foundation.layout.Box
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.fidelis.player.acquire.AcquireController
+import com.fidelis.player.service.PlayerService
+import com.fidelis.player.ui.theme.Fx
+
+/**
+ * Settings: everyday choices first; everything technical (reports, logs, probes, certification)
+ * under Advanced, so the main screens stay about music.
+ */
+@Composable
+fun SettingsScreen(svc: PlayerService, onBack: () -> Unit) {
+    val advanced by svc.advanced.collectAsState()
+    val ui by svc.ui.collectAsState()
+    val acq by AcquireController.ui.collectAsState()
+    val ctx = LocalContext.current
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = onBack) { Text("‹ Back") }
+            Text("Settings", style = MaterialTheme.typography.titleLarge)
+        }
+
+        Section("Playback")
+        Choice("Crossfade", ui.crossfadeMs.takeIf { it > 0 } ?: svc.crossfadeMs(), listOf(0, 2000, 4000, 6000, 10000), { if (it == 0) "off (gapless)" else "${it / 1000} s" }) { svc.setCrossfade(it) }
+        var lyricsOnline by remember { mutableStateOf(svc.lyricsOnline()) }
+        Toggle("Look up lyrics online (LRCLIB)", "Only when a file has no lyrics of its own.", lyricsOnline) { lyricsOnline = it; svc.setLyricsOnline(it) }
+
+        Section("Downloads")
+        Toggle("Allow downloads on mobile data", "Off: downloads wait for Wi-Fi (sharing always does).", acq.mobileDataAllowed) { AcquireController.setMobileDataAllowed(it) }
+        Choice("Reject downloads that are", AcquireController.inspectPolicy(), com.fidelis.library.inspect.InspectPolicy.entries.toList(), { it.label }) { AcquireController.setInspectPolicy(it) }
+
+        Section("Advanced")
+        Toggle("Show technical details", "Signal path, verification checks, stream statistics and diagnostics on the main screens.", advanced) { svc.setAdvanced(it) }
+        Text("Reports", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+        PlaybackReportSection(svc)
+        Text("Soulseek connection", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+        if (acq.diagnostics.isNotEmpty()) Text(acq.diagnostics, style = MaterialTheme.typography.bodySmall, color = Fx.TextDim)
+        OutlinedButton(onClick = {
+            ctx.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Fidelis connection log", AcquireController.connectionLog()))
+            AcquireController.showMessage("Connection log copied")
+        }) { Text("Copy connection log") }
+        Text("Hardware", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+        CertifySection(svc)
+        if (!ui.dumpGranted) Text("To let Fidelis read what Android's mixer does, run once from a computer: adb shell pm grant ${ctx.packageName} android.permission.DUMP",
+            style = MaterialTheme.typography.bodySmall, color = Fx.TextDim)
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+@Composable
+private fun Section(title: String) {
+    Text(title.uppercase(), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 12.dp))
+}
+
+@Composable
+private fun Toggle(title: String, detail: String, on: Boolean, set: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            Text(detail, style = MaterialTheme.typography.bodySmall, color = Fx.TextDim)
+        }
+        Switch(on, set)
+    }
+}
+
+@Composable
+private fun <T> Choice(title: String, current: T, options: List<T>, name: (T) -> String, set: (T) -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(title, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+        var menu by remember { mutableStateOf(false) }
+        Box {
+            OutlinedButton(onClick = { menu = true }) { Text(name(current), maxLines = 1) }
+            DropdownMenu(menu, { menu = false }) { options.forEach { o -> DropdownMenuItem(text = { Text(name(o)) }, onClick = { menu = false; set(o) }) } }
+        }
+    }
+}

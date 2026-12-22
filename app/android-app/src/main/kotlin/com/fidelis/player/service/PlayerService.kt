@@ -352,6 +352,13 @@ class PlayerService : Service() {
 
     /** "This DAC decodes DoP": per device identity, off by default. */
     fun directDopEnabled(): Boolean? = direct.currentFingerprint()?.let { direct.prefs.dopEnabled(it) }
+    // ---- settings ------------------------------------------------------------------------------
+    private val uiPrefs by lazy { getSharedPreferences("ui", MODE_PRIVATE) }
+    private val _advanced by lazy { kotlinx.coroutines.flow.MutableStateFlow(uiPrefs.getBoolean("advanced", false)) }
+    /** "Show technical details": signal path, checks, diagnostics. Off by default; in Settings. */
+    val advanced: kotlinx.coroutines.flow.StateFlow<Boolean> get() = _advanced
+    fun setAdvanced(on: Boolean) { uiPrefs.edit().putBoolean("advanced", on).apply(); _advanced.value = on }
+
     // ---- casting (DLNA/UPnP) ---------------------------------------------------------------------
     private val _cast = kotlinx.coroutines.flow.MutableStateFlow<com.fidelis.cast.CastState?>(null)
     val castState: kotlinx.coroutines.flow.StateFlow<com.fidelis.cast.CastState?> = _cast

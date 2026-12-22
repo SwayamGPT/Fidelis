@@ -85,6 +85,7 @@ fun NowPlayingScreen(
                         if (item != null && service != null) DropdownMenuItem({ Text("Cast to a streamer") }, { menu = false; casting = true })
                         DropdownMenuItem({ Text("Spotify") }, { menu = false; onOverlay(Overlay.SPOTIFY) })
                         DropdownMenuItem({ Text("Rescan library") }, { menu = false; onRescan() })
+                        DropdownMenuItem({ Text("Settings") }, { menu = false; onOverlay(Overlay.SETTINGS) })
                         if (item != null) DropdownMenuItem({ Text("Inspect this file") }, { menu = false; inspecting = item })
                     }
                 }
@@ -243,9 +244,16 @@ private fun PipelineView(r: com.fidelis.audio.api.pipeline.PlaybackReport) {
 @Composable
 private fun OutputDetails(ui: PlayerUiState, svc: PlayerService) {
     val ctx = LocalContext.current
+    val advanced by svc.advanced.collectAsState()
     Column(Modifier.fillMaxWidth().padding(top = 12.dp).background(Fx.Surface.copy(alpha = 0.85f), RoundedCornerShape(16.dp)).padding(16.dp)) {
         val s = ui.output
-        if (s == null) Text("Checking the output…", style = MaterialTheme.typography.bodySmall)
+        if (!advanced) {
+            // The plain version: what is happening, in one sentence; the checks are in Settings → Advanced.
+            Text(ui.report?.assessment?.summary ?: s?.let { "Output: ${it.output ?: it.level}" } ?: "Checking the output…", style = MaterialTheme.typography.bodyMedium)
+            ui.report?.processing?.filter { !it.lossless }?.takeIf { it.isNotEmpty() }?.let { p ->
+                Text("Changed on the way: " + p.joinToString(", ") { it.description }, style = MaterialTheme.typography.bodySmall, color = Fx.TextDim)
+            }
+        } else if (s == null) Text("Checking the output…", style = MaterialTheme.typography.bodySmall)
         else {
             Text("Verification: ${s.level}", style = MaterialTheme.typography.titleSmall)
             s.problems.forEach { Text("✗ $it", style = MaterialTheme.typography.bodySmall, color = Fx.Bad) }
@@ -258,18 +266,20 @@ private fun OutputDetails(ui: PlayerUiState, svc: PlayerService) {
                 style = MaterialTheme.typography.bodySmall, color = Fx.Warn)
             TextButton(onClick = { svc.setDirectEnabled(true) }) { Text("Turn on Direct USB") }
         }
-        ui.report?.let { Spacer(Modifier.height(10.dp)); PipelineView(it) }
-        Spacer(Modifier.height(10.dp))
-        Text("SIGNAL PATH", style = MaterialTheme.typography.labelSmall, color = Fx.TextFaint)
-        SignalPathView(ui.signalPath)
-        if (!ui.dumpGranted) Text(
+        if (advanced) ui.report?.let { Spacer(Modifier.height(10.dp)); PipelineView(it) }
+        if (advanced) {
+            Spacer(Modifier.height(10.dp))
+            Text("SIGNAL PATH", style = MaterialTheme.typography.labelSmall, color = Fx.TextFaint)
+            SignalPathView(ui.signalPath)
+        }
+        if (advanced && !ui.dumpGranted) Text(
             "To let Fidelis confirm bit-perfect output with Android itself, run once from a computer:\n" +
                 "adb shell pm grant ${ctx.packageName} android.permission.DUMP",
             style = MaterialTheme.typography.bodySmall, color = Fx.TextDim, modifier = Modifier.padding(top = 6.dp))
         if (ui.plan?.mode?.name?.startsWith("BIT_PERFECT") == true) Text(
             "Bit-perfect output bypasses Android volume: set the level on the DAC or start low.",
             style = MaterialTheme.typography.bodySmall, color = Fx.Warn, modifier = Modifier.padding(top = 4.dp))
-        TextButton(onClick = svc::recheckOutput) { Text("Re-check") }
+        if (advanced) TextButton(onClick = svc::recheckOutput) { Text("Re-check") }
     }
 }
 

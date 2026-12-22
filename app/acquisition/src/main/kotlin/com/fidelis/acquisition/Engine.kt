@@ -38,6 +38,8 @@ data class EngineConfig(
     val coverWaitMs: Long = 5 * 60_000,
     /** What the authenticity inspection may reject. By default only confirmed damage. */
     val inspectPolicy: com.fidelis.library.inspect.InspectPolicy = com.fidelis.library.inspect.InspectPolicy.DEFAULT,
+    /** Read at each verification when set (a setting the user can change while running). */
+    val inspectPolicyOf: (() -> com.fidelis.library.inspect.InspectPolicy)? = null,
 )
 
 /** Persisted per-download engine state (downloads.work). */
@@ -363,7 +365,7 @@ class AcquisitionEngine(
         if (c != null && f.length() != c.size) return reject(d, w, f, "size ${f.length()} differs from advertised ${c.size}")
         // Full decode (frame CRCs, MD5, length) plus the authenticity inspection, in one pass.
         val report = ChannelSource.open(f).use { com.fidelis.library.inspect.Inspector.inspect(it) }
-        cfg.inspectPolicy.rejects(report)?.let { return reject(d, w, f, it) }
+        (cfg.inspectPolicyOf?.invoke() ?: cfg.inspectPolicy).rejects(report)?.let { return reject(d, w, f, it) }
         val durationMs = try { FlacDecoder(ChannelSource.open(f)).use { it.info.durationMs } } catch (e: FlacFormatException) { 0L }
         save(d.id, w.copy(quality = report.chip, inspection = report.toText()))
         journal(d.id, "inspected", report.code)
