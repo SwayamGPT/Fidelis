@@ -314,6 +314,7 @@ class PlaybackEngine(
         val transport = linkedMapOf("handed" to "${handed.bytes} B") + tt?.transportStats().orEmpty() + linkedMapOf(
             "decode-ahead" to "${ahead?.let { "%.2f×".format(java.util.Locale.ROOT, it.realtimeFactor(rate)) } ?: "-"} of real time, $aheadBlocks blocks",
             "processing cost" to if (renderFrames == 0L) "-" else "%.3f× real time".format(java.util.Locale.ROOT, renderNanos / (renderFrames * 1e9 / rate)),
+            "decoder delay/padding" to "${m.caps.delayFrames}/${m.caps.paddingFrames} frames" + if (m.caps.delayFrames == 0 && m.caps.paddingFrames == 0) " (${m.caps.codec}: none)" else " (removed)",
             "transport opens" to "$transportOpens this session" + (lastFormatGapMs?.let { ", last format change gap $it ms" } ?: ""),
             "watchdog" to (if (watchdog.starvations == 0L) "no underrun" else "${watchdog.starvations} starvation(s): ${watchdog.cause.label}" +
                 (if (watchdog.actions.isNotEmpty()) " · applied: ${watchdog.actions.joinToString()}" else "") +

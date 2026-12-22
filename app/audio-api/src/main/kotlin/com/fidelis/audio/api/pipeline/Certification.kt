@@ -21,6 +21,14 @@ class CertificationLog(private val clock: () -> Long = System::currentTimeMillis
         items[capability] = CertEvidence(capability, state, how, clock())
     }
 
+    /** WASAPI exclusive: formats verified to the backend while playing. */
+    @Synchronized fun observeWasapi(r: PlaybackReport) {
+        val g = r.grant ?: return
+        if (g.backend != OutputBackend.WASAPI_EXCLUSIVE || r.assessment.bitPerfect != EvidenceState.VERIFIED) return
+        record("wasapi exclusive ${r.layout.validBits}-in-${r.layout.containerBits}/${g.sampleRate} Hz", EvidenceState.VERIFIED,
+            "played in exclusive mode; the bytes handed to WASAPI equal the decoded samples")
+    }
+
     /** Feeds a playback report taken while playing (every few seconds). */
     @Synchronized fun observe(r: PlaybackReport) {
         val g = r.grant ?: return
@@ -58,6 +66,41 @@ object HardwareProfile {
     )
 
     private fun q(s: String) = "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+
+    /** One WASAPI exclusive probe result (IsFormatSupported, no open). */
+    data class Probe(val rate: Int, val containerBits: Int, val validBits: Int, val accepted: Boolean)
+
+    /**
+     * A Windows draft: the endpoint has no USB descriptors here, so its identity is the endpoint id
+     * and name; probe results give Supported/Unsupported, played formats give Verified.
+     */
+    fun draftWasapi(endpointId: String, name: String, probes: List<Probe>, evidence: List<CertEvidence>, platform: String, app: String, date: String): String = buildString {
+        appendLine("# Fidelis hardware profile (Windows draft from \"Certify this device\"). Review before committing.")
+        appendLine("identity:")
+        appendLine("  wasapi_endpoint: ${q(endpointId)}")
+        appendLine("  name: ${q(name)}")
+        appendLine("tested_on:")
+        appendLine("  platform: ${q(platform)}")
+        appendLine("  app: ${q(app)}")
+        appendLine("  date: $date")
+        appendLine("capabilities:")
+        val seen = HashSet<String>()
+        for (e in evidence) {
+            seen += e.capability
+            appendLine("  - capability: ${q(e.capability)}")
+            appendLine("    state: ${e.state.name.lowercase()}")
+            appendLine("    how: ${q(e.how)}")
+            appendLine("    test: hardware")
+        }
+        for (p in probes) {
+            val cap = "wasapi exclusive ${p.validBits}-in-${p.containerBits}/${p.rate} Hz"
+            if (cap in seen) continue
+            appendLine("  - capability: ${q(cap)}")
+            appendLine("    state: ${if (p.accepted) "supported" else "unsupported"}")
+            appendLine("    how: \"IsFormatSupported (exclusive), not played\"")
+            appendLine("    test: driver")
+        }
+    }
 
     fun draft(
         vid: Int, pid: Int, bcdDevice: Int?, product: String?, manufacturer: String?, descriptorSha256: String?,

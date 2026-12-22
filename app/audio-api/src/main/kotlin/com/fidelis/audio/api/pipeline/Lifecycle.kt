@@ -46,7 +46,9 @@ class DeviceLifecycle(initial: State = State.DISCONNECTED) {
  * [Event]s and carry out the [Action].
  */
 object PlaybackPolicy {
-    enum class Event { CALL_STARTED, CALL_ENDED, NAVIGATION_PROMPT, FOCUS_LOST, FOCUS_LOST_TRANSIENT, FOCUS_REGAINED, OUTPUT_REMOVED, BLUETOOTH_CONNECTED, APP_SUSPENDED, SECOND_INSTANCE }
+    enum class Event { CALL_STARTED, CALL_ENDED, NAVIGATION_PROMPT, FOCUS_LOST, FOCUS_LOST_TRANSIENT, FOCUS_REGAINED, OUTPUT_REMOVED, BLUETOOTH_CONNECTED, APP_SUSPENDED, SECOND_INSTANCE,
+        /** Another output appeared or disappeared while an exclusive stream (AAudio, WASAPI) plays. */
+        ROUTE_CHANGED }
     enum class Action {
         /** Pause, and remember to resume if this was transient and we were playing. */
         PAUSE_TRANSIENT,
@@ -65,7 +67,7 @@ object PlaybackPolicy {
         Event.CALL_STARTED, Event.NAVIGATION_PROMPT, Event.FOCUS_LOST_TRANSIENT -> Action.PAUSE_TRANSIENT
         Event.CALL_ENDED, Event.FOCUS_REGAINED -> Action.RESUME_IF_PAUSED_BY_POLICY
         Event.FOCUS_LOST -> Action.PAUSE
-        Event.OUTPUT_REMOVED -> Action.PAUSE_NEVER_REROUTE
+        Event.OUTPUT_REMOVED, Event.ROUTE_CHANGED -> Action.PAUSE_NEVER_REROUTE
         Event.BLUETOOTH_CONNECTED -> Action.REOPEN_ON_NEW_ROUTE
         Event.APP_SUSPENDED -> Action.CONTINUE_IN_BACKGROUND
         Event.SECOND_INSTANCE -> Action.FOCUS_EXISTING_INSTANCE

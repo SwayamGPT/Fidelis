@@ -60,6 +60,10 @@ fun SettingsScreen(svc: PlayerService, onBack: () -> Unit) {
         var lyricsOnline by remember { mutableStateOf(svc.lyricsOnline()) }
         Toggle("Look up lyrics online (LRCLIB)", "Only when a file has no lyrics of its own.", lyricsOnline) { lyricsOnline = it; svc.setLyricsOnline(it) }
 
+        Choice("Buffer", svc.bufferProfile(), com.fidelis.audio.api.pipeline.BufferProfile.entries.toList(), { it.label }) { svc.setBufferProfile(it) }
+        var adaptive by remember { mutableStateOf(svc.adaptiveQuality()) }
+        Toggle("Lower processing quality if the phone can't keep up", "Only when processing (EQ, resampling) is on; always shown in the playback report.", adaptive) { adaptive = it; svc.setAdaptiveQuality(it) }
+
         Section("Downloads")
         Toggle("Allow downloads on mobile data", "Off: downloads wait for Wi-Fi (sharing always does).", acq.mobileDataAllowed) { AcquireController.setMobileDataAllowed(it) }
         Choice("Reject downloads that are", AcquireController.inspectPolicy(), com.fidelis.library.inspect.InspectPolicy.entries.toList(), { it.label }) { AcquireController.setInspectPolicy(it) }

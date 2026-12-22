@@ -372,6 +372,27 @@ class PlayerService : Service() {
         runCatching { collections.recordPlay(t, "phone", 0, mode) }
     }
 
+    // ---- power -------------------------------------------------------------------------------------
+    /** CPU wake lock only while Fidelis itself feeds the output (Direct USB, AAudio exclusive). */
+    private val wake by lazy {
+        val wl = getSystemService(android.os.PowerManager::class.java).newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "fidelis:playback").apply { setReferenceCounted(false) }
+        com.fidelis.audio.api.pipeline.WakePolicy(object : com.fidelis.audio.api.pipeline.WakePolicy.Lock {
+            override fun acquire() = wl.acquire(6 * 60 * 60 * 1000L)
+            override fun release() = wl.release()
+            override val held get() = wl.isHeld
+        })
+    }
+    private fun updateWake() = runCatching { wake.update(_ui.value.state == PlayState.PLAYING, _ui.value.plan?.mode) }
+
+    fun bufferProfile(): com.fidelis.audio.api.pipeline.BufferProfile =
+        runCatching { com.fidelis.audio.api.pipeline.BufferProfile.valueOf(uiPrefs.getString("buffer_profile", "BALANCED")!!) }.getOrDefault(com.fidelis.audio.api.pipeline.BufferProfile.BALANCED)
+    fun setBufferProfile(p: com.fidelis.audio.api.pipeline.BufferProfile) {
+        uiPrefs.edit().putString("buffer_profile", p.name).apply()
+        setDirectBuffer(p.directUsbMs)
+    }
+    fun adaptiveQuality(): Boolean = getSharedPreferences("playback", MODE_PRIVATE).getBoolean("adaptive_quality", false)
+    fun setAdaptiveQuality(on: Boolean) = getSharedPreferences("playback", MODE_PRIVATE).edit().putBoolean("adaptive_quality", on).apply()
+
     // ---- settings ------------------------------------------------------------------------------
     private val uiPrefs by lazy { getSharedPreferences("ui", MODE_PRIVATE) }
     private val _advanced by lazy { kotlinx.coroutines.flow.MutableStateFlow(uiPrefs.getBoolean("advanced", false)) }
@@ -471,6 +492,8 @@ class PlayerService : Service() {
             "thermal" to thermal,
             "battery" to "${bm.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY)}%" + (if (bm.isCharging) ", charging" else ""),
             "power saver" to if (pm.isPowerSaveMode) "on (quality unchanged)" else "off",
+            "wake lock" to if (runCatching { wake.held }.getOrDefault(false)) "held (Fidelis feeds the output)" else "released",
+            "buffer profile" to bufferProfile().label,
             "battery optimisation" to if (pm.isIgnoringBatteryOptimizations(packageName)) "exempt" else "applies (playback runs in a foreground service)",
         )
     }
@@ -535,6 +558,7 @@ class PlayerService : Service() {
     private val listener = object : PlaybackListener {
         override fun onState(state: PlayState) {
             _ui.update { it.copy(state = state) }
+            updateWake()
             main.post {
                 updateSession(); updateForeground()
                 main.removeCallbacks(idleRelease)
@@ -545,6 +569,7 @@ class PlayerService : Service() {
         override fun onQueueChanged(items: List<QueueItem>, index: Int) { _ui.update { it.copy(queue = items, index = index) } }
         override fun onTrackChanged(index: Int, item: QueueItem, plan: OutputPlan) {
             onTrackForCollections(item, plan.mode.name)
+            main.post { updateWake() }
             if (_ui.value.sleepAtTrackEnd && index != _ui.value.index) { main.post { pause(); setSleepTimer(null) } }
             _ui.update { it.copy(index = index, plan = plan, output = null, md5 = null, sourceLabel = engine.sourceLabel(item), report = null) }
             refreshPath()
@@ -631,6 +656,7 @@ class PlayerService : Service() {
     /** A real unplug while Fidelis holds the DAC (Android's audio events are suppressed then). */
     private val usbDetachReceiver = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
+            runCatching { wake.releaseNow() }
             if (direct.holding) {
                 val wasPlaying = _ui.value.state == PlayState.PLAYING
                 direct.deviceDetached(); engine.pause(); engine.reopen(); _ui.update { it.copy(output = null) }
@@ -644,8 +670,19 @@ class PlayerService : Service() {
         }
     }
 
+    /** AAudio exclusive and the outputs changed: pause (policy ROUTE_CHANGED), never move the stream elsewhere. */
+    private fun routeChangedWhileExclusive() {
+        if (_ui.value.plan?.mode != com.fidelis.audio.api.OutputMode.EXCLUSIVE || _ui.value.state != PlayState.PLAYING) return
+        if (com.fidelis.audio.api.pipeline.PlaybackPolicy.decide(com.fidelis.audio.api.pipeline.PlaybackPolicy.Event.ROUTE_CHANGED) ==
+            com.fidelis.audio.api.pipeline.PlaybackPolicy.Action.PAUSE_NEVER_REROUTE) {
+            engine.pause(); engine.reopen()
+            _ui.update { it.copy(error = "The audio output changed: paused. Press play to continue on the current output.") }
+        }
+    }
+
     private val deviceCallback = object : AudioDeviceCallback() {
         override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>) {
+            routeChangedWhileExclusive()
             // Bluetooth went away: Android pauses media (becoming noisy); the next play may use direct USB again.
             if (direct.ownsAudioDeviceEvents()) return
             if (removed.any { it.type == AudioDeviceInfo.TYPE_USB_HEADSET || it.type == AudioDeviceInfo.TYPE_USB_DEVICE }) {
@@ -656,6 +693,7 @@ class PlayerService : Service() {
             }
         }
         override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>) {
+            routeChangedWhileExclusive()
             // Bluetooth headphones connected while Fidelis drives the DAC: hand the DAC back and
             // continue on Bluetooth through Android (direct USB is not planned while Bluetooth is connected).
             if (added.any { it.type in com.fidelis.player.audio.BLUETOOTH_TYPES } &&

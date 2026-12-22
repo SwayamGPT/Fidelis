@@ -111,6 +111,12 @@ class DesktopPlayer(
         get() = sink.sharedFallback
         set(v) { sink.sharedFallback = v; prefs.putBoolean("shared_fallback", v); negotiator.forgetDevice() }
     private var seenDeviceEvents = 0L
+    var adaptiveQuality: Boolean
+        get() = prefs.getBoolean("adaptive_quality", false)
+        set(v) { prefs.putBoolean("adaptive_quality", v) }
+    var bufferProfile: com.fidelis.audio.api.pipeline.BufferProfile
+        get() = runCatching { com.fidelis.audio.api.pipeline.BufferProfile.valueOf(prefs.get("buffer_profile", "BALANCED")) }.getOrDefault(com.fidelis.audio.api.pipeline.BufferProfile.BALANCED)
+        set(v) { prefs.put("buffer_profile", v.name); bufferMs = v.wasapiMs }
 
     @Volatile var crossfadeMs: Int = java.util.prefs.Preferences.userRoot().node("fidelis/playback").getInt("crossfade_ms", 0)
         set(v) { field = v; java.util.prefs.Preferences.userRoot().node("fidelis/playback").putInt("crossfade_ms", v) }
@@ -137,7 +143,9 @@ class DesktopPlayer(
     }
 
     private val playback = PlaybackEngine(sink, negotiator, listener, dsp = DspRenderer.factory { dspSettings() }, resampleQuality = { dspSettings().quality },
-        crossfadeMs = { crossfadeMs }, loudness = { loudnessFor(it) }, normalizeRequested = { dspSettings().normalize != com.fidelis.dsp.NormalizeMode.OFF })
+        crossfadeMs = { crossfadeMs }, loudness = { loudnessFor(it) },
+        adaptiveQuality = { prefs.getBoolean("adaptive_quality", false) },
+        environment = { mapOf("buffer profile" to bufferProfile.label) }, normalizeRequested = { dspSettings().normalize != com.fidelis.dsp.NormalizeMode.OFF })
 
     private val lyricsPrefs = java.util.prefs.Preferences.userRoot().node("fidelis/lyrics")
     var lyricsOnline: Boolean
@@ -215,6 +223,21 @@ class DesktopPlayer(
     }
 
     fun pause() = playback.pause()
+
+    /** Evidence for "Certify this output device" (formats verified while playing). */
+    val certification = com.fidelis.audio.api.pipeline.CertificationLog()
+
+    /** Probes the current device's exclusive formats (no open) and writes a profile draft. */
+    fun certificationYaml(): String {
+        val dev = sink.deviceId
+        val probes = buildList {
+            for (rate in listOf(44100, 48000, 88200, 96000, 176400, 192000, 352800, 384000))
+                for ((c, v) in listOf(16 to 16, 32 to 24, 32 to 32))
+                    com.fidelis.desktop.audio.NativeEngine.probe(dev, rate, c, v, 2)?.let { add(com.fidelis.audio.api.pipeline.HardwareProfile.Probe(rate, c, v, it)) }
+        }
+        return com.fidelis.audio.api.pipeline.HardwareProfile.draftWasapi(dev ?: "default", _ui.value.deviceName ?: "Default device", probes, certification.entries(),
+            "Windows ${System.getProperty("os.version")}", "Fidelis", java.time.LocalDate.now().toString())
+    }
 
     /** Called when a track becomes audible (for the listening history). */
     @Volatile var onTrackStarted: ((DesktopTrack, String) -> Unit)? = null
@@ -305,6 +328,7 @@ class DesktopPlayer(
             "WASAPI exclusive · ${u.deviceName ?: u.deviceId ?: "device"}", st?.underrunEvents, processingStage(st)) else emptyList()
         // The claim comes from the playback report (one rule everywhere), refreshed every ~2 s.
         val rep = if (out != null && System.currentTimeMillis() - lastReportAt > 2000) { lastReportAt = System.currentTimeMillis(); playback.report(500) } else if (out == null) null else u.report
+        if (rep != null && rep !== u.report) certification.observeWasapi(rep)
         _ui.update { it.copy(engine = st, output = out, report = rep, badge = rep?.badge ?: out?.let(DesktopOutputAssessor::badge) ?: "No output", signalPath = path) }
         report(out, u)
     }

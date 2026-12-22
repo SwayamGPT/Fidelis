@@ -126,6 +126,14 @@ fun DspPane(app: DesktopApp, ui: PlayerUi, modifier: Modifier) {
                     OutlinedButton(onClick = { bm = true }) { Text(if (buffer == 0) "driver default" else "$buffer ms") }
                     DropdownMenu(bm, { bm = false }) { listOf(0, 3, 5, 10, 20, 50).forEach { ms -> DropdownMenuItem(text = { Text(if (ms == 0) "driver default" else "$ms ms") }, onClick = { bm = false; buffer = ms; p.bufferMs = ms }) } }
                 }
+                var prof by remember { mutableStateOf(p.bufferProfile) }
+                var pm by remember { mutableStateOf(false) }
+                Box {
+                    OutlinedButton(onClick = { pm = true }) { Text(prof.label) }
+                    DropdownMenu(pm, { pm = false }) { com.fidelis.audio.api.pipeline.BufferProfile.entries.forEach { b -> DropdownMenuItem(text = { Text(b.label) }, onClick = { pm = false; prof = b; p.bufferProfile = b; buffer = p.bufferMs }) } }
+                }
+                var adaptive by remember { mutableStateOf(p.adaptiveQuality) }
+                Checkbox(adaptive, { adaptive = it; p.adaptiveQuality = it }); Text("Lower DSP quality if needed (disclosed)")
                 var shared by remember { mutableStateOf(p.sharedFallback) }
                 Checkbox(shared, { shared = it; p.sharedFallback = it })
                 Text("Use WASAPI shared mode when the device refuses exclusive mode (Windows mixes and converts: reported as processed)")
@@ -176,6 +184,16 @@ fun DspPane(app: DesktopApp, ui: PlayerUi, modifier: Modifier) {
                         .getOrElse { "Inspection failed: ${it.message}" }
                 }.apply { isDaemon = true }.start()
             }) { Text("Inspect this file") }
+            OutlinedButton(onClick = {
+                reportNote = "Probing the device's formats…"
+                Thread {
+                    reportNote = runCatching {
+                        val y = app.player?.certificationYaml() ?: return@runCatching "No output device."
+                        java.awt.Toolkit.getDefaultToolkit().systemClipboard.setContents(java.awt.datatransfer.StringSelection(y), null)
+                        "Device profile copied (formats probed; those you played are marked verified)."
+                    }.getOrElse { "Could not probe: ${it.message}" }
+                }.apply { isDaemon = true }.start()
+            }) { Text("Certify this output device") }
         }
         reportNote?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
         inspectText?.let { SelectionContainer { Text(it, style = MaterialTheme.typography.bodySmall) } }

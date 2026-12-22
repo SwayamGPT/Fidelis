@@ -17,6 +17,7 @@
 
     <!-- Soulseek (search, downloads, sharing), MusicBrainz, Spotify Web API and cover art. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- DLNA/UPnP casting: SSDP discovery is multicast on the Wi-Fi network. -->
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <!-- Hub streaming policy: no streaming over metered (mobile) data unless the user allows it. -->

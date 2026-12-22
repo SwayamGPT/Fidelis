@@ -81,3 +81,58 @@ class CertificationTest {
         assertTrue("vid_pid: \"06cb:1595\"" in yaml && "state: verified" in yaml && "state: failed" in yaml && "capability: \"hardware volume\"\n    state: unknown" in yaml, yaml)
     }
 }
+
+class PowerTest {
+    @Test fun wakeLockOnlyWhileFidelisFeedsTheOutput() {
+        var acquires = 0; var releases = 0
+        val lock = object : com.fidelis.audio.api.pipeline.WakePolicy.Lock {
+            override var held = false
+            override fun acquire() { held = true; acquires++ }
+            override fun release() { held = false; releases++ }
+        }
+        val p = com.fidelis.audio.api.pipeline.WakePolicy(lock)
+        p.update(true, OutputMode.SHARED); assertFalse(p.held, "the mixer keeps itself awake")
+        p.update(true, OutputMode.DIRECT_USB); assertTrue(p.held)
+        p.update(true, OutputMode.DIRECT_USB); assertEquals(1, acquires, "not acquired twice")
+        p.update(false, OutputMode.DIRECT_USB); assertFalse(p.held)
+        p.update(true, OutputMode.EXCLUSIVE); assertTrue(p.held)
+        p.releaseNow(); assertFalse(p.held); assertEquals(acquires, releases)
+        assertEquals(200, com.fidelis.audio.api.pipeline.BufferProfile.BALANCED.directUsbMs)
+    }
+
+    @Test fun aRouteChangeWhilePlayingPauses() {
+        // Policy: a change of output while playing never reroutes; it pauses.
+        assertEquals(com.fidelis.audio.api.pipeline.PlaybackPolicy.Action.PAUSE_NEVER_REROUTE,
+            com.fidelis.audio.api.pipeline.PlaybackPolicy.decide(com.fidelis.audio.api.pipeline.PlaybackPolicy.Event.ROUTE_CHANGED))
+    }
+}
+
+class HardwareProfilesTest {
+    private fun hardwareDir(): java.io.File? = generateSequence(java.io.File("").absoluteFile) { it.parentFile }
+        .map { java.io.File(it, "docs/hardware") }.firstOrNull { it.isDirectory }
+
+    /** Known-DAC profiles are generated from certified results, never guessed. */
+    @Test fun confirmedBuiltInProfilesHaveVerifiedHardwareFiles() {
+        val dir = hardwareDir() ?: error("docs/hardware not found")
+        val yamls = dir.listFiles { f -> f.extension == "yaml" }!!.map { it.readText() }
+        assertTrue(yamls.isNotEmpty())
+        for (p in DacProfile.BUILT_IN) {
+            val doc = yamls.firstOrNull { p.fingerprint in it }
+            if (!p.confirmed && !p.dop) continue
+            assertTrue(doc != null, "${p.name}: no docs/hardware profile with descriptor ${p.fingerprint}")
+            if (p.confirmed) assertTrue(Regex("capability: \"pcm playback via direct usb[^\"]*\"\\s+state: verified").containsMatchIn(doc!!), "${p.name} is confirmed but its profile has no verified Direct USB playback")
+            if (p.dop) assertTrue(Regex("capability: \"dop\"\\s+state: verified").containsMatchIn(doc!!), "${p.name} claims DoP but its profile does not verify it")
+        }
+        // Every profile names its identity.
+        for (y in yamls) assertTrue("identity:" in y && "capabilities:" in y)
+    }
+
+    @Test fun windowsDraftListsProbesAndPlayedFormats() {
+        val log = com.fidelis.audio.api.pipeline.CertificationLog { 0 }
+        log.record("wasapi exclusive 24-in-32/96000 Hz", com.fidelis.audio.api.pipeline.EvidenceState.VERIFIED, "played")
+        val y = com.fidelis.audio.api.pipeline.HardwareProfile.draftWasapi("{0.0.0.00000000}.{x}", "Speakers (DAC)",
+            listOf(com.fidelis.audio.api.pipeline.HardwareProfile.Probe(96000, 32, 24, true), com.fidelis.audio.api.pipeline.HardwareProfile.Probe(44100, 16, 16, false)),
+            log.entries(), "Windows 11", "Fidelis", "2026-12-22")
+        assertTrue("state: verified" in y && "state: unsupported" in y && y.split("24-in-32/96000").size == 2, y)
+    }
+}
