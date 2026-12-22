@@ -470,24 +470,10 @@ private fun QueueSheet(svc: PlayerService, ui: PlayerUiState, onClose: () -> Uni
             TextButton(onClick = svc::toggleShuffle) { Text(if (ui.shuffle) "Shuffle: on" else "Shuffle: off", color = if (ui.shuffle) MaterialTheme.colorScheme.primary else Fx.c.textSecondary) }
         }
         val listState = androidx.compose.foundation.lazy.rememberLazyListState(initialFirstVisibleItemIndex = ui.index.coerceAtLeast(0))
-        androidx.compose.foundation.lazy.LazyColumn(state = listState, modifier = Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
-            items(ui.queue.size, key = { "${ui.queue[it].id}#$it" }) { i ->
-                val q = ui.queue[i]
-                val current = i == ui.index
-                Row(Modifier.fillMaxWidth().clickable { svc.jumpTo(i) }.padding(start = 20.dp, end = 8.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(q.title, maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (current) MaterialTheme.colorScheme.primary else if (i < ui.index) Fx.c.textTertiary else Fx.c.onSurface,
-                            fontWeight = if (current) FontWeight.SemiBold else FontWeight.Normal)
-                        Text(q.artist, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = Fx.c.textSecondary)
-                    }
-                    if (!current) {
-                        TextButton(onClick = { svc.moveInQueue(i, i - 1) }, enabled = i > 0) { Text("↑") }
-                        TextButton(onClick = { svc.moveInQueue(i, i + 1) }, enabled = i < ui.queue.size - 1) { Text("↓") }
-                        IconButton(onClick = { svc.removeFromQueue(i) }) { Icon(FIcons.Delete, "Remove from queue", tint = Fx.c.textTertiary) }
-                    } else Icon(FIcons.NowPlaying, "Playing", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(12.dp))
-                }
-            }
-        }
+        Text("Drag ≡ to reorder · tap to play", style = MaterialTheme.typography.labelSmall, color = Fx.c.textTertiary, modifier = Modifier.padding(horizontal = 20.dp))
+        QueueList(ui.queue.mapIndexed { i, q -> QueueRow("${q.id}#$i", q.title, q.artist) }, ui.index,
+            onJump = { svc.jumpTo(it) }, onMove = { from, to -> svc.moveInQueue(from, to) }, onRemove = { svc.removeFromQueue(it) },
+            modifier = Modifier.fillMaxWidth().padding(bottom = 24.dp), state = listState)
     }
 }
 

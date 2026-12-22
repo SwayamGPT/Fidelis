@@ -53,6 +53,7 @@ fun SettingsScreen(svc: PlayerService, onBack: () -> Unit) {
         SettingsGroup("Appearance") {
             AppearanceSettings()
         }
+        SettingsGroup("Equaliser") { EqualizerSettings(ui.dsp) { svc.setDsp(it) } }
         SettingsGroup("Playback") {
             Choice("Crossfade", ui.crossfadeMs.takeIf { it > 0 } ?: svc.crossfadeMs(), listOf(0, 2000, 4000, 6000, 10000), { if (it == 0) "off (gapless)" else "${it / 1000} s" }) { svc.setCrossfade(it) }
             var lyricsOnline by remember { mutableStateOf(svc.lyricsOnline()) }

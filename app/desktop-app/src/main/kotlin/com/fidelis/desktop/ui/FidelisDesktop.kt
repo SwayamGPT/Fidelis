@@ -1,5 +1,7 @@
 package com.fidelis.desktop.ui
 
+import androidx.compose.foundation.layout.heightIn
+
 import androidx.compose.ui.graphics.toArgb
 
 import androidx.compose.ui.unit.sp
@@ -365,20 +367,11 @@ private fun QueueAndTimer(p: com.fidelis.desktop.player.DesktopPlayer, ui: Playe
             }
         }
     }
-    if (showQueue) Column(Modifier.fillMaxWidth().fxCard(Fx.shape(12)).padding(8.dp)) {
-        ui.queue.forEachIndexed { i, t ->
-            val cur = i == ui.index
-            Row(Modifier.fillMaxWidth().clickable { p.jumpTo(i) }.padding(horizontal = 8.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("${i + 1}", Modifier.width(32.dp), color = Fx.c.textTertiary, style = MaterialTheme.typography.labelSmall)
-                Text(t.title + " · " + t.artist, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    color = if (cur) accent else if (i < ui.index) Fx.c.textTertiary else Fx.c.onSurface, fontWeight = if (cur) FontWeight.SemiBold else FontWeight.Normal)
-                if (!cur) {
-                    TextButton(onClick = { p.moveInQueue(i, i - 1) }, enabled = i > 0) { Text("↑") }
-                    TextButton(onClick = { p.moveInQueue(i, i + 1) }, enabled = i < ui.queue.size - 1) { Text("↓") }
-                    IconButton(onClick = { p.removeFromQueue(i) }) { Icon(FIcons.Delete, "Remove from queue", tint = Fx.c.textTertiary, modifier = Modifier.size(18.dp)) }
-                }
-            }
-        }
+    if (showQueue) Column(Modifier.fillMaxWidth().fxCard(Fx.shape(12)).padding(vertical = 8.dp)) {
+        Text("Drag ≡ to reorder · click to play", style = MaterialTheme.typography.labelSmall, color = Fx.c.textTertiary, modifier = Modifier.padding(horizontal = 12.dp))
+        QueueList(ui.queue.mapIndexed { i, t -> QueueRow("${t.key}#$i", t.title, t.artist) }, ui.index,
+            onJump = { p.jumpTo(it) }, onMove = { from, to -> p.moveInQueue(from, to) }, onRemove = { p.removeFromQueue(it) },
+            modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp), rowPadding = 12.dp)
     }
 }
 

@@ -65,6 +65,7 @@ fun SettingsPage(app: DesktopApp) {
         PageTitle("Settings", "Appearance, playback, updates")
         Column(Modifier.widthIn(max = 1100.dp).padding(horizontal = Fx.t.spacing.page.dp).padding(bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
             Group("Appearance") { AppearanceSettings() }
+            app.player?.let { p -> Group("Equaliser") { val u by p.ui.collectAsState(); EqualizerSettings(u.dsp) { p.setDsp(it) } } }
             Group("Playback and output") { PlaybackSettings(app) }
             Group("Updates") { UpdateSettings(app) }
             Group("Advanced") { AdvancedSettings(app) }
