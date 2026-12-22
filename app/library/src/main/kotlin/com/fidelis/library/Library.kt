@@ -86,6 +86,8 @@ class Library(val driver: SqlDriver, private val clock: () -> Long = System::cur
         var added = 0; var updated = 0; var unchanged = 0; var unreadable = 0
         val errors = mutableListOf<String>()
         val seen = HashSet<String>()
+        // Taken before anything is listed: a file imported while this scan runs is not in the listing, but is not missing.
+        val before = if (markMissing) files.allFilePaths().executeAsList().associateBy { it.id } else emptyMap()
         for (e in entries) {
             seen += e.path
             val existing = files.fileByPath(e.path).executeAsOneOrNull()
@@ -128,7 +130,7 @@ class Library(val driver: SqlDriver, private val clock: () -> Long = System::cur
         var missing = 0
         if (markMissing) db.transaction {
             for (f in files.allFilePaths().executeAsList()) {
-                if (f.path in seen) continue
+                if (f.path in seen || before[f.id] != f) continue
                 if (removeMissing) files.deleteFile(f.id)
                 else if (f.scan_state != ScanState.MISSING.name) files.setScanState(ScanState.MISSING.name, f.id)
                 missing++

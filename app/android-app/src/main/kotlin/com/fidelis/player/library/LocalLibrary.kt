@@ -66,15 +66,16 @@ object LocalLibrary {
 
     fun scanLoudness(ctx: Context, limit: Long = 8): Int = get(ctx).scanLoudness(limit) { f -> openSource(ctx, Uri.parse(f.path)) }
 
-    /** The library entry for one MediaStore item (after an import), or null if it is gone. */
+    /** The library entry for one MediaStore item (after an import), or null if it is deleted or in the trash. */
     fun entryFor(ctx: Context, uri: Uri): LibraryEntry? {
-        val proj = arrayOf(MediaStore.Audio.Media.SIZE, MediaStore.Audio.Media.DATE_MODIFIED, MediaStore.Audio.Media.DISPLAY_NAME)
+        val proj = arrayOf(MediaStore.Audio.Media.SIZE, MediaStore.Audio.Media.DATE_MODIFIED, MediaStore.Audio.Media.DISPLAY_NAME, MediaStore.Audio.Media.IS_TRASHED)
         return ctx.contentResolver.query(uri, proj, null, null, null)?.use { c ->
-            if (c.moveToFirst()) MediaStoreEntry(ctx, uri, c.getLong(0), c.getLong(1) * 1000, c.getString(2) ?: "track.flac") else null
+            if (c.moveToFirst() && c.getInt(3) == 0) MediaStoreEntry(ctx, uri, c.getLong(0), c.getLong(1) * 1000, c.getString(2) ?: "track.flac") else null
         }
     }
 
-    private fun mediaStoreFlacs(ctx: Context): Sequence<LibraryEntry> {
+    /** Lazy: MediaStore is asked when the scan starts reading, so imports during the scan are not taken for removed files. */
+    private fun mediaStoreFlacs(ctx: Context): Sequence<LibraryEntry> = sequence {
         val coll = MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
         val proj = arrayOf(MediaStore.Audio.Media._ID, MediaStore.Audio.Media.SIZE, MediaStore.Audio.Media.DATE_MODIFIED, MediaStore.Audio.Media.DISPLAY_NAME)
         val sel = "${MediaStore.Audio.Media.MIME_TYPE} IN (?, ?, ?, ?, ?, ?) OR ${MediaStore.Audio.Media.DISPLAY_NAME} LIKE '%.flac'" +
@@ -86,6 +87,6 @@ object LocalLibrary {
                 out += MediaStoreEntry(ctx, ContentUris.withAppendedId(coll, id), c.getLong(1), c.getLong(2) * 1000, c.getString(3) ?: "track.flac")
             }
         }
-        return out.asSequence()
+        yieldAll(out)
     }
 }

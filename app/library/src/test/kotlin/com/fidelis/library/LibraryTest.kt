@@ -110,6 +110,20 @@ class LibraryTest {
         assertEquals(paths.sorted(), paths)
     }
 
+    @Test fun filesImportedDuringAScanAreKept() {
+        val a = flac("a.flac", tags = arrayOf("ARTIST" to "X", "TITLE" to "One"))
+        val b = flac("b.flac", tags = arrayOf("ARTIST" to "X", "TITLE" to "Two"))
+        scan()
+        a.delete(); b.delete()
+        // The storage was listed (empty); then a new song and a deleted one downloaded again are imported.
+        lib.scan(sequence {
+            val c = flac("c.flac", tags = arrayOf("ARTIST" to "X", "TITLE" to "Three"))
+            flac("b.flac", tags = arrayOf("ARTIST" to "X", "TITLE" to "Two")); b.setLastModified(b.lastModified() + 5000)
+            lib.scan(sequenceOf(b, c).map { FileEntry(it, it.toPath().toRealPath().toString()) }, markMissing = false)
+        }, removeMissing = true)
+        assertEquals(listOf("Three", "Two"), q.catalogQueries.allTracks().executeAsList().map { it.title }.sorted())
+    }
+
     @Test fun rescanIsIncrementalAndTracksMissingFiles() {
         val a = flac("a.flac", tags = arrayOf("ARTIST" to "X", "TITLE" to "One"))
         flac("b.flac", tags = arrayOf("ARTIST" to "X", "TITLE" to "Two"))

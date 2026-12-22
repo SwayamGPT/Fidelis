@@ -32,7 +32,7 @@ SELECT * FROM audio_files WHERE path = ?;
 fileById:
 SELECT * FROM audio_files WHERE id = ?;
 allFilePaths:
-SELECT id, path, scan_state FROM audio_files;
+SELECT id, path, scan_state, file_size, modified_at FROM audio_files;
 insertFile:
 INSERT INTO audio_files(path, variant_id, release_track_id, file_size, modified_at, sample_rate, bits_per_sample,
     channels, total_samples, streaminfo_md5, scan_state, metadata_source, identity_confidence, source_authenticity, added_at)

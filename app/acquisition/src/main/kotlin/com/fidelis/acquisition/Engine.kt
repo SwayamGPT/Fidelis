@@ -186,20 +186,28 @@ class AcquisitionEngine(
 
     // ---- duplicate guard ------------------------------------------------------------------------
     private fun norm(s: String?) = s?.let { com.fidelis.library.Keys.fold(it).replace(Regex("[^a-z0-9]"), "") }.orEmpty()
-    @Volatile private var libraryIndex: Pair<Long, Set<String>>? = null
+    @Volatile private var libraryIndex: Pair<Long, Map<String, List<String>>>? = null
 
-    /** "artist|title" (folded) of every track in the library; rebuilt at most every 10 s. */
-    private fun libraryKeys(): Set<String> {
+    /** "artist|title" (folded) → file paths of every track in the library; rebuilt at most every 10 s. */
+    private fun libraryKeys(): Map<String, List<String>> {
         val now = System.nanoTime() / 1_000_000
         libraryIndex?.takeIf { now - it.first < 10_000 }?.let { return it.second }
-        val keys = library.db.catalogQueries.allTracks().executeAsList().map { norm(it.artist_name) + "|" + norm(it.title) }.toSet()
+        val keys = library.db.catalogQueries.allTracks().executeAsList().groupBy({ norm(it.artist_name) + "|" + norm(it.title) }, { it.path })
         libraryIndex = now to keys
         return keys
     }
 
+    /** Whether the library file [key] is still in storage (the user may have deleted it since). */
+    private fun stillThere(key: String) = runCatching { sink.entry(key) != null }.getOrDefault(false)
+
+    /** Whether the file a finished download imported is still there. */
+    private fun importStillThere(d: Downloads): Boolean =
+        q.journalOf(d.id).executeAsList().firstOrNull { it.step == "promoted" }?.detail?.let(::stillThere) ?: false
+
     /**
      * Why [p] would be a duplicate, or null: the same file from the same user already queued, or
-     * the same artist and title already downloading or already in the library.
+     * the same artist and title already downloading or already in the library. Songs whose file was
+     * deleted do not count: they can be downloaded again.
      */
     @Synchronized fun duplicateOf(p: FilePick): String? {
         val g = PathGuess.parse(p.path)
@@ -208,10 +216,13 @@ class AcquisitionEngine(
         for (d in q.allDownloads().executeAsList()) {
             if (d.state in States.TERMINAL && d.state != States.AVAILABLE) continue
             val w = runCatching { work(d) }.getOrNull()
-            if (w?.candidates?.any { it.user == p.user && it.filename == p.path } == true) return "already ${if (d.state == States.AVAILABLE) "downloaded" else "downloading"}"
+            if (w?.candidates?.any { it.user == p.user && it.filename == p.path } == true) {
+                if (d.state != States.AVAILABLE) return "already downloading"
+                if (importStillThere(d)) return "already downloaded"
+            }
             if (title.isNotEmpty() && norm(d.title) == title && (artist.isEmpty() || norm(d.artist) == artist) && d.state != States.AVAILABLE) return "already downloading"
         }
-        if (title.isNotEmpty() && artist.isNotEmpty() && "$artist|$title" in libraryKeys()) return "already in your library"
+        if (title.isNotEmpty() && artist.isNotEmpty() && libraryKeys()["$artist|$title"].orEmpty().any(::stillThere)) return "already in your library"
         return null
     }
 

@@ -130,6 +130,30 @@ class NativeEngineTest {
         assertEquals(null, e.duplicateOf(FilePick("sharer", "$folder\\02. Other Song.flac", 1, artist = "Band")))
     }
 
+    @Test fun deletedSongCanBeDownloadedAgain() {
+        val tagged = flac("t.flac", 2, mapOf("ARTIST" to listOf("Band"), "ALBUM" to listOf("Record"), "TITLE" to listOf("Tune")))
+        val folder = "@@f\\Band\\Record"
+        val s = sharer(mapOf("$folder\\01. Tune.flac" to tagged))
+        val me = client("me"); waitFor("logins") { s.isLoggedIn && me.isLoggedIn }
+        val e = engine(me, null)
+        val pick = FilePick("sharer", "$folder\\01. Tune.flac", tagged.length(), artist = "Band", album = "Record")
+        assertEquals(States.AVAILABLE, e.finish(e.requestFileIfNew(pick, "phone").first!!.id).state)
+        assertEquals("already downloaded", e.requestFileIfNew(pick, "phone").second)
+        val file = File(lib.db.catalogQueries.allTracks().executeAsList().single().path)
+        // Deleted, with the library not rescanned yet and then rescanned: either way it is not a duplicate.
+        assertTrue(file.delete())
+        assertEquals(null, e.duplicateOf(pick))
+        lib.scan(emptySequence(), removeMissing = true)
+        assertEquals(0, lib.db.catalogQueries.allTracks().executeAsList().size)
+        val (again, why) = e.requestFileIfNew(pick, "phone")
+        assertEquals(null, why)
+        assertEquals(States.AVAILABLE, e.finish(again!!.id).state)
+        val track = lib.db.catalogQueries.allTracks().executeAsList().single()
+        assertEquals("Tune", track.title); assertEquals("Record", track.album)
+        assertTrue(File(track.path).isFile)
+        assertEquals("already downloaded", e.requestFileIfNew(pick, "phone").second)
+    }
+
     @Test fun searchResultsAreBestQualityFirst() {
         fun hit(user: String, lossless: Boolean, bits: Int?, rate: Int?, score: Int) = AlbumHit(user, "f", "A", "B", null,
             listOf(FileInfo("f\\1.${if (lossless) "flac" else "mp3"}", 1, buildMap { bits?.let { put(com.fidelis.soulseek.Attr.BIT_DEPTH, it) }; rate?.let { put(com.fidelis.soulseek.Attr.SAMPLE_RATE, it) } })),
