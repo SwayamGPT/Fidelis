@@ -116,6 +116,7 @@ fun SoundScreen(svc: PlayerService, ui: PlayerUiState, onBack: () -> Unit) {
                 }
             }
         }
+        ExclusiveSection(svc)
         PlaybackReportSection(svc)
         DirectUsbSection(svc, ui)
     }
@@ -266,4 +267,20 @@ fun SignalPathView(stages: List<SignalStage>) {
             }
         }
     }
+}
+
+/** AAudio exclusive: Android's mixer is bypassed on any route that grants it (phones and DAPs). */
+@Composable
+private fun ExclusiveSection(svc: PlayerService) {
+    var on by remember { mutableStateOf(svc.exclusiveEnabled) }
+    Text("Exclusive output (AAudio)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+    Text("Asks Android for an exclusive stream at each track's own rate and format, on the phone's or player's own output. " +
+        "Fidelis checks what Android actually granted and falls back to the normal mixer otherwise. Exclusive access does not prove " +
+        "the device's own processing is off, so this is never called bit-perfect beyond the stream.",
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Switch(on, { svc.exclusiveEnabled = it; on = it })
+        Text(if (on) "On" else "Off")
+    }
+    svc.exclusiveNote?.let { Text("Last result: $it", style = MaterialTheme.typography.bodySmall, color = Color(0xFFFFB300)) }
 }

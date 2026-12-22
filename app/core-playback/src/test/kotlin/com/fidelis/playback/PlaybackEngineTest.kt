@@ -57,7 +57,7 @@ open class FakeSink(private val speed: Double = 50.0, private val capacityFrames
         fmt = format; bpf = format.channels * format.encoding.containerBits / 8
         buf.clear(); playedFrames = 0; playing = false; opens += format; played += ByteArrayOutputStream(); digest.reset()
     }
-    override fun write(data: ByteArray, off: Int, len: Int): Int {
+    override open fun write(data: ByteArray, off: Int, len: Int): Int {
         advance()
         synchronized(this) {
             val room = (capacityFrames - buf.size / bpf) * bpf

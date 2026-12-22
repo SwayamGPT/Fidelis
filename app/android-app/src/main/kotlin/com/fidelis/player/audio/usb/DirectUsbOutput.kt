@@ -158,6 +158,11 @@ class DirectUsbOutput(
     }
 
     override fun plan(source: FormatSpec): OutputPlan {
+        // Order: Android's bit-perfect mixer (when offered) → direct USB → AAudio exclusive → shared mixer.
+        val androidPlan = if (!holding) android.plan(source) else null
+        if (androidPlan != null && (androidPlan.mode == OutputMode.BIT_PERFECT || androidPlan.mode == OutputMode.BIT_PERFECT_PADDED)) {
+            lastPlan = androidPlan; planned = null; return androidPlan
+        }
         val (t, why) = runCatching { decide(source) }.getOrElse { null to "error: ${it.message}" }
         val p = if (t != null) {
             OutputPlan(OutputMode.DIRECT_USB, source, t.format, MixerSelection.None("direct USB"),
@@ -166,7 +171,7 @@ class DirectUsbOutput(
             OutputPlan(OutputMode.SHARED, source, source, MixerSelection.None("direct USB not used"),
                 "Direct USB not used ($why): Android's mixer is used")
         } else {
-            val a = android.plan(source)
+            val a = androidPlan ?: android.plan(source)
             if (prefs.enabled && why != "Direct USB is off") a.copy(reason = a.reason + " · Direct USB not used: $why") else a
         }
         lastPlan = p

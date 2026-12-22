@@ -12,6 +12,8 @@ enum class OutputMode(val label: String) {
     SHARED("Android mixer"),
     /** Fidelis drives the USB DAC itself (usbfs), bypassing Android's mixer. Experimental. */
     DIRECT_USB("Direct USB"),
+    /** An exclusive OS stream (AAudio exclusive, WASAPI exclusive): no system mixing; vendor/driver processing after it unverified. */
+    EXCLUSIVE("Exclusive"),
     /** Nothing to play to. */
     UNAVAILABLE("Unavailable"),
 }

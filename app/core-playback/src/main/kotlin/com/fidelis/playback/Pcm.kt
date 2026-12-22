@@ -21,11 +21,13 @@ fun StreamInfo.toFormatSpec(dop: Boolean = false): FormatSpec {
  * never planned onto a mixer, DSP or software volume: those would turn it into loud noise.
  */
 fun planDsd(dec: com.fidelis.codec.dsd.DsdDecoder, negotiator: OutputNegotiator): com.fidelis.audio.api.OutputPlan {
-    val exact = setOf(com.fidelis.audio.api.OutputMode.DIRECT_USB, com.fidelis.audio.api.OutputMode.BIT_PERFECT, com.fidelis.audio.api.OutputMode.BIT_PERFECT_PADDED)
+    val exact = setOf(com.fidelis.audio.api.OutputMode.DIRECT_USB, com.fidelis.audio.api.OutputMode.BIT_PERFECT, com.fidelis.audio.api.OutputMode.BIT_PERFECT_PADDED,
+        com.fidelis.audio.api.OutputMode.EXCLUSIVE)
     val ch = dec.dsd.channels
     val dop = FormatSpec(dec.dopRate, PcmEncoding.PCM_24_PACKED, ch, 24, dop = true)
     val pd = negotiator.plan(dop)
-    if (pd.mode in exact && pd.trackFormat.sampleRate == dec.dopRate && pd.trackFormat.encoding.integer && pd.trackFormat.encoding.containerBits >= 24) {
+    // DoP never goes to an exclusive OS stream: vendor processing after it is unverified.
+    if (pd.mode in exact && pd.mode != com.fidelis.audio.api.OutputMode.EXCLUSIVE && pd.trackFormat.sampleRate == dec.dopRate && pd.trackFormat.encoding.integer && pd.trackFormat.encoding.containerBits >= 24) {
         dec.configure(com.fidelis.codec.dsd.DsdDecoder.Mode.Dop)
         return pd
     }

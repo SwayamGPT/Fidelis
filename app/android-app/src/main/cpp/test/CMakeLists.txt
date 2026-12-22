@@ -29,3 +29,8 @@ target_compile_options(stream_test_asan PRIVATE -Wall -Wextra -Werror -O1 -g -fn
 target_link_options(stream_test_asan PRIVATE -fsanitize=address,undefined)
 target_link_libraries(stream_test_asan Threads::Threads m)
 add_test(NAME stream_asan COMMAND stream_test_asan)
+add_executable(exclusive_core_test exclusive_core_test.c ../aaudio/exclusive_core.c)
+target_include_directories(exclusive_core_test PRIVATE ../aaudio ../audio)
+target_compile_definitions(exclusive_core_test PRIVATE _GNU_SOURCE)
+target_compile_options(exclusive_core_test PRIVATE -Wall -Wextra -Werror -O2)
+add_test(NAME exclusive_core COMMAND exclusive_core_test)

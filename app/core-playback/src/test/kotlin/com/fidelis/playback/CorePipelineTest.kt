@@ -101,6 +101,38 @@ class CorePipelineTest {
         assertEquals(EvidenceState.FAILED, r.assessment.bitPerfect)
     }
 
+    @Test fun aVanishedOutputPausesAndPlayReopens() {
+        val (_, flac) = fixture(16)
+        val failOnce = java.util.concurrent.atomic.AtomicInteger(0)
+        val sink = object : FakeSink(speed = 1.5) {
+            override fun write(data: ByteArray, off: Int, len: Int): Int {
+                if (failOnce.get() == 1) { failOnce.set(2); throw OutputUnavailableException("route changed") }
+                return super.write(data, off, len)
+            }
+        }
+        val states = java.util.Collections.synchronizedList(mutableListOf<PlayState>())
+        val errors = java.util.Collections.synchronizedList(mutableListOf<Throwable>())
+        PlaybackEngine(sink, Fixed(PcmEncoding.PCM_16), object : PlaybackListener {
+            override fun onState(state: PlayState) { states += state }
+            override fun onError(index: Int, item: QueueItem?, error: Throwable) { errors += error }
+        }).use { e ->
+            e.setQueue(listOf(QueueItem("t", "T") { ByteArraySource(flac) }))
+            Thread.sleep(150)
+            failOnce.set(1)
+            val until = System.currentTimeMillis() + 5000
+            while (PlayState.PAUSED !in states && System.currentTimeMillis() < until) Thread.sleep(10)
+            assertTrue(PlayState.PAUSED in states, "paused after the fault: $states")
+            assertTrue(PlayState.ERROR !in states, "no error state")
+            assertTrue(errors.single() is OutputUnavailableException)
+            val opensBefore = sink.opens.size
+            e.play()
+            val until2 = System.currentTimeMillis() + 20_000
+            while (PlayState.ENDED !in states && System.currentTimeMillis() < until2) Thread.sleep(10)
+            assertTrue(PlayState.ENDED in states, "played to the end after reopening: $states")
+            assertTrue(sink.opens.size > opensBefore, "the output was reopened")
+        }
+    }
+
     companion object {
         const val GOLDEN_16 = "e98038f2864c0506bc8c8077351e4e570be1f5aebd4848397af88ea0ceac517d"
         const val GOLDEN_24 = "86ccef2564bff2a4ad7e7be3863fe7ec9f1e5bf0c431f6ce114b12e6ef65fc48"

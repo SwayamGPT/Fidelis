@@ -255,6 +255,12 @@ class PlayerService : Service() {
     fun setDirectInitialDb(db: Float) { direct.prefs.initialDb = db; refreshDirect() }
     fun setDirectVolume(db: Double) { direct.setVolumeDb(db); refreshDirect(); volumeProvider?.let { it.currentVolume = volumeStep() } }
 
+    /** AAudio exclusive output (phones and DAPs): off by default. */
+    var exclusiveEnabled: Boolean
+        get() = output.exclusiveEnabled
+        set(v) { output.exclusiveEnabled = v; reopenKeepingState() }
+    val exclusiveNote: String? get() = output.exclusiveNote
+
     /** "This DAC decodes DoP": per device identity, off by default. */
     fun directDopEnabled(): Boolean? = direct.currentFingerprint()?.let { direct.prefs.dopEnabled(it) }
     fun setDirectDop(on: Boolean) { direct.currentFingerprint()?.let { direct.prefs.setDopEnabled(it, on); reopenKeepingState() } }
