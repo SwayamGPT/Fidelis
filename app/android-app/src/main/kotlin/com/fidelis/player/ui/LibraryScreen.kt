@@ -58,7 +58,7 @@ import com.fidelis.library.db.AllTracks
 import com.fidelis.player.library.LibrarySnapshot
 import com.fidelis.player.ui.theme.Fx
 
-private enum class LibTab(val label: String) { ALBUMS("Albums"), ARTISTS("Artists"), TRACKS("Tracks") }
+private enum class LibTab(val label: String) { ALBUMS("Albums"), ARTISTS("Artists"), TRACKS("Tracks"), PLAYLISTS("Playlists") }
 private enum class AlbumSort(val label: String) { ARTIST("Artist"), TITLE("Title"), YEAR("Year"), FORMAT("Quality") }
 private enum class TrackSort(val label: String) { ARTIST("Artist"), TITLE("Title"), ALBUM("Album"), FORMAT("Quality") }
 
@@ -70,18 +70,40 @@ class LibraryActions(
     val addToQueue: (List<AllTracks>) -> Unit = {},
     /** Removes the files from the device (the system asks for confirmation). */
     val delete: (List<AllTracks>) -> Unit = {},
+    /** Playlists, favourites and history (null before the library is open). */
+    val collections: com.fidelis.library.Collections? = null,
 )
+
+/** Picks a playlist (or makes a new one) and adds [tracks] to it. */
+@Composable
+private fun AddToPlaylistDialog(tracks: List<AllTracks>, collections: com.fidelis.library.Collections, onClose: () -> Unit) {
+    val lists = remember { collections.playlists() }
+    var name by remember { mutableStateOf("") }
+    androidx.compose.material3.AlertDialog(onDismissRequest = onClose, containerColor = Fx.SurfaceHigh,
+        title = { Text("Add to playlist") },
+        text = {
+            Column {
+                lists.forEach { p -> Text(p.name + " · ${p.entries}", Modifier.fillMaxWidth().clickable { collections.add(p.id, tracks); onClose() }.padding(vertical = 10.dp)) }
+                OutlinedTextField(name, { name = it }, singleLine = true, placeholder = { Text("New playlist name") }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+            }
+        },
+        confirmButton = { TextButton(onClick = { if (name.isNotBlank()) { collections.add(collections.create(name), tracks); onClose() } }, enabled = name.isNotBlank()) { Text("Create and add") } },
+        dismissButton = { TextButton(onClick = onClose) { Text("Cancel") } })
+}
 
 /** The menu for a set of tracks: play next, add to queue, shuffle, delete (with our own confirmation first). */
 @Composable
 private fun TracksMenu(open: Boolean, onDismiss: () -> Unit, what: String, tracks: List<AllTracks>, actions: LibraryActions) {
     var confirm by remember { mutableStateOf(false) }
+    var toPlaylist by remember { mutableStateOf(false) }
     DropdownMenu(open, onDismiss, containerColor = Fx.SurfaceHigh) {
         DropdownMenuItem({ Text("Play next") }, { onDismiss(); actions.playNext(tracks) })
         DropdownMenuItem({ Text("Add to queue") }, { onDismiss(); actions.addToQueue(tracks) })
+        if (actions.collections != null) DropdownMenuItem({ Text("Add to playlist…") }, { onDismiss(); toPlaylist = true })
         if (tracks.size > 1) DropdownMenuItem({ Text("Shuffle") }, { onDismiss(); actions.shuffle(tracks) })
         DropdownMenuItem({ Text("Delete from device…", color = Fx.Bad) }, { onDismiss(); confirm = true })
     }
+    if (toPlaylist) actions.collections?.let { AddToPlaylistDialog(tracks, it) { toPlaylist = false } }
     if (confirm) androidx.compose.material3.AlertDialog(onDismissRequest = { confirm = false }, containerColor = Fx.SurfaceHigh,
         title = { Text("Delete $what?") },
         text = { Text("${tracks.size} file${if (tracks.size == 1) "" else "s"} will be removed from this phone. This cannot be undone.") },
@@ -158,6 +180,7 @@ fun LibraryScreen(library: LibrarySnapshot?, denied: Boolean, onRescan: () -> Un
                         if (shown.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) { Text("Nothing matches “$query”.", color = Fx.TextDim) }
                     }
                 }
+                tab == LibTab.PLAYLISTS -> PlaylistsTab(tracks, playingId, actions)
                 tab == LibTab.ARTISTS -> {
                     val artists = remember(releases, q) { releases.groupBy { it.artist_name }.filterKeys { q.isEmpty() || q in it.lowercase() }.toList() }
                     LazyColumn(Modifier.fillMaxSize()) {
@@ -274,6 +297,71 @@ private fun TrackRow(t: AllTracks, playing: Boolean, numbered: Boolean, actions:
                 val bad = com.fidelis.library.inspect.InspectionCode.problem(t.quality_code)
                 Text(if (bad) chip else "✓ verified", style = MaterialTheme.typography.labelSmall, color = if (bad) Fx.Warn else Fx.Good)
             }
+        }
+    }
+}
+
+/** Favourites, history and your playlists. */
+@Composable
+private fun PlaylistsTab(all: List<AllTracks>, playingId: String?, actions: LibraryActions) {
+    val c = actions.collections ?: run { Text("Playlists appear once the library is open.", color = Fx.TextDim, modifier = Modifier.padding(20.dp)); return }
+    var refresh by remember { mutableStateOf(0) }
+    var open by remember { mutableStateOf<Pair<String, Long?>?>(null) } // name, playlist id (null = a smart list)
+    val o = open
+    if (o != null) {
+        BackHandler { open = null }
+        val tracks = remember(o, refresh, all) {
+            when {
+                o.second != null -> c.tracks(o.second!!, all)
+                o.first == "Recently played" -> c.recentlyPlayed(all)
+                else -> c.mostPlayed(all)
+            }
+        }
+        Column(Modifier.fillMaxSize()) {
+            Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { open = null }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Fx.Text) }
+                Text(o.first, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                IconButton(onClick = { actions.shuffle(tracks) }, enabled = tracks.isNotEmpty()) { Icon(FIcons.Shuffle, "Shuffle", tint = MaterialTheme.colorScheme.primary) }
+                IconButton(onClick = { actions.play(tracks, 0) }, enabled = tracks.isNotEmpty()) { Icon(FIcons.Play, "Play", tint = MaterialTheme.colorScheme.primary) }
+                if (o.second != null && o.first != com.fidelis.library.Collections.FAVOURITES)
+                    IconButton(onClick = { c.delete(o.second!!); open = null; refresh++ }) { Icon(FIcons.Delete, "Delete playlist", tint = Fx.TextFaint) }
+            }
+            if (tracks.isEmpty()) Text(if (o.second == null) "Nothing played yet." else "Empty. Add tracks with a long press in the library.", color = Fx.TextDim, modifier = Modifier.padding(20.dp))
+            LazyColumn(Modifier.fillMaxSize()) {
+                itemsIndexed(tracks, key = { i, t -> "${t.file_id}#$i" }) { i, t ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.weight(1f)) { TrackRow(t, t.path == playingId, numbered = false, actions) { actions.play(tracks, i) } }
+                        if (o.second != null) IconButton(onClick = { c.removeRecording(o.second!!, t.recording_id); refresh++ }) { Icon(Icons.Default.Close, "Remove from playlist", tint = Fx.TextFaint) }
+                    }
+                }
+            }
+        }
+        return
+    }
+    val lists = remember(refresh) { c.playlists() }
+    var naming by remember { mutableStateOf(false) }
+    var name by remember { mutableStateOf("") }
+    LazyColumn(Modifier.fillMaxSize()) {
+        item {
+            Row(Modifier.fillMaxWidth().padding(16.dp, 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                androidx.compose.material3.OutlinedButton(onClick = { open = "Recently played" to null }, shape = RoundedCornerShape(50)) { Text("Recently played") }
+                androidx.compose.material3.OutlinedButton(onClick = { open = "Most played" to null }, shape = RoundedCornerShape(50)) { Text("Most played") }
+            }
+        }
+        items(lists, key = { it.id }) { p ->
+            Row(Modifier.fillMaxWidth().clickable { open = p.name to p.id }.padding(20.dp, 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(if (p.favourites) "♥" else "≡", color = if (p.favourites) MaterialTheme.colorScheme.primary else Fx.TextDim, modifier = Modifier.width(28.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(p.name, style = MaterialTheme.typography.titleMedium)
+                    Text("${p.entries} tracks", style = MaterialTheme.typography.bodySmall, color = Fx.TextDim)
+                }
+            }
+        }
+        item {
+            if (naming) Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(name, { name = it }, singleLine = true, placeholder = { Text("Playlist name") }, modifier = Modifier.weight(1f))
+                TextButton(onClick = { if (name.isNotBlank()) { c.create(name); name = ""; naming = false; refresh++ } }) { Text("Create") }
+            } else TextButton(onClick = { naming = true }, modifier = Modifier.padding(8.dp)) { Text("+ New playlist") }
         }
     }
 }

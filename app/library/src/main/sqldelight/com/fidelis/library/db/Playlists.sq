@@ -52,3 +52,18 @@ recentPlays:
 SELECT h.*, r.title, a.name AS artist_name FROM playback_history h
 JOIN recordings r ON r.id = h.recording_id JOIN artists a ON a.id = r.artist_id
 ORDER BY h.played_at DESC LIMIT ?;
+
+deleteEntry:
+DELETE FROM playlist_entries WHERE playlist_id = ? AND position = ?;
+playlistByName:
+SELECT * FROM playlists WHERE name = ? LIMIT 1;
+lastPlaylistId:
+SELECT last_insert_rowid();
+containsRecording:
+SELECT count(*) FROM playlist_entries WHERE playlist_id = ? AND recording_id = ?;
+deleteRecording:
+DELETE FROM playlist_entries WHERE playlist_id = ? AND recording_id = ?;
+recentRecordings:
+SELECT recording_id, max(played_at) AS last FROM playback_history GROUP BY recording_id ORDER BY last DESC LIMIT ?;
+playCounts:
+SELECT recording_id, count(*) AS plays FROM playback_history GROUP BY recording_id ORDER BY plays DESC LIMIT ?;

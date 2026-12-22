@@ -59,6 +59,8 @@ data class PlayerUiState(
     /** Sleep timer: playback pauses at this wall-clock time (ms), or at the end of the track when [sleepAtTrackEnd]. */
     val sleepAt: Long? = null,
     val sleepAtTrackEnd: Boolean = false,
+    /** The playing track is in Favourites. */
+    val favourite: Boolean = false,
     val dumpGranted: Boolean = false,
     val error: String? = null,
     /** DSP settings of the current output (USB DAC by product name, or the phone): off = bit-perfect path. */
@@ -352,6 +354,24 @@ class PlayerService : Service() {
 
     /** "This DAC decodes DoP": per device identity, off by default. */
     fun directDopEnabled(): Boolean? = direct.currentFingerprint()?.let { direct.prefs.dopEnabled(it) }
+    // ---- collections: favourites, history ---------------------------------------------------------
+    val collections by lazy { com.fidelis.library.Collections(com.fidelis.player.library.LocalLibrary.get(this)) }
+    private val collectionsIo = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "fidelis-collections").apply { isDaemon = true } }
+    private fun trackFor(id: String): com.fidelis.library.db.AllTracks? =
+        runCatching { com.fidelis.player.library.LocalLibrary.get(this).db.catalogQueries.allTracks().executeAsList().firstOrNull { it.path == id } }.getOrNull()
+
+    /** Adds or removes the playing track from Favourites. */
+    fun toggleFavourite() {
+        val id = _ui.value.queue.getOrNull(_ui.value.index)?.id ?: return
+        collectionsIo.execute { trackFor(id)?.let { t -> val on = collections.toggleFavourite(t); _ui.update { it.copy(favourite = on) } } }
+    }
+
+    private fun onTrackForCollections(item: QueueItem, mode: String?) = collectionsIo.execute {
+        val t = trackFor(item.id) ?: run { _ui.update { it.copy(favourite = false) }; return@execute }
+        _ui.update { it.copy(favourite = collections.isFavourite(t)) }
+        runCatching { collections.recordPlay(t, "phone", 0, mode) }
+    }
+
     // ---- settings ------------------------------------------------------------------------------
     private val uiPrefs by lazy { getSharedPreferences("ui", MODE_PRIVATE) }
     private val _advanced by lazy { kotlinx.coroutines.flow.MutableStateFlow(uiPrefs.getBoolean("advanced", false)) }
@@ -522,6 +542,7 @@ class PlayerService : Service() {
         }
         override fun onQueueChanged(items: List<QueueItem>, index: Int) { _ui.update { it.copy(queue = items, index = index) } }
         override fun onTrackChanged(index: Int, item: QueueItem, plan: OutputPlan) {
+            onTrackForCollections(item, plan.mode.name)
             if (_ui.value.sleepAtTrackEnd && index != _ui.value.index) { main.post { pause(); setSleepTimer(null) } }
             _ui.update { it.copy(index = index, plan = plan, output = null, md5 = null, sourceLabel = engine.sourceLabel(item), report = null) }
             refreshPath()

@@ -99,6 +99,7 @@ fun FidelisApp(service: PlayerService?, library: LibrarySnapshot?, permissionDen
                                 playNext = { list -> service?.let { svc -> svc.playNext(list.map { it.toQueueItem(svc) }) } },
                                 addToQueue = { list -> service?.let { svc -> svc.addToQueue(list.map { it.toQueueItem(svc) }) } },
                                 delete = { list -> onDelete(list.map { it.path }) },
+                                collections = service?.collections,
                             ))
                             Dest.SEARCH -> SearchScreen(acq)
                             Dest.DOWNLOADS -> DownloadsScreen(acq, service?.advanced?.collectAsState()?.value ?: false)

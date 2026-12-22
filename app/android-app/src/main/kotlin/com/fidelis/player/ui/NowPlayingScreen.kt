@@ -150,8 +150,10 @@ private fun Player(svc: PlayerService, ui: PlayerUiState, title: String, artist:
         }
         // Secondary actions: queue, sleep timer, signal path.
         var queueOpen by remember { mutableStateOf(false) }
+        val accentColor = accent
         var sleepOpen by remember { mutableStateOf(false) }
         Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = svc::toggleFavourite) { Text(if (ui.favourite) "♥" else "♡", color = if (ui.favourite) accentColor else Fx.TextDim, style = MaterialTheme.typography.titleLarge) }
             IconButton(onClick = { queueOpen = true }) { Icon(FIcons.Queue, "Queue", tint = Fx.TextDim) }
             Box {
                 IconButton(onClick = { sleepOpen = true }) { Icon(FIcons.Timer, "Sleep timer", tint = if (ui.sleepAt != null || ui.sleepAtTrackEnd) accent else Fx.TextDim) }
