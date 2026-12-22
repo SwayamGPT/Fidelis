@@ -35,6 +35,8 @@ data class AudioOutputStatus(
     val reasons: List<String>,
     /** Non-empty = the bit-perfect claim was withdrawn. */
     val problems: List<String> = emptyList(),
+    /** Mixer modes: what Android actually sends the DAC (from audio_flinger), e.g. "24/44.1 · not resampled". */
+    val mixerNote: String? = null,
 ) {
     /** The UI shows "BIT-PERFECT" only from FRAMEWORK_CONFIRMED up (REQUESTED_ONLY is never a pass). */
     val showBitPerfectBadge: Boolean
@@ -50,7 +52,7 @@ data class AudioOutputStatus(
             }
             mode == OutputMode.BIT_PERFECT || mode == OutputMode.BIT_PERFECT_PADDED ->
                 if (problems.isNotEmpty()) "NOT bit-perfect" else "Bit-perfect requested · unconfirmed"
-            else -> mode.label
+            else -> mode.label + (mixerNote?.let { " · $it" } ?: "")
         }
 }
 
@@ -97,6 +99,30 @@ data class OutputObservation(
 )
 
 object OutputAssessor {
+    private fun khz(r: Int) = (r / 1000.0).let { if (it == it.toLong().toDouble()) it.toLong().toString() else "%.1f".format(java.util.Locale.ROOT, it) }
+
+    /**
+     * Without a bit-perfect mixer, Android's own dump still says what the DAC is sent: the active
+     * USB output thread's rate and format. Reported plainly (resampled or not); never a pass.
+     */
+    private fun mixerPath(o: OutputObservation, src: FormatSpec, reasons: MutableList<String>): String? {
+        val f = o.flinger
+        if (f == null || f.permissionDenied) { reasons += "Grant DUMP via adb to see what Android sends the DAC"; return null }
+        val usb = f.threads.filter { it.isUsb }
+        val t = usb.firstOrNull { it.standby == false } ?: usb.firstOrNull { it.standby != true } ?: run {
+            reasons += "audio_flinger: no active USB output thread seen"; return null
+        }
+        val rate = t.sampleRate ?: return null
+        val bits = t.halBits
+        reasons += "audio_flinger: the DAC is sent ${rate} Hz, ${t.halFormat ?: "unknown format"} (thread ${t.name ?: "?"}, ${t.typeName ?: "type ${t.typeId}"})"
+        return when {
+            rate != src.sampleRate -> "resampled to ${khz(rate)} kHz"
+            t.halIsFloat -> "${khz(rate)} kHz float · not resampled"
+            bits != null && bits < src.sourceBits -> "reduced to $bits-bit · not resampled"
+            else -> "${bits ?: src.sourceBits}/${khz(rate)} · not resampled"
+        }
+    }
+
     fun assess(o: OutputObservation): AudioOutputStatus {
         val p = o.plan
         val src = p.source
@@ -105,7 +131,7 @@ object OutputAssessor {
             if (p.mode == OutputMode.SHARED && o.trackSampleRate != null && o.trackSampleRate != src.sampleRate) {
                 reasons += "Track runs at ${o.trackSampleRate} Hz: Android resamples ${src.sampleRate} Hz"
             }
-            return AudioOutputStatus(p.mode, VerificationLevel.NONE, src, p.trackFormat, o.device, reasons)
+            return AudioOutputStatus(p.mode, VerificationLevel.NONE, src, p.trackFormat, o.device, reasons, mixerNote = mixerPath(o, src, reasons))
         }
         val problems = mutableListOf<String>()
         if (o.preferredSetAccepted == false) problems += "Android refused the bit-perfect mixer request"

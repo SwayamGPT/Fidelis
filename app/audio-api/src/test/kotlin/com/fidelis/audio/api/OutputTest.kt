@@ -15,6 +15,23 @@ class OutputTest {
     private fun obs(plan: OutputPlan, flinger: FlingerParse? = FlingerParse(listOf(bpThread), false), dac: Int? = null, routed: Boolean? = true) =
         OutputObservation(plan, "DDHiFi", true, true, 96_000, plan.trackFormat.encoding, 96_000, routed, flinger, dac, if (dac != null) "UAC2 clock" else null)
 
+    @Test fun mixerModeSaysWhatTheDacIsSent() {
+        // A phone without a bit-perfect mixer (as on the user's OnePlus): only the plain mixer.
+        val plan = OutputPlanner.plan(src, emptyList(), usbDacPresent = true)
+        assertEquals(OutputMode.SHARED, plan.mode)
+        fun mixer(rate: Int, fmt: String) = OutputThread("h", "AudioOut_D", "MIXER", 0, rate, fmt, 2, false, "AUDIO_DEVICE_OUT_USB_HEADSET")
+        val same = OutputAssessor.assess(obs(plan, FlingerParse(listOf(mixer(96_000, "AUDIO_FORMAT_PCM_24_BIT_PACKED")), false)))
+        assertEquals("Android mixer · 24/96 · not resampled", same.badge)
+        assertFalse(same.showBitPerfectBadge)
+        val resampled = OutputAssessor.assess(obs(plan, FlingerParse(listOf(mixer(48_000, "AUDIO_FORMAT_PCM_16_BIT")), false)))
+        assertEquals("Android mixer · resampled to 48 kHz", resampled.badge)
+        assertTrue(resampled.reasons.any { "48000 Hz" in it })
+        val reduced = OutputAssessor.assess(obs(plan, FlingerParse(listOf(mixer(96_000, "AUDIO_FORMAT_PCM_16_BIT")), false)))
+        assertEquals("Android mixer · reduced to 16-bit · not resampled", reduced.badge)
+        // No DUMP permission: no claim either way.
+        assertEquals("Android mixer", OutputAssessor.assess(obs(plan, null)).badge)
+    }
+
     @Test fun exactPlanFrameworkConfirmed() {
         val plan = OutputPlanner.plan(src, listOf(cand(96_000, PcmEncoding.PCM_24_PACKED)), true)
         assertEquals(OutputMode.BIT_PERFECT, plan.mode)
