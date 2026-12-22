@@ -30,7 +30,7 @@ interface FormatProber {
  * opened in exactly the negotiated format and every byte written reaches the driver unchanged.
  * Positions come from the engine's per-generation counter of real audio frames delivered.
  */
-class WasapiSink(private val engine: NativeEngine, @Volatile override var deviceId: String? = null) : PcmSink, FormatProber,
+class WasapiSink(private val engine: NativeEngine, @Volatile override var deviceId: String? = null, @Volatile var deviceName: String? = null) : PcmSink, FormatProber,
     com.fidelis.playback.pipeline.TransportTap {
     private val digest = com.fidelis.playback.pipeline.SubmittedDigest()
     private var format: FormatSpec? = null
@@ -154,7 +154,7 @@ class WasapiSink(private val engine: NativeEngine, @Volatile override var device
         val st0 = engine.status()
         if (st0.shared) return com.fidelis.audio.api.pipeline.OutputGrant(
             backend = com.fidelis.audio.api.pipeline.OutputBackend.WASAPI_SHARED,
-            device = if (simulated) "Simulated device" else (deviceId ?: "Default device"),
+            device = if (simulated) "Simulated device" else (deviceName ?: deviceId ?: "Default device"),
             route = "WASAPI", sharing = "shared (Windows mixer${st0.mixFormat?.let { " at $it" } ?: ""})",
             sampleRate = f.sampleRate, layout = com.fidelis.audio.api.pipeline.PcmLayout.of(f),
             capabilities = mapOf("exclusive access" to E.UNSUPPORTED),
@@ -162,7 +162,7 @@ class WasapiSink(private val engine: NativeEngine, @Volatile override var device
         )
         return com.fidelis.audio.api.pipeline.OutputGrant(
             backend = com.fidelis.audio.api.pipeline.OutputBackend.WASAPI_EXCLUSIVE,
-            device = if (simulated) "Simulated device" else (deviceId ?: "Default device"),
+            device = if (simulated) "Simulated device" else (deviceName ?: deviceId ?: "Default device"),
             route = "WASAPI",
             sharing = "exclusive (event mode)",
             sampleRate = f.sampleRate,

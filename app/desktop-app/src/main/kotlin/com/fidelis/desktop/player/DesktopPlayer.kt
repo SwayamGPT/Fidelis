@@ -74,12 +74,18 @@ class DesktopPlayer(
     /** Per-device DSP; null = no DSP store (always bit-perfect). */
     private val dspStore: DspStore? = null,
 ) : AutoCloseable {
-    val sink = WasapiSink(nativeEngine, deviceId)
+    val sink = WasapiSink(nativeEngine, deviceId, deviceName)
     private fun dspSettings(): DspSettings = dspStore?.settings(sink.deviceId) ?: DspSettings()
     private val negotiator = WasapiNegotiator(sink) { dspSettings() }
     private val _ui = MutableStateFlow(PlayerUi(deviceId = deviceId, deviceName = deviceName))
     val ui: StateFlow<PlayerUi> = _ui.asStateFlow()
     @Volatile private var lostDevice = false
+    @Volatile private var lostWhilePlaying = false
+    @Volatile private var lostAt = 0L
+    /** Looks up an active output by name: (id, name), or null (set by the app). */
+    @Volatile var findDevice: ((String) -> Pair<String, String>?)? = null
+    /** Shows a short message (set by the app). */
+    @Volatile var message: ((String) -> Unit)? = null
     private var lastReport: List<String?>? = null
     private val background = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "fidelis-desktop-status").apply { isDaemon = true } }
 
@@ -296,7 +302,7 @@ class DesktopPlayer(
 
     /** Moves output to another device: the stream is reopened there, paused at the same position. */
     fun setDevice(id: String?, name: String?) {
-        sink.deviceId = id
+        sink.deviceId = id; sink.deviceName = name
         negotiator.forgetDevice()
         _ui.update { it.copy(deviceId = id, deviceName = name, dsp = dspSettings()) }
         if (_ui.value.index >= 0) playback.reopen()
@@ -307,9 +313,27 @@ class DesktopPlayer(
     private fun poll() {
         val st = runCatching { sink.status() }.getOrNull()
         if (st?.state == EngineState.DEVICE_INVALIDATED && !lostDevice) {
-            // Nothing plays through a device that is gone or was taken over; the user decides when to resume.
+            // Nothing plays through a device that is gone or was taken over. If the same DAC comes
+            // back within a few seconds (a USB reset or a brief disconnect), playback resumes on it
+            // at the same position; any other device waits for the user (never rerouted).
             lostDevice = true
+            lostWhilePlaying = _ui.value.state == PlayState.PLAYING
+            lostAt = System.currentTimeMillis()
             playback.pause()
+            _ui.update { it.copy(error = "Output device lost. Playback paused" + if (lostWhilePlaying) "; it resumes if the same DAC comes back within a few seconds." else "; press play to reopen it.") }
+        }
+        if (lostDevice && lostWhilePlaying && System.currentTimeMillis() - lostAt < 10_000 && System.currentTimeMillis() - lostAt > 700) {
+            val name = _ui.value.deviceName
+            val back = name?.let { n -> findDevice?.invoke(n) }
+            if (back != null) {
+                lostDevice = false; lostWhilePlaying = false
+                setDevice(back.first, name)
+                playback.reopen(); playback.play()
+                _ui.update { it.copy(error = null) }
+                message?.invoke("$name dropped out for a moment and came back; playback resumed where it stopped.")
+            }
+        } else if (lostDevice && lostWhilePlaying && System.currentTimeMillis() - lostAt >= 10_000) {
+            lostWhilePlaying = false
             _ui.update { it.copy(error = "Output device lost. Playback paused; press play to reopen it.") }
         }
         // Hot-plug: when following the Windows default device, a default-device change pauses

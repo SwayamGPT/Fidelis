@@ -135,6 +135,13 @@ class DesktopApp(private val options: Options) : AutoCloseable {
             val found = now.firstOrNull { it.id != cur?.deviceId && it.name == cur?.deviceName && it.backend != "null" }
             if (found != null) { selectDevice(found); update { it.copy(message = "${found.name} reappeared as a new Windows audio endpoint (another USB port?). Switched to it.") }; found.id } else null
         }
+        player?.findDevice = { name ->
+            runCatching { parseDevices(NativeEngine.listDevicesJson()) }.getOrNull()?.firstOrNull { it.name == name && it.backend != "null" }?.let { d ->
+                if (d.id != prefs.get("device", null)) prefs.put("device", d.id)
+                d.id to d.name
+            }
+        }
+        player?.message = { m -> update { it.copy(message = m) } }
         player?.onTrackStarted = { t, mode -> Thread({ collections.trackOf(t)?.let { runCatching { collections.collections.recordPlay(it, "windows", 0, mode) } } }, "fidelis-history").apply { isDaemon = true; start() } }
     }
 
