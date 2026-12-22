@@ -66,6 +66,23 @@ data class PcmLayout(
         }
     }
 
+    /** The inverse of [unpack]: writes [frames] frames of sample values ([validBits]) into [dst] at [off]. */
+    fun pack(src: IntArray, frames: Int, dst: ByteArray, off: Int) {
+        val bps = bytesPerSample
+        val shift = if (msbAligned) containerBits - validBits else 0
+        var p = off
+        for (i in 0 until frames * channels) {
+            val raw: Long = when (type) {
+                SampleType.INT -> src[i].toLong() shl shift
+                SampleType.FLOAT -> if (containerBits == 32) java.lang.Float.floatToRawIntBits(src[i].toFloat() / (1L shl (validBits - 1))).toLong()
+                    else java.lang.Double.doubleToRawLongBits(src[i].toDouble() / (1L shl (validBits - 1)))
+            }
+            if (endian == Endian.LE) for (b in 0 until bps) dst[p + b] = (raw shr (8 * b)).toByte()
+            else for (b in 0 until bps) dst[p + b] = (raw shr (8 * (bps - 1 - b))).toByte()
+            p += bps
+        }
+    }
+
     companion object {
         fun defaultOrder(channels: Int): List<String> = when (channels) {
             1 -> listOf("C")

@@ -101,6 +101,96 @@ class CorePipelineTest {
         assertEquals(EvidenceState.FAILED, r.assessment.bitPerfect)
     }
 
+    private fun playAll(items: List<ByteArray>, sink: FakeSink, negotiator: OutputNegotiator, crossfadeMs: Int = 0): PlaybackReport {
+        val states = java.util.Collections.synchronizedList(mutableListOf<PlayState>())
+        PlaybackEngine(sink, negotiator, object : PlaybackListener { override fun onState(state: PlayState) { states += state } }, crossfadeMs = { crossfadeMs }).use { e ->
+            e.setQueue(items.mapIndexed { i, b -> QueueItem("t$i", "T$i") { ByteArraySource(b) } })
+            val until = System.currentTimeMillis() + 30_000
+            while (PlayState.ENDED !in states && System.currentTimeMillis() < until) Thread.sleep(10)
+            assertTrue(PlayState.ENDED in states, "played to the end")
+            return e.report()!!
+        }
+    }
+
+    @Test fun gaplessBoundaryIsSampleExactWithoutATransportRestart() {
+        val (a, fa) = fixture(16); val (b0, _) = fixture(16)
+        val b = b0.map { -it.coerceAtLeast(-32767) }.toIntArray()            // a different second track
+        val fb = ByteArrayOutputStream().also { FlacWriter.write(it, b, 44100, 2, 16) }.toByteArray()
+        val sink = FakeSink(speed = 200.0)
+        val r = playAll(listOf(fa, fb), sink, Fixed(PcmEncoding.PCM_16))
+        assertEquals(1, sink.opens.size, "one stream across the gapless boundary")
+        assertTrue(r.transport["transport opens"]!!.startsWith("1 "), r.transport.toString())
+        val bytes = sink.played.single().toByteArray()
+        val got = IntArray(bytes.size / 2) { (bytes[2 * it].toInt() and 0xFF) or (bytes[2 * it + 1].toInt() shl 8) }
+        assertEquals(sha(canonical(a + b)), sha(canonical(got)), "the last sample of A is followed by the first of B")
+    }
+
+    @Test fun crossfadeOverlapsAndIsReportedAsProcessing() {
+        val (a, fa) = fixture(16); val (b0, _) = fixture(16)
+        val b = b0.map { -it.coerceAtLeast(-32767) }.toIntArray()
+        val fb = ByteArrayOutputStream().also { FlacWriter.write(it, b, 44100, 2, 16) }.toByteArray()
+        val sink = FakeSink(speed = 200.0)
+        val r = playAll(listOf(fa, fb), sink, Fixed(PcmEncoding.PCM_16), crossfadeMs = 100)
+        val bytes = sink.played.single().toByteArray()
+        val got = IntArray(bytes.size / 2) { (bytes[2 * it].toInt() and 0xFF) or (bytes[2 * it + 1].toInt() shl 8) }
+        val overlap = 4410 * 2
+        assertEquals(a.size + b.size - overlap, got.size, "the tracks overlap by 100 ms")
+        val head = a.size - overlap
+        assertTrue((0 until head).all { got[it] == a[it] }, "before the overlap: track A unchanged")
+        assertTrue((0 until b.size - overlap).all { got[head + overlap + it] == b[overlap + it] }, "after the overlap: track B unchanged")
+        assertTrue(r.processing.any { "crossfade" in it.description })
+        assertEquals(com.fidelis.audio.api.pipeline.EvidenceState.UNSUPPORTED, r.assessment.bitPerfect)
+    }
+
+    @Test fun seeksUnderStressKeepTheStreamExact() {
+        val (src, flac) = fixture(24)
+        val rnd = Random(7)
+        repeat(3) {
+            val sink = FakeSink(speed = 100.0, capacityFrames = 512 + rnd.nextInt(8192))
+            val states = java.util.Collections.synchronizedList(mutableListOf<PlayState>())
+            val positions = java.util.Collections.synchronizedList(mutableListOf<Long>())
+            PlaybackEngine(sink, Fixed(PcmEncoding.PCM_24_PACKED), object : PlaybackListener {
+                override fun onState(state: PlayState) { states += state }
+                override fun onPosition(index: Int, positionMs: Long, durationMs: Long) { positions += positionMs }
+            }, positionIntervalMs = 5).use { e ->
+                e.setQueue(listOf(QueueItem("t", "T") { ByteArraySource(flac) }))
+                repeat(5) { Thread.sleep(rnd.nextLong(5, 30)); e.seekTo(rnd.nextLong(0, 900)) }
+                e.seekTo(500)
+                e.play()
+                // Wait until the final seek has taken effect, then for the end of that segment.
+                var until = System.currentTimeMillis() + 10_000
+                while (positions.none { it in 500..520 } && System.currentTimeMillis() < until) Thread.sleep(2)
+                states.clear()
+                until = System.currentTimeMillis() + 20_000
+                while (PlayState.ENDED !in states && System.currentTimeMillis() < until) Thread.sleep(10)
+                assertTrue(PlayState.ENDED in states)
+            }
+            // After the last seek (500 ms = frame 22050) the stream is exactly the source from there on.
+            val bytes = sink.played.last().toByteArray().let { all -> all.copyOfRange(all.size - (44100 - 22050) * 6, all.size) }
+            val back = IntArray((44100 - 22050) * 2); PcmLayout.of(FormatSpec(44100, PcmEncoding.PCM_24_PACKED, 2, 24)).unpack(bytes, 0, 44100 - 22050, back)
+            val want = src.copyOfRange(22050 * 2, src.size)
+            val firstDiff = want.indices.firstOrNull { want[it] != back[it] }
+            val all = sink.played.last().toByteArray(); val allS = IntArray(all.size / 3); PcmLayout.of(FormatSpec(44100, PcmEncoding.PCM_24_PACKED, 2, 24)).unpack(all, 0, allS.size / 2, allS)
+            val at = (0..src.size - 4).firstOrNull { k -> (0 until 4).all { src[k + it] == back[it] } }
+            val lastSeg = (0..allS.size - 4 step 2).lastOrNull { k -> (0 until 4).all { allS[k + it] == src[22050 * 2 + it] } }
+            assertEquals(null, firstDiff, "tail found at src sample $at; src[22050] found in recording at $lastSeg of ${allS.size}; first differing sample ${firstDiff} of ${want.size}; total recorded ${sink.played.last().size() / 6} frames, opens ${sink.opens.size}; " +
+                "got ${firstDiff?.let { back.copyOfRange(it, minOf(it + 4, back.size)).toList() }} want ${firstDiff?.let { want.copyOfRange(it, minOf(it + 4, want.size)).toList() }}")
+        }
+    }
+
+    @Test fun watchdogAttributesCausesAndActsOnce() {
+        val w = com.fidelis.playback.pipeline.Watchdog()
+        assertTrue(w.evaluate(starved = false, 0.1, 0.1, 0, false).isEmpty())
+        assertEquals(listOf("prefetch"), w.evaluate(true, 0.1, 0.1, emptyPolls = 50, adaptiveAllowed = false))
+        assertEquals(com.fidelis.playback.pipeline.Watchdog.Cause.SOURCE, w.cause)
+        assertTrue(w.evaluate(true, 0.1, 0.1, 50, false).isEmpty(), "each action once")
+        assertTrue(w.evaluate(true, 0.1, 0.95, 0, adaptiveAllowed = false).isEmpty(), "DSP quality only if allowed")
+        assertEquals(listOf("lower-quality"), w.evaluate(true, 0.1, 0.95, 0, adaptiveAllowed = true))
+        assertEquals(listOf("raise-priority"), w.evaluate(true, 0.1, 0.1, 0, false))
+        assertEquals(com.fidelis.playback.pipeline.Watchdog.Cause.SCHEDULING, w.cause)
+        assertTrue(w.evaluate(true, 0.1, 0.1, 0, false).isEmpty(), "priority raised at most once")
+    }
+
     @Test fun aVanishedOutputPausesAndPlayReopens() {
         val (_, flac) = fixture(16)
         val failOnce = java.util.concurrent.atomic.AtomicInteger(0)

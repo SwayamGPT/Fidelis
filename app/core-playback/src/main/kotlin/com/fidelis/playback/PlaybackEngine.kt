@@ -52,6 +52,14 @@ class PlaybackEngine(
     private val dsp: DspRendererFactory? = null,
     /** Quality for resampling an output that refuses the source rate (not DSP mode). */
     private val resampleQuality: () -> com.fidelis.dsp.ResampleQuality = { com.fidelis.dsp.ResampleQuality.HIGH },
+    /** Crossfade between same-format tracks, in ms (0 = off; on = processed). */
+    private val crossfadeMs: () -> Int = { 0 },
+    /** The user allows lowering DSP quality when processing cannot keep up (always disclosed). */
+    private val adaptiveQuality: () -> Boolean = { false },
+    /** Raises the engine threads' priority (platform-specific); true if granted. */
+    private val raisePriority: () -> Boolean = { false },
+    /** Platform facts for the report (thermal state, battery, wake lock). */
+    private val environment: () -> Map<String, String> = { emptyMap() },
 ) : AutoCloseable {
     private sealed interface Cmd {
         data class SetQueue(val items: List<QueueItem>, val start: Int, val play: Boolean) : Cmd
@@ -86,9 +94,30 @@ class PlaybackEngine(
         val dsp: String?,
     ) { var md5: Md5Status? = null }
     private val meta = HashMap<Int, TrackMeta>()
+
+    // ---- decode-ahead, crossfade, watchdog ----------------------------------------------------
+    private var ahead: com.fidelis.playback.pipeline.DecodeAhead? = null
+    private var aheadBlocks = 8
+    private var crossfade: com.fidelis.playback.pipeline.Crossfade? = null
+    private val watchdog = com.fidelis.playback.pipeline.Watchdog()
+    private var renderNanos = 0L
+    private var renderFrames = 0L
+    private var starvedSinceCheck = false
+    private var lastWatch = 0L
+    private var lastEmptyPolls = 0L
+    @Volatile private var qualityLowered = false
+    private var transportOpens = 0
+    private var formatGapStart = 0L
+    private var lastFormatGapMs: Long? = null
+    private var priorityRaised: Boolean? = null
+
+    private fun startAhead(dec: TrackDecoder) {
+        ahead?.stop()
+        ahead = com.fidelis.playback.pipeline.DecodeAhead(dec, aheadBlocks).start()
+    }
     /** The output failed; it is reopened before playing again. */
     private var outputFault = false
-    private fun sinkFlush() { sink.flush(); tap.reset() }
+    private fun sinkFlush() { sink.flush(); tap.reset(); crossfade?.reset() }
     private val thread = Thread(::loop, "fidelis-playback").apply { isDaemon = true; priority = Thread.MAX_PRIORITY }
 
     // Engine-thread state.
@@ -166,6 +195,33 @@ class PlaybackEngine(
         return runCatching { f.get(timeoutMs, TimeUnit.MILLISECONDS) }.getOrNull()
     }
 
+    /** At a track end: the crossfade keeps its tail for the next track, or releases it to be written. */
+    private fun releaseCrossfade(nextSameFormat: Boolean) {
+        val cf = crossfade ?: return
+        val k = cf.trackEnded(nextSameFormat)
+        if (k > 0) { if (out.size < k) out = ByteArray(k); System.arraycopy(cf.result(), 0, out, 0, k); outLen = k; outOff = 0 }
+    }
+
+    /** The watchdog: every 2 s, diagnose any starvation and apply bounded strategies. */
+    private fun watch() {
+        if (state == PlayState.PLAYING && !draining && pendingNext == null && writtenFrames > (sinkFormat?.sampleRate ?: 44100) && sink.pendingFrames() <= 0)
+            starvedSinceCheck = true
+        val now = System.nanoTime()
+        if (now - lastWatch < 2_000_000_000L) return
+        lastWatch = now
+        val rate = decoder?.info?.sampleRate ?: return
+        val a = ahead
+        val emptyDelta = (a?.emptyPolls ?: 0L) - lastEmptyPolls
+        lastEmptyPolls = a?.emptyPolls ?: 0L
+        val dspRt = if (renderFrames == 0L || renderer !is DspRenderer) 0.0 else renderNanos / (renderFrames * 1e9 / rate)
+        for (act in watchdog.evaluate(starvedSinceCheck, a?.realtimeFactor(rate) ?: 0.0, dspRt, emptyDelta, adaptiveQuality())) when (act) {
+            "prefetch" -> aheadBlocks = 32
+            "lower-quality" -> { qualityLowered = true; rendererKey = null }
+            "raise-priority" -> priorityRaised = raisePriority()
+        }
+        starvedSinceCheck = false
+    }
+
     private fun buildReport(): com.fidelis.audio.api.pipeline.PlaybackReport? {
         val idx = audibleIndex.takeIf { it in meta } ?: decIndex
         val m = meta[idx] ?: return null
@@ -214,10 +270,20 @@ class PlaybackEngine(
         check(S.DAC_RECEPTION, E.UNKNOWN, "not verifiable in software without the DAC's acknowledgement or a measurement")
         val processing = m.decoderTransforms + m.negotiated.transformations.filter { !it.lossless || it is com.fidelis.audio.api.pipeline.Transformation.Repack } +
             listOfNotNull(m.dsp?.let { com.fidelis.audio.api.pipeline.Transformation.Other(it, lossless = false) }).filter { m.negotiated.transformations.none { t -> t is com.fidelis.audio.api.pipeline.Transformation.Other } } +
-            tt?.transformations().orEmpty()
+            tt?.transformations().orEmpty() +
+            listOfNotNull(crossfade?.let { com.fidelis.audio.api.pipeline.Transformation.Other("crossfade ${it.frames * 1000L / m.info.sampleRate} ms at track changes", lossless = false) })
         val src = com.fidelis.audio.api.pipeline.SourceReport(m.caps.codec, m.info.sampleRate, m.info.bitsPerSample, m.info.channels,
             "${m.caps.decoder} ${m.caps.version}", m.caps.deterministic, m.caps.crossPlatformDeterministic, m.caps.integrity.label, m.caps.seek.name.lowercase().replace('_', '-'), m.label)
-        val transport = linkedMapOf("handed" to "${handed.bytes} B") + tt?.transportStats().orEmpty()
+        val rate = m.info.sampleRate
+        val transport = linkedMapOf("handed" to "${handed.bytes} B") + tt?.transportStats().orEmpty() + linkedMapOf(
+            "decode-ahead" to "${ahead?.let { "%.2f×".format(java.util.Locale.ROOT, it.realtimeFactor(rate)) } ?: "-"} of real time, $aheadBlocks blocks",
+            "processing cost" to if (renderFrames == 0L) "-" else "%.3f× real time".format(java.util.Locale.ROOT, renderNanos / (renderFrames * 1e9 / rate)),
+            "transport opens" to "$transportOpens this session" + (lastFormatGapMs?.let { ", last format change gap $it ms" } ?: ""),
+            "watchdog" to (if (watchdog.starvations == 0L) "no underrun" else "${watchdog.starvations} starvation(s): ${watchdog.cause.label}" +
+                (if (watchdog.actions.isNotEmpty()) " · applied: ${watchdog.actions.joinToString()}" else "") +
+                (priorityRaised?.let { if (it) " · priority raised" else " · priority raise refused" } ?: "") +
+                (if (qualityLowered) " · DSP quality lowered (allowed in settings)" else "")),
+        ) + environment()
         return com.fidelis.audio.api.pipeline.PlaybackReport(m.title, src, processing, m.plan.mode.label, grant, m.negotiated.targetLayout, transport, checks,
             com.fidelis.audio.api.pipeline.PlaybackReport.assess(processing, checks, grant?.backend))
     }
@@ -331,9 +397,12 @@ class PlaybackEngine(
         val dec = decoder!!
         val rate = dec.info.sampleRate
         val target = (ms.coerceAtLeast(0) * rate / 1000).let { if (dec.info.totalSamples > 0) it.coerceAtMost(dec.info.totalSamples - 1) else it }
+        ahead?.stop()
         val start = dec.seek(target)
+        startAhead(dec)
         skipFrames = (target - start).toInt()
         renderer?.reset()
+        crossfade?.reset()
         boundaries.clear()
         boundaries.addLast(Boundary(0, index, target, rate, dec.info.totalSamples, plan!!, (renderer as? DspRenderer)?.timeScale ?: 1.0))
         if (audibleIndex != index) { audibleIndex = index; listener.onTrackChanged(index, queue[index], plan!!) }
@@ -352,7 +421,9 @@ class PlaybackEngine(
                 else "FLAC ${dec.info.bitsPerSample}-bit / ${"%.1f".format(java.util.Locale.ROOT, dec.info.sampleRate / 1000.0).removeSuffix(".0")} kHz"
             if (p.trackFormat != sinkFormat) {
                 sink.open(p.trackFormat)
+                transportOpens++
                 tap.reset()
+                crossfade = null
                 sinkFormat = p.trackFormat
                 if (state == PlayState.PLAYING) sink.play()
                 writtenFrames = 0
@@ -365,7 +436,8 @@ class PlaybackEngine(
                     p.mode == com.fidelis.audio.api.OutputMode.DSP -> (dsp ?: error("DSP planned but no DSP renderer configured")).create(p, dec.info)
                     // The output refuses the source rate (e.g. direct USB): resample only, nothing else.
                     p.trackFormat.sampleRate != dec.info.sampleRate -> DspRenderer(com.fidelis.dsp.DspChain(
-                        com.fidelis.dsp.DspSettings(enabled = true, outputRate = p.trackFormat.sampleRate, quality = resampleQuality()),
+                        com.fidelis.dsp.DspSettings(enabled = true, outputRate = p.trackFormat.sampleRate,
+                            quality = if (qualityLowered) com.fidelis.dsp.ResampleQuality.STANDARD else resampleQuality()),
                         dec.info.sampleRate, dec.info.channels, dec.info.bitsPerSample), p.trackFormat)
                     else -> PackingRenderer(dec.info.bitsPerSample, p.trackFormat)
                 }
@@ -382,6 +454,12 @@ class PlaybackEngine(
             meta[index] = TrackMeta(item.title, dec.capabilities, dec.info, sourceLabels[item.id] ?: dec.capabilities.codec, p, neg, decT,
                 (renderer as? DspRenderer)?.description)
             if (meta.size > 64) meta.keys.filter { it != index && it != audibleIndex }.take(meta.size - 64).forEach { meta.remove(it) }
+            val cfMs = crossfadeMs()
+            val layout = com.fidelis.audio.api.pipeline.PcmLayout.of(p.trackFormat)
+            crossfade = if (cfMs > 0)
+                crossfade?.takeIf { it.frames == p.trackFormat.sampleRate * cfMs / 1000 } ?: com.fidelis.playback.pipeline.Crossfade(layout, p.trackFormat.sampleRate * cfMs / 1000)
+                else null
+            startAhead(dec)
             skipFrames = 0
             boundaries.addLast(Boundary(if (boundaries.isEmpty()) 0 else sinkFrameAtStart, index, 0, dec.info.sampleRate, dec.info.totalSamples, p,
                 (renderer as? DspRenderer)?.timeScale ?: 1.0))
@@ -396,13 +474,15 @@ class PlaybackEngine(
         }
     }
 
-    private fun closeDecoder() { runCatching { decoder?.close() }; decoder = null }
+    private fun closeDecoder() { ahead?.stop(); ahead = null; runCatching { decoder?.close() }; decoder = null }
 
     /** Decode + write one chunk. Never blocks for long, so commands stay responsive. */
     private fun pump() {
+        watch()
         if (outOff < outLen) {
             val n = sink.write(out, outOff, outLen - outOff)
             tap.onHanded(out, outOff, n)
+            if (n > 0 && formatGapStart > 0) { lastFormatGapMs = (System.nanoTime() - formatGapStart) / 1_000_000; formatGapStart = 0 }
             outOff += n
             writtenFrames += n / renderer!!.bytesPerFrame
             if (n == 0) Thread.sleep(2)
@@ -410,7 +490,10 @@ class PlaybackEngine(
         }
         pendingNext?.let { n ->
             if (pendingNextFormat != sinkFormat && !eosSignalled) { sink.endOfStream(); eosSignalled = true }
-            if (pendingNextFormat == sinkFormat || sink.pendingFrames() <= 0) { pendingNext = null; eosSignalled = false; openDecoder(n, writtenFrames) }
+            if (pendingNextFormat == sinkFormat || sink.pendingFrames() <= 0) {
+                if (pendingNextFormat != sinkFormat) formatGapStart = System.nanoTime()
+                pendingNext = null; eosSignalled = false; openDecoder(n, writtenFrames)
+            }
             else Thread.sleep(5)
             return
         }
@@ -421,20 +504,27 @@ class PlaybackEngine(
             return
         }
         val dec = decoder ?: return
-        val f = try { dec.decodeFrame() } catch (t: Throwable) {
-            listener.onError(decIndex, queue.getOrNull(decIndex), t); null.also { finishTrack(dec, error = true) }; return
+        val a = ahead ?: return
+        val f = when (val item = a.poll(2) ?: return) {
+            is com.fidelis.playback.pipeline.DecodeAhead.End -> { finishTrack(dec, error = false); return }
+            is com.fidelis.playback.pipeline.DecodeAhead.Failed -> { listener.onError(decIndex, queue.getOrNull(decIndex), item.error); finishTrack(dec, error = true); return }
+            is com.fidelis.playback.pipeline.DecodeAhead.Data -> item.frame
         }
-        if (f == null) { finishTrack(dec, error = false); return }
         val from = skipFrames.coerceAtMost(f.blockSize)
         skipFrames -= from
         val count = f.blockSize - from
-        if (count == 0) return
+        if (count == 0) { a.recycle(f); return }
         val r = renderer!!
+        val t0 = System.nanoTime()
         val n = r.render(f, from, count)
+        renderNanos += System.nanoTime() - t0; renderFrames += count
         tap.onRendered(f, from, count, r.buffer(), n, tapLayout)
-        if (out.size < n) out = ByteArray(n)
-        System.arraycopy(r.buffer(), 0, out, 0, n)
-        outLen = n; outOff = 0
+        a.recycle(f)
+        val cf = crossfade
+        val (src, len) = if (cf != null) { val k = cf.process(r.buffer(), n); cf.result() to k } else r.buffer() to n
+        if (out.size < len) out = ByteArray(len)
+        System.arraycopy(src, 0, out, 0, len)
+        outLen = len; outOff = 0
     }
 
     private fun finishTrack(dec: TrackDecoder, error: Boolean) {
@@ -442,10 +532,11 @@ class PlaybackEngine(
         if (!error) { listener.onTrackDecoded(idx, queue[idx], dec.md5Status); meta[idx]?.md5 = dec.md5Status }
         closeDecoder()
         val n = nextIndex(userInitiated = false)
-        if (n == null) { draining = true; return }
+        if (n == null) { releaseCrossfade(false); draining = true; return }
         // Gapless when the format matches; otherwise the old stream plays out first (see pump).
         pendingNext = n
         pendingNextFormat = runCatching { Decoders.open(queue[n].open()).use { planFor(it, negotiator).trackFormat } }.getOrNull()
+        releaseCrossfade(pendingNextFormat == sinkFormat)
     }
 
     private fun currentPositionMs(): Long {

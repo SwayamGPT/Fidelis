@@ -65,6 +65,10 @@ data class PlayerUiState(
     val sourceLabel: String? = null,
     /** The playback report of the segment playing now: checks, transformations, the claim. */
     val report: com.fidelis.audio.api.pipeline.PlaybackReport? = null,
+    /** A USB DAC is attached, the mixer is not bit-perfect and Direct USB is off: its name, for the hint. */
+    val directHint: String? = null,
+    /** Crossfade between tracks (ms, 0 = off). */
+    val crossfadeMs: Int = 0,
 )
 
 /** Direct USB (experimental): settings and, while Fidelis holds the DAC, its hardware volume. */
@@ -152,7 +156,11 @@ class PlayerService : Service() {
             onFellBack = { main.postDelayed({ reopenKeepingState() }, 1500) })
         verifier = OutputVerifier(this, output)
         engine = PlaybackEngine(direct, direct, listener, dsp = com.fidelis.playback.DspRenderer.factory { dspSettings() },
-            resampleQuality = { dspSettings().quality })
+            resampleQuality = { dspSettings().quality },
+            crossfadeMs = { crossfadeMs() },
+            adaptiveQuality = { getSharedPreferences("playback", MODE_PRIVATE).getBoolean("adaptive_quality", false) },
+            raisePriority = { runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_AUDIO); true }.getOrDefault(false) },
+            environment = { powerFacts() })
         refreshDirect()
         refreshDsp()
         session = MediaSession(this, "Fidelis").apply {
@@ -264,6 +272,30 @@ class PlayerService : Service() {
 
     /** "This DAC decodes DoP": per device identity, off by default. */
     fun directDopEnabled(): Boolean? = direct.currentFingerprint()?.let { direct.prefs.dopEnabled(it) }
+    fun crossfadeMs(): Int = getSharedPreferences("playback", MODE_PRIVATE).getInt("crossfade_ms", 0)
+    fun setCrossfade(ms: Int) {
+        getSharedPreferences("playback", MODE_PRIVATE).edit().putInt("crossfade_ms", ms).apply()
+        _ui.update { it.copy(crossfadeMs = ms) }
+    }
+
+    /** Power, thermal and wake-lock facts for the playback report (diagnostics only; quality never follows them). */
+    private fun powerFacts(): Map<String, String> {
+        val pm = getSystemService(android.os.PowerManager::class.java)
+        val thermal = when (pm.currentThermalStatus) {
+            android.os.PowerManager.THERMAL_STATUS_NONE -> "none"; android.os.PowerManager.THERMAL_STATUS_LIGHT -> "light"
+            android.os.PowerManager.THERMAL_STATUS_MODERATE -> "moderate"; android.os.PowerManager.THERMAL_STATUS_SEVERE -> "severe"
+            android.os.PowerManager.THERMAL_STATUS_CRITICAL -> "critical"; android.os.PowerManager.THERMAL_STATUS_EMERGENCY -> "emergency"
+            else -> "shutdown"
+        }
+        val bm = getSystemService(android.os.BatteryManager::class.java)
+        return linkedMapOf(
+            "thermal" to thermal,
+            "battery" to "${bm.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY)}%" + (if (bm.isCharging) ", charging" else ""),
+            "power saver" to if (pm.isPowerSaveMode) "on (quality unchanged)" else "off",
+            "battery optimisation" to if (pm.isIgnoringBatteryOptimizations(packageName)) "exempt" else "applies (playback runs in a foreground service)",
+        )
+    }
+
     fun setDirectDop(on: Boolean) { direct.currentFingerprint()?.let { direct.prefs.setDopEnabled(it, on); reopenKeepingState() } }
 
     /** The playback report of the segment playing now (text or JSON), or null. */
@@ -358,7 +390,8 @@ class PlayerService : Service() {
             adaptBuffer(direct.stats())
             val status = direct.status(plan) ?: verifier.assess(plan)
             val report = engine.report(1000)
-            _ui.update { it.copy(output = status, dumpGranted = verifier.dumpGranted(), report = report ?: it.report) }
+            val hint = direct.attachedDacName()?.takeIf { !direct.prefs.enabled && status?.mode != com.fidelis.audio.api.OutputMode.BIT_PERFECT }
+            _ui.update { it.copy(output = status, dumpGranted = verifier.dumpGranted(), report = report ?: it.report, directHint = hint) }
             main.post { refreshDirect() }
             refreshPath()
             // Keep watching: routing or the mixer can change under us (other apps, unplug).

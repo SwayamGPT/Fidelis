@@ -88,7 +88,10 @@ class DesktopPlayer(
             _ui.update { it.copy(error = (item?.let { i -> "${i.title}: " } ?: "") + (error.message ?: error.javaClass.simpleName)) }
     }
 
-    private val playback = PlaybackEngine(sink, negotiator, listener, dsp = DspRenderer.factory { dspSettings() }, resampleQuality = { dspSettings().quality })
+    @Volatile var crossfadeMs: Int = java.util.prefs.Preferences.userRoot().node("fidelis/playback").getInt("crossfade_ms", 0)
+        set(v) { field = v; java.util.prefs.Preferences.userRoot().node("fidelis/playback").putInt("crossfade_ms", v) }
+    private val playback = PlaybackEngine(sink, negotiator, listener, dsp = DspRenderer.factory { dspSettings() }, resampleQuality = { dspSettings().quality },
+        crossfadeMs = { crossfadeMs })
 
     /** The playback report of the segment playing now (text or JSON), or null. */
     fun playbackReport(json: Boolean): String? = playback.report()?.let { if (json) it.toJson() else it.toText() }

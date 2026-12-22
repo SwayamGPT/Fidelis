@@ -25,6 +25,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -305,5 +306,7 @@ private fun DspStagesSection(svc: PlayerService, s: com.fidelis.dsp.DspSettings)
     choice("Resampling quality", s.quality, com.fidelis.dsp.ResampleQuality.entries.toList(), { "${it.label} (${it.stopbandDb.toInt()} dB)" }) { svc.setDsp(s.copy(quality = it)) }
     choice("Channels", s.channelMap, com.fidelis.dsp.ChannelMap.entries.toList(), { it.label }) { svc.setDsp(s.copy(channelMap = it, enabled = s.enabled || it != com.fidelis.dsp.ChannelMap.NONE)) }
     choice("Bass mono below", s.bassMonoHz, listOf(null, 80.0, 120.0, 200.0), { it?.let { hz -> "${hz.toInt()} Hz" } ?: "off" }) { svc.setDsp(s.copy(bassMonoHz = it, enabled = s.enabled || it != null)) }
+    val ui by svc.ui.collectAsState()
+    choice("Crossfade", ui.crossfadeMs.takeIf { it > 0 } ?: svc.crossfadeMs(), listOf(0, 2000, 4000, 6000, 10000), { if (it == 0) "off (gapless)" else "${it / 1000} s" }) { svc.setCrossfade(it) }
     choice("Speed (tempo and pitch)", s.speed, listOf(0.9, 0.95, 1.0, 1.05, 1.1), { if (it == 1.0) "normal" else "×$it" }) { svc.setDsp(s.copy(speed = it, enabled = s.enabled || it != 1.0)) }
 }

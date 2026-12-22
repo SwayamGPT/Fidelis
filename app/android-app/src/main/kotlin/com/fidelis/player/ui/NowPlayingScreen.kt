@@ -222,6 +222,12 @@ private fun OutputDetails(ui: PlayerUiState, svc: PlayerService) {
             s.reasons.forEach { Text("• $it", style = MaterialTheme.typography.bodySmall, color = Fx.TextDim) }
             if (s.output != null) Text("Output format: ${s.output}", style = MaterialTheme.typography.bodySmall)
         }
+        ui.directHint?.let { dac ->
+            Spacer(Modifier.height(10.dp))
+            Text("This phone's mixer is not bit-perfect, so Android resamples what $dac receives. Direct USB sends the file to the DAC untouched.",
+                style = MaterialTheme.typography.bodySmall, color = Fx.Warn)
+            TextButton(onClick = { svc.setDirectEnabled(true) }) { Text("Turn on Direct USB") }
+        }
         ui.report?.let { Spacer(Modifier.height(10.dp)); PipelineView(it) }
         Spacer(Modifier.height(10.dp))
         Text("SIGNAL PATH", style = MaterialTheme.typography.labelSmall, color = Fx.TextFaint)
