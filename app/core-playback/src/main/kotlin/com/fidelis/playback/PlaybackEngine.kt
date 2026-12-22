@@ -261,8 +261,14 @@ class PlaybackEngine(
             isFlac -> check(S.DECODED_PCM, E.VERIFIED, "every decoded frame passed its CRC; decoder ${m.caps.decoder} ${m.caps.version} is deterministic")
             // DSD rules: no checksum exists. DoP is a repacking (payload = source DSD bytes, markers
             // alternating), tested against fixtures in CI; a conversion is reported by its configuration.
-            dsdMode is com.fidelis.audio.api.pipeline.Transformation.DopEncapsulation ->
-                check(S.DECODED_PCM, E.SUPPORTED, "DoP words carry the source DSD bytes with alternating 05/FA markers (by construction; payload equality tested in CI)")
+            dsdMode is com.fidelis.audio.api.pipeline.Transformation.DopEncapsulation -> when {
+                tap.dopPayloadMismatches > 0 || tap.dopMarkerErrors > 0 -> check(S.DECODED_PCM, E.FAILED,
+                    "DoP check failed: ${tap.dopPayloadMismatches} block(s) whose payload differs from the source DSD bytes, ${tap.dopMarkerErrors} marker error(s)")
+                tap.dopFramesChecked > 0 -> check(S.DECODED_PCM, E.VERIFIED,
+                    "DoP payload of ${tap.dopFramesChecked} frames equals the source DSD bytes (CRC32C per block); 05/FA markers alternate" +
+                        (if (tap.dopFramesUnchecked > 0) " (${tap.dopFramesUnchecked} frames after a seek were checked for markers only)" else ""))
+                else -> check(S.DECODED_PCM, E.UNKNOWN, "DoP: nothing checked in this segment yet")
+            }
             dsdMode is com.fidelis.audio.api.pipeline.Transformation.DsdToPcm ->
                 check(S.DECODED_PCM, E.SUPPORTED, "DSD converted to PCM: ${dsdMode.detail} (filter response and golden output tested in CI)")
             else -> check(S.DECODED_PCM, E.UNKNOWN, "no checksum to compare the decode with (${m.caps.sampleFormat})")

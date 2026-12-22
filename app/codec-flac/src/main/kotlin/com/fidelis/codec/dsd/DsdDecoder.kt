@@ -51,6 +51,7 @@ class DsdDecoder(private val src: ByteSource) : TrackDecoder {
     private var pos = 0L          // bytes per channel
     private var sample = 0L       // output samples
     private var dopPhaseA = true
+    private val crc = java.util.zip.CRC32C()
     private var seed = SEED
 
     init { configure(Mode.Pcm(pcmRates.firstOrNull { it == 88200 } ?: pcmRates.last())) }
@@ -102,6 +103,11 @@ class DsdDecoder(private val src: ByteSource) : TrackDecoder {
                 for (i in 0 until k) s[i] = (pcm[c][i] * 8388608.0 + dither() + dither()).roundToInt().coerceIn(-8388608, 8388607)
             }
         }
+        frame.sourceCrc = if (m == Mode.Dop) {
+            crc.reset()
+            for (i in 0 until n) for (c in 0 until dsd.channels) crc.update(bytes[c], 2 * i, 2)
+            crc.value
+        } else -1
         frame.channels = dsd.channels; frame.blockSize = n; frame.firstSample = sample
         sample += n
         return frame

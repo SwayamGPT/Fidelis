@@ -48,7 +48,7 @@ class DecodeAhead(private val dec: TrackDecoder, blocks: Int = 8, private val na
                     if (slot.samples[c].size < f.blockSize) slot.samples[c] = IntArray(maxOf(f.blockSize, 4096))
                     System.arraycopy(f.samples[c], 0, slot.samples[c], 0, f.blockSize)
                 }
-                slot.channels = f.channels; slot.blockSize = f.blockSize; slot.firstSample = f.firstSample
+                slot.channels = f.channels; slot.blockSize = f.blockSize; slot.firstSample = f.firstSample; slot.sourceCrc = f.sourceCrc
                 decodedFrames += f.blockSize
                 put(Data(slot))
             }

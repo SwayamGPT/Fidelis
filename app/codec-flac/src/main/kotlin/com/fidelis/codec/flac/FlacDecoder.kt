@@ -44,7 +44,13 @@ enum class Md5Status {
 }
 
 /** One decoded frame: [samples][channel][i], valid for [blockSize] entries. Arrays are reused. */
-class Frame(var channels: Int, var blockSize: Int, var firstSample: Long, val samples: Array<IntArray>)
+class Frame(var channels: Int, var blockSize: Int, var firstSample: Long, val samples: Array<IntArray>) {
+    /**
+     * DoP only: CRC32C of the source DSD bytes this frame carries, in frame-then-channel order
+     * (earlier byte, later byte), so the engine can check the payload it hands on. -1 = none.
+     */
+    var sourceCrc: Long = -1
+}
 
 private class FrameHeader(
     val blockSize: Int,

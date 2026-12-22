@@ -96,4 +96,42 @@ class DsdPlaybackTest {
         for (i in 6 * 5000 until bytes.size - 6 * 5000 step 6) { val v = (bytes[i].toInt() and 0xFF) or ((bytes[i + 1].toInt() and 0xFF) shl 8) or (bytes[i + 2].toInt() shl 16); peak = maxOf(peak, kotlin.math.abs(v)) }
         assertTrue(peak in 4_000_000..4_400_000, "peak $peak (≈ 0.5 × full scale)")
     }
+
+    @Test fun dopPayloadAndMarkersAreVerifiedAtRuntime() {
+        val file = dsf(1.0)
+        val sink = FakeSink(speed = 4.0)
+        val states = java.util.concurrent.CopyOnWriteArrayList<PlayState>()
+        PlaybackEngine(sink, FakeOutput(setOf(176400), takesDop = true), object : PlaybackListener { override fun onState(state: PlayState) { states += state } }).use { e ->
+            e.setQueue(listOf(QueueItem("1", "dsd") { ByteArraySource(file) }))
+            val until = System.currentTimeMillis() + 10_000
+            var r: com.fidelis.audio.api.pipeline.PlaybackReport? = null
+            while (System.currentTimeMillis() < until) {
+                r = e.report(500)
+                if (r?.checks?.any { it.detail.startsWith("DoP payload") } == true) break
+                Thread.sleep(20)
+            }
+            val dop = r!!.checks.first { it.scope == com.fidelis.audio.api.pipeline.VerificationScope.DECODED_PCM }
+            assertEquals(com.fidelis.audio.api.pipeline.EvidenceState.VERIFIED, dop.state, dop.detail)
+        }
+    }
+
+    @Test fun tapFailsOnAChangedPayloadOrBrokenMarkers() {
+        fun frame(words: IntArray, crc: Long) = com.fidelis.codec.flac.Frame(2, words.size / 2, 0, arrayOf(IntArray(words.size / 2) { words[2 * it] }, IntArray(words.size / 2) { words[2 * it + 1] })).also { it.sourceCrc = crc }
+        val layout = com.fidelis.audio.api.pipeline.PcmLayout.of(FormatSpec(176400, PcmEncoding.PCM_24_PACKED, 2, 24))
+        fun pack(words: IntArray): ByteArray { val b = ByteArray(words.size * 3); layout.pack(words, words.size / 2, b, 0); return b }
+        fun dopWord(marker: Int, a: Int, b: Int) = ((marker shl 16) or (a shl 8) or b).let { if (it and 0x800000 != 0) it - 0x1000000 else it }
+        val good = intArrayOf(dopWord(0x05, 1, 2), dopWord(0x05, 3, 4), dopWord(0xFA, 5, 6), dopWord(0xFA, 7, 8))
+        val crc = java.util.zip.CRC32C().apply { update(byteArrayOf(1, 2, 3, 4, 5, 6, 7, 8)) }.value
+        val tap = com.fidelis.playback.pipeline.PipelineTap()
+        tap.onRendered(frame(good, crc), 0, 2, pack(good), 12, layout)
+        assertEquals(0, tap.dopPayloadMismatches); assertEquals(0, tap.dopMarkerErrors); assertEquals(2, tap.dopFramesChecked)
+        tap.reset()
+        val changed = good.copyOf().also { it[3] = dopWord(0x05, 3, 9) }
+        tap.onRendered(frame(changed, crc), 0, 2, pack(changed), 12, layout)
+        assertEquals(1, tap.dopPayloadMismatches)
+        tap.reset()
+        val badMarker = good.copyOf().also { it[2] = dopWord(0x05, 5, 6); it[3] = dopWord(0x05, 7, 8) }
+        tap.onRendered(frame(badMarker, crc), 0, 2, pack(badMarker), 12, layout)
+        assertTrue(tap.dopMarkerErrors > 0)
+    }
 }

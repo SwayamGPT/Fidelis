@@ -52,7 +52,44 @@ class PipelineTap {
     private var ints = IntArray(0)
     private var bytes = ByteArray(0)
 
-    fun reset() { decoded.reset(); formatted.reset(); handed.reset(); decodedSamples = 0; formattedSamples = 0; handedBytes = 0; measured = true }
+    // DoP: payload equality with the source DSD bytes, and marker alternation, per rendered frame.
+    private val dopCrc = CRC32C()
+    private var dopBytes = ByteArray(0)
+    var dopFramesChecked = 0L; private set
+    var dopFramesUnchecked = 0L; private set
+    var dopPayloadMismatches = 0L; private set
+    var dopMarkerErrors = 0L; private set
+    private var lastMarker = -1
+
+    fun reset() {
+        decoded.reset(); formatted.reset(); handed.reset(); decodedSamples = 0; formattedSamples = 0; handedBytes = 0; measured = true
+        dopFramesChecked = 0; dopFramesUnchecked = 0; dopPayloadMismatches = 0; dopMarkerErrors = 0; lastMarker = -1
+    }
+
+    /**
+     * DoP block check: [words] are the DoP words recovered from the formatter's output (unpacked),
+     * [count] frames of [ch] channels. Markers must be 0x05/0xFA, equal across channels and
+     * alternating frame to frame; the payload (earlier byte, later byte) must hash like the
+     * decoder's source DSD bytes ([sourceCrc]), checked when the whole decoded frame was rendered.
+     */
+    private fun checkDop(words: IntArray, count: Int, ch: Int, sourceCrc: Long, whole: Boolean) {
+        if (dopBytes.size < count * ch * 2) dopBytes = ByteArray(count * ch * 2)
+        var p = 0
+        for (i in 0 until count) {
+            val m = (words[i * ch] shr 16) and 0xFF
+            if ((m != 0x05 && m != 0xFA) || (lastMarker >= 0 && m == lastMarker)) dopMarkerErrors++
+            for (c in 0 until ch) {
+                val v = words[i * ch + c]
+                if (((v shr 16) and 0xFF) != m) dopMarkerErrors++
+                dopBytes[p++] = (v shr 8).toByte(); dopBytes[p++] = v.toByte()
+            }
+            lastMarker = m
+        }
+        if (!whole || sourceCrc < 0) { dopFramesUnchecked += count; return }
+        dopCrc.reset(); dopCrc.update(dopBytes, 0, p)
+        if (dopCrc.value != sourceCrc) dopPayloadMismatches++
+        dopFramesChecked += count
+    }
 
     private fun ensure(samples: Int) {
         if (ints.size < samples) ints = IntArray(samples)
@@ -79,6 +116,7 @@ class PipelineTap {
         canonical(decoded, n); decodedSamples += n
         val frames = outLen / layout.bytesPerFrame
         layout.unpack(out, 0, frames, ints)
+        if (f.sourceCrc >= 0) checkDop(ints, frames, layout.channels, f.sourceCrc, from == 0 && count == f.blockSize && frames == count)
         canonical(formatted, frames * layout.channels); formattedSamples += frames * layout.channels
     }
 
