@@ -1,0 +1,90 @@
+package com.fidelis.audio.api
+
+/** Native stream counters (frames). [completedFrames] is a transport metric; [playedFrames] an estimate. */
+data class UsbStreamStats(
+    val state: Int,
+    val queuedFrames: Long,
+    val submittedFrames: Long,
+    val completedFrames: Long,
+    val playedFrames: Long,
+    val ringFrames: Long,
+    val ringCapacityFrames: Long,
+    val underruns: Long,
+    val urbErrors: Long,
+    val packetErrors: Long,
+    val urbsCompleted: Long,
+    val lastErrno: Int,
+    /** 2 SCHED_FIFO, 1 nice -19, 0 normal. */
+    val priority: Int,
+    /** An underrun or transport error happened since the last flush (seek / track start). */
+    val interrupted: Boolean,
+    val serviceUs: Int,
+    val packetsPerUrb: Int,
+) {
+    val stateName get() = when (state) { 1 -> "prepared"; 2 -> "streaming"; 3 -> "paused"; 4 -> "stopping"; 5 -> "stopped"; 6 -> "disconnected"; 7 -> "failed"; else -> "unknown" }
+    val alive get() = state in 1..3
+    val priorityName get() = when (priority) { 2 -> "SCHED_FIFO"; 1 -> "urgent audio (nice -19)"; else -> "normal (raising priority was refused)" }
+
+    companion object {
+        fun of(v: LongArray) = UsbStreamStats(v[0].toInt(), v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9], v[10], v[11].toInt(), v[12].toInt(), v[13] != 0L, v[14].toInt(), v[15].toInt())
+    }
+}
+
+/** What the direct-USB session established when it configured the DAC. */
+data class DirectUsbSetup(
+    val device: String,
+    val capability: UsbAudioCapability,
+    val choice: UsbChoice,
+    val requestedRate: Int,
+    /** The DAC's GET_CUR answer after SET_CUR, or null if it did not answer. */
+    val rateReadback: Int?,
+    /** The verified hardware volume level, null if not verified. */
+    val volumeDb: Double?,
+    val profileConfirmed: Boolean,
+)
+
+/**
+ * The four independent facts behind a direct-USB claim. The badge needs all of them on a DAC
+ * profile confirmed on real hardware. None of this says anything about the DAC's internal
+ * processing, its volume implementation or its analogue stage.
+ */
+object DirectUsbAssessor {
+    fun assess(plan: OutputPlan, setup: DirectUsbSetup, stats: UsbStreamStats): AudioOutputStatus {
+        val src = plan.source
+        val cap = setup.capability
+        val reasons = mutableListOf(plan.reason)
+        val problems = mutableListOf<String>()
+
+        val formatOk = cap.supports(src.sampleRate) && setup.requestedRate == src.sampleRate &&
+            cap.bitResolution >= src.sourceBits && cap.channels == src.channels
+        reasons += if (formatOk) "Format confirmed: ${src.sourceBits}-bit / ${src.sampleRate} Hz sent as ${cap.label}" +
+            (if (setup.choice.zeroPadded) " (MSB-aligned, zero-padded)" else " (exact)") + "; no resampling, no depth reduction"
+            else "Format NOT confirmed for ${src.sourceBits}/${src.sampleRate}".also { problems += "format mismatch: ${cap.label} at ${setup.requestedRate} Hz" }
+
+        val rateOk = setup.rateReadback == src.sampleRate
+        reasons += if (rateOk) "DAC rate confirmed: the DAC reads back ${setup.rateReadback} Hz"
+            else "DAC rate not confirmed (read back ${setup.rateReadback ?: "nothing"})"
+        if (setup.rateReadback != null && !rateOk) problems += "DAC rate: reads back ${setup.rateReadback} Hz, expected ${src.sampleRate}"
+
+        val transportOk = stats.alive && stats.urbErrors == 0L && stats.packetErrors == 0L && stats.urbsCompleted > 0
+        reasons += "Transport: ${stats.urbsCompleted} URBs completed, ${stats.urbErrors} URB errors, ${stats.packetErrors} packet errors (${stats.stateName}, " +
+            "${stats.packetsPerUrb} packets × ${stats.serviceUs} µs per URB, thread priority ${stats.priorityName})"
+        if (!stats.alive) problems += "stream ${stats.stateName}: errno ${stats.lastErrno}"
+        else if (stats.urbErrors > 0 || stats.packetErrors > 0) problems += "transport errors: ${stats.urbErrors} URB, ${stats.packetErrors} packet"
+
+        val integrityOk = !stats.interrupted
+        reasons += if (integrityOk) "Session integrity: no underrun or transport error since this track or seek started (${stats.underruns} underruns this session)"
+            else "Playback interrupted in this segment (${stats.underruns} underruns this session): the claim stays withdrawn until the next track or seek"
+        if (!integrityOk) problems += "interrupted: an underrun or transport error in this segment"
+
+        reasons += setup.volumeDb?.let { "DAC hardware volume %.1f dB (verified by read-back); samples unchanged".format(java.util.Locale.ROOT, it) }
+            ?: "DAC hardware volume not verified"
+        if (!setup.profileConfirmed) reasons += "This DAC's profile is not confirmed yet, so the bit-perfect badge stays off (experimental)"
+        reasons += "Not proven: the DAC's internal processing, its volume implementation and its analogue stage"
+
+        val verified = formatOk && rateOk && transportOk && integrityOk && setup.profileConfirmed && problems.isEmpty()
+        val level = if (rateOk && transportOk) VerificationLevel.DEVICE_CONFIRMED else VerificationLevel.REQUESTED_ONLY
+        val note = "${src.sourceBits}/${"%.1f".format(java.util.Locale.ROOT, src.sampleRate / 1000.0).removeSuffix(".0")} · not resampled".takeIf { formatOk && rateOk }
+        return AudioOutputStatus(OutputMode.DIRECT_USB, level, src, plan.trackFormat, setup.device, reasons, problems, note, verified)
+    }
+}

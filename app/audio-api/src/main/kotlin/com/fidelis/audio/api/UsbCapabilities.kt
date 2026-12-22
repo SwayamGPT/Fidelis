@@ -185,8 +185,15 @@ data class DacProfile(
     companion object {
         const val SCHEMA = 1
         fun fingerprint(raw: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(raw).joinToString("") { "%02x".format(it) }
-        /** Profiles bundled with the app (none confirmed yet). */
-        val BUILT_IN: List<DacProfile> = emptyList()
+        /** Profiles bundled with the app. Confirmed only after listening tests on real hardware. */
+        val BUILT_IN: List<DacProfile> = listOf(
+            DacProfile(SCHEMA, 0x06cb, 0x1595, 0x0001,
+                "389795def1e0836d59b8aecc4bb9ca844192401b1ff99c65993f3fcf77d38d6f",
+                "Headphone Zone x ddHiFi DAC",
+                notes = "UAC2, high speed, synchronous ISO OUT (no feedback), 16/24/32-bit; 44.1-384 kHz without 88.2/176.4. " +
+                    "usbfs probe passed on OnePlus CPH2805, Android 16.",
+                confirmed = false),
+        )
         fun match(profiles: List<DacProfile>, vid: Int, pid: Int, raw: ByteArray): DacProfile? {
             val fp = fingerprint(raw)
             return profiles.firstOrNull { it.schemaVersion <= SCHEMA && it.vendorId == vid && it.productId == pid && it.fingerprint == fp }

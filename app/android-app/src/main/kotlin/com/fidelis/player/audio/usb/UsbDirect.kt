@@ -33,6 +33,7 @@ import kotlin.coroutines.resume
  */
 class UsbDirect(private val ctx: Context) {
     private val um = ctx.getSystemService(UsbManager::class.java)
+    private val prefs = DirectUsbPrefs(ctx)
 
     fun audioDevice(): UsbDevice? = um.deviceList.values.firstOrNull { d ->
         (0 until d.interfaceCount).any { d.getInterface(it).interfaceClass == UsbConstants.USB_CLASS_AUDIO }
@@ -67,23 +68,6 @@ class UsbDirect(private val ctx: Context) {
 
     private val android get() = "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}) · ${Build.MANUFACTURER} ${Build.MODEL}"
 
-    /** UAC2 control requests on the AudioControl interface. */
-    private class Clock(val c: UsbDeviceConnection, val ac: Int) : UsbClockQuery {
-        fun get(entity: Int, selector: Int, len: Int, request: Int = 0x01): ByteArray? {
-            val buf = ByteArray(len)
-            val n = c.controlTransfer(0xA1, request, selector shl 8, (entity shl 8) or ac, buf, len, 1000)
-            return if (n >= 1) buf.copyOf(n) else null
-        }
-        override fun selectorInput(selectorId: Int) = get(selectorId, 0x01, 1)?.get(0)?.toInt()?.and(0xFF)
-        override fun valid(clockId: Int) = get(clockId, 0x02, 1)?.let { it[0].toInt() != 0 }
-        override fun ranges(clockId: Int): List<IntRange>? {
-            val head = get(clockId, 0x01, 2, request = 0x02) ?: return null
-            val n = (head[0].toInt() and 0xFF) or ((head[1].toInt() and 0xFF) shl 8)
-            val full = get(clockId, 0x01, 2 + 12 * n, request = 0x02) ?: return null
-            return UsbAudioDescriptors.parseFrequencyRanges(full, full.size)
-        }
-    }
-
     private fun describe(c: UsbDeviceConnection, claimAc: Boolean, d: UsbDevice): Triple<ByteArray, UsbAudioDescription, List<UsbAudioCapability>> {
         val raw = c.rawDescriptors ?: ByteArray(0)
         val desc = UsbAudioDescriptors.parse(raw)
@@ -91,9 +75,30 @@ class UsbDirect(private val ctx: Context) {
         val acIf = ac?.let { n -> (0 until d.interfaceCount).map { d.getInterface(it) }.firstOrNull { it.id == n && it.alternateSetting == 0 } }
         // UAC2 rates come from the clock: the AudioControl interface must be ours for class requests.
         val claimed = desc.uacVersion == 2 && claimAc && acIf != null && c.claimInterface(acIf, true)
-        val caps = UsbCapabilities.discover(desc, if (desc.uacVersion == 2 && ac != null) Clock(c, ac) else null)
+        var clock: DirectUsbSession.Clock? = null
+        val caps = UsbCapabilities.discover(desc, if (desc.uacVersion == 2 && ac != null) DirectUsbSession.Clock(c, ac).also { clock = it } else null)
+        clock?.answered?.takeIf { it.isNotEmpty() }?.let { prefs.setClockRanges(DacProfile.fingerprint(raw), it) }
         if (claimed) c.releaseInterface(acIf)
         return Triple(raw, desc, caps)
+    }
+
+    /**
+     * Turning Direct USB on: asks for permission and reads the DAC's clock rates once (briefly
+     * taking the AudioControl interface), so playback can be planned without touching the DAC.
+     * Returns null when ready, else why not.
+     */
+    suspend fun prepare(): String? {
+        val dev = audioDevice() ?: return "Plug in the USB DAC first."
+        if (!ensurePermission(dev)) return "USB permission was not granted."
+        val c = um.openDevice(dev) ?: return "Android could not open ${dev.productName}."
+        return try {
+            val (_, desc, caps) = describe(c, true, dev)
+            when {
+                desc.uacVersion == null -> "${dev.productName} is not a USB audio device."
+                caps.none { it.unsupported == null } -> "No usable streaming setting: " + caps.joinToString { "${it.label}: ${it.unsupported}" }
+                else -> null
+            }
+        } finally { c.close() }
     }
 
     /** Sound → Copy USB DAC report. Briefly claims the AudioControl interface on UAC2 DACs to read the clock. */
@@ -137,7 +142,9 @@ class UsbDirect(private val ctx: Context) {
             if (!acOk) return finish(dev, Triple(c.rawDescriptors ?: ByteArray(0), d0, emptyList()), st, redact)
             raw = c.rawDescriptors ?: ByteArray(0)
             desc = d0
-            caps = UsbCapabilities.discover(d0, if (d0.uacVersion == 2) Clock(c, d0.controlInterface!!) else null)
+            val clock = if (d0.uacVersion == 2) DirectUsbSession.Clock(c, d0.controlInterface!!) else null
+            caps = UsbCapabilities.discover(d0, clock)
+            clock?.answered?.takeIf { it.isNotEmpty() }?.let { prefs.setClockRanges(DacProfile.fingerprint(raw), it) }
             val pick = listOf(48000 to 16, 44100 to 16, 48000 to 24, 44100 to 24).firstNotNullOfOrNull { (r, b) -> UsbFormatChooser.choose(caps, r, b, 2).capability?.let { it to r } }
                 ?: caps.firstOrNull { it.unsupported == null }?.let { it to it.rates.first().first }
             if (pick == null) { st += ProbeStage("alt setting", false, "no usable streaming setting: " + caps.joinToString { "${it.label}: ${it.unsupported}" }); return finish(dev, Triple(raw, d0, caps), st, redact) }

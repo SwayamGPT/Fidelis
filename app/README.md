@@ -65,7 +65,23 @@ release has only the first three:
   the chooser's decisions, volume capability and the raw descriptors. *Hide serial number and USB
   path* is on by default.
 
-Music streaming over direct USB (P3–P5) waits until the probe passes on real hardware. Native
+The probe passed on the Headphone Zone × ddHiFi DAC (OnePlus CPH2805, Android 16): UAC2, high
+speed, synchronous endpoint, 16/24/32-bit at 44.1–384 kHz (no 88.2/176.4).
+
+- **Playback** (Sound → *Direct USB* switch, off by default): a native stream (preallocated
+  isochronous URBs, a lock-free ring buffer of 50–300 ms, its own high-priority thread) sends the
+  file's exact samples at its exact rate. Rates the DAC lacks are refused, never resampled: those
+  tracks play through Android's mixer.
+- **Volume**: Android's volume does not apply while Fidelis holds the DAC. The DAC's hardware
+  volume is set to a low starting level (−30 dB by default, then your last level) and read back
+  before any audio is sent; the volume keys move it. If the DAC has no controllable volume,
+  direct USB is not used.
+- **Handing back**: 15 s after pausing (or on switching off, on a mixer-only track, or on unplug)
+  the DAC returns to Android with its original volume, so other apps (Spotify) can use it.
+- **Status**: "Direct USB · experimental" with the facts behind it (format, DAC rate read-back,
+  transport errors, session integrity). "BIT-PERFECT · DIRECT USB VERIFIED" appears only on a DAC
+  profile confirmed by listening tests; none is confirmed yet. An underrun withdraws the claim
+  until the next track or seek. Native
 code is in `android-app/src/main/cpp`, and its host tests run with
 `cmake -S android-app/src/main/cpp/test -B build/usb && cmake --build build/usb && ctest --test-dir build/usb`.
 

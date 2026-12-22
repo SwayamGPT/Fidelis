@@ -60,6 +60,21 @@ data class PlayerUiState(
     val dsp: com.fidelis.dsp.DspSettings = com.fidelis.dsp.DspSettings(),
     val dspDevice: String = "Phone",
     val signalPath: List<com.fidelis.playback.SignalStage> = emptyList(),
+    val direct: DirectUi = DirectUi(),
+)
+
+/** Direct USB (experimental): settings and, while Fidelis holds the DAC, its hardware volume. */
+data class DirectUi(
+    val enabled: Boolean = false,
+    val bufferMs: Int = 200,
+    val initialDb: Float = -30f,
+    val held: Boolean = false,
+    val device: String? = null,
+    val volumeDb: Double? = null,
+    val floorDb: Double = -80.0,
+    val ceilingDb: Double = 0.0,
+    val lastFailure: String? = null,
+    val stats: com.fidelis.audio.api.UsbStreamStats? = null,
 )
 
 /**
@@ -74,6 +89,7 @@ class PlayerService : Service() {
     val ui: StateFlow<PlayerUiState> = _ui.asStateFlow()
 
     private lateinit var output: AndroidAudioOutput
+    private lateinit var direct: com.fidelis.player.audio.usb.DirectUsbOutput
     private lateinit var verifier: OutputVerifier
     private lateinit var engine: PlaybackEngine
     private lateinit var session: MediaSession
@@ -101,7 +117,9 @@ class PlayerService : Service() {
 
     private fun refreshPath() {
         val u = _ui.value
-        val name = output.usbDevice?.productName?.toString()?.let { "USB · $it" } ?: "Phone"
+        val name = if (u.plan?.mode == com.fidelis.audio.api.OutputMode.DIRECT_USB)
+            "USB · ${direct.heldSession?.device?.productName ?: output.usbDevice?.productName ?: "DAC"} (Fidelis driver)"
+            else output.usbDevice?.productName?.toString()?.let { "USB · $it" } ?: "Phone"
         _ui.update { it.copy(signalPath = com.fidelis.playback.SignalPath.build(u.plan, u.md5, engine.dspDescription, engine.dspReport(), u.output, name)) }
     }
 
@@ -121,8 +139,12 @@ class PlayerService : Service() {
         am = getSystemService(AudioManager::class.java)
         dspStore = com.fidelis.dsp.DspStore(java.io.File(filesDir, "dsp.json"))
         output = AndroidAudioOutput(this) { dspSettings() }
+        direct = com.fidelis.player.audio.usb.DirectUsbOutput(this, output, com.fidelis.player.audio.usb.DirectUsbPrefs(this), { dspSettings().active }) {
+            main.post { refreshDirect(); updateVolumeRouting() }
+        }
         verifier = OutputVerifier(this, output)
-        engine = PlaybackEngine(output, output, listener, dsp = com.fidelis.playback.DspRenderer.factory { dspSettings() })
+        engine = PlaybackEngine(direct, direct, listener, dsp = com.fidelis.playback.DspRenderer.factory { dspSettings() })
+        refreshDirect()
         refreshDsp()
         session = MediaSession(this, "Fidelis").apply {
             setCallback(sessionCallback)
@@ -131,6 +153,7 @@ class PlayerService : Service() {
         }
         am.registerAudioDeviceCallback(deviceCallback, main)
         registerReceiver(noisyReceiver, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY), RECEIVER_NOT_EXPORTED)
+        registerReceiver(usbDetachReceiver, IntentFilter(android.hardware.usb.UsbManager.ACTION_USB_DEVICE_DETACHED), RECEIVER_NOT_EXPORTED)
         getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel(CHANNEL, "Playback", NotificationManager.IMPORTANCE_LOW))
         _ui.update { it.copy(dumpGranted = verifier.dumpGranted()) }
@@ -146,6 +169,7 @@ class PlayerService : Service() {
         session.release()
         am.unregisterAudioDeviceCallback(deviceCallback)
         unregisterReceiver(noisyReceiver)
+        unregisterReceiver(usbDetachReceiver)
         abandonFocus()
         verifyThread.quitSafely()
         super.onDestroy()
@@ -176,11 +200,62 @@ class PlayerService : Service() {
     }
     fun recheckOutput() = scheduleVerify(0)
 
+    // ---- Direct USB (experimental) -------------------------------------------------------------
+    /** True while Fidelis itself holds the DAC (the probe and report must not run then). */
+    val directHolding get() = direct.holding
+
+    /** Re-opens the output at the same position, keeping it playing if it was. */
+    private fun reopenKeepingState() {
+        if (_ui.value.index < 0) return
+        val playing = _ui.value.state == PlayState.PLAYING
+        engine.reopen(); if (playing) startLocal { if (requestFocus()) engine.play() }
+        _ui.update { it.copy(output = null) }
+    }
+
+    fun setDirectEnabled(on: Boolean) { direct.prefs.enabled = on; refreshDirect(); reopenKeepingState() }
+    fun setDirectBuffer(ms: Int) { direct.prefs.bufferMs = ms; refreshDirect(); if (direct.holding) reopenKeepingState() }
+    fun setDirectInitialDb(db: Float) { direct.prefs.initialDb = db; refreshDirect() }
+    fun setDirectVolume(db: Double) { direct.setVolumeDb(db); refreshDirect(); volumeProvider?.let { it.currentVolume = volumeStep() } }
+
+    private fun refreshDirect() {
+        val s = direct.heldSession
+        val p = direct.prefs
+        _ui.update { it.copy(direct = DirectUi(p.enabled, p.bufferMs, p.initialDb, s != null, s?.device?.productName,
+            s?.currentDb, s?.volume?.floorDb ?: -80.0, s?.volume?.ceilingDb ?: 0.0, direct.lastFailure, direct.stats())) }
+    }
+
+    /** While Fidelis holds the DAC, the volume keys move the DAC's own volume (Android's no longer applies). */
+    private var volumeProvider: android.media.VolumeProvider? = null
+    private fun volumeStep(): Int {
+        val s = direct.heldSession ?: return 0
+        return (s.currentDb - s.volume.floorDb).toInt().coerceIn(0, (s.volume.ceilingDb - s.volume.floorDb).toInt())
+    }
+    private fun updateVolumeRouting() {
+        val s = direct.heldSession
+        if (s == null) {
+            if (volumeProvider != null) { session.setPlaybackToLocal(MEDIA_ATTRS); volumeProvider = null }
+            return
+        }
+        val max = (s.volume.ceilingDb - s.volume.floorDb).toInt().coerceAtLeast(1)
+        val vp = volumeProvider?.takeIf { it.maxVolume == max } ?: object : android.media.VolumeProvider(VOLUME_CONTROL_ABSOLUTE, max, volumeStep()) {
+            override fun onSetVolumeTo(volume: Int) { setDirectVolume(s.volume.floorDb + volume) }
+            override fun onAdjustVolume(direction: Int) { if (direction != 0) setDirectVolume((direct.heldSession?.currentDb ?: s.currentDb) + direction) }
+        }.also { session.setPlaybackToRemote(it); volumeProvider = it }
+        vp.currentVolume = volumeStep()
+    }
+
+    /** After a long pause the DAC is handed back to Android (and to other apps such as Spotify). */
+    private val idleRelease = Runnable { if (_ui.value.state != PlayState.PLAYING && direct.holding && _ui.value.index >= 0) engine.reopen() }
+
     // ---- engine events (engine thread) --------------------------------------------------------
     private val listener = object : PlaybackListener {
         override fun onState(state: PlayState) {
             _ui.update { it.copy(state = state) }
-            main.post { updateSession(); updateForeground() }
+            main.post {
+                updateSession(); updateForeground()
+                main.removeCallbacks(idleRelease)
+                if (state != PlayState.PLAYING) main.postDelayed(idleRelease, 15_000)
+            }
             if (state == PlayState.PLAYING) scheduleVerify(1500)
         }
         override fun onTrackChanged(index: Int, item: QueueItem, plan: OutputPlan) {
@@ -206,8 +281,9 @@ class PlayerService : Service() {
         verifyHandler.postDelayed({
             val plan = _ui.value.plan ?: return@postDelayed
             if (_ui.value.state != PlayState.PLAYING) return@postDelayed
-            val status = verifier.assess(plan)
+            val status = direct.status(plan) ?: verifier.assess(plan)
             _ui.update { it.copy(output = status, dumpGranted = verifier.dumpGranted()) }
+            main.post { refreshDirect() }
             refreshPath()
             // Keep watching: routing or the mixer can change under us (other apps, unplug).
             scheduleVerify(10_000)
@@ -230,11 +306,23 @@ class PlayerService : Service() {
     private fun abandonFocus() { focusRequest?.let { am.abandonAudioFocusRequest(it) } }
 
     private val noisyReceiver = object : BroadcastReceiver() {
-        override fun onReceive(c: Context, i: Intent) { engine.pause() } // DAC/headphones unplugged
+        override fun onReceive(c: Context, i: Intent) {
+            // Claiming the DAC for direct USB makes Android think it was unplugged: that one is ours.
+            if (!direct.ownsAudioDeviceEvents()) engine.pause() // DAC/headphones unplugged
+        }
+    }
+
+    /** A real unplug while Fidelis holds the DAC (Android's audio events are suppressed then). */
+    private val usbDetachReceiver = object : BroadcastReceiver() {
+        override fun onReceive(c: Context, i: Intent) {
+            if (direct.holding) { direct.deviceDetached(); engine.pause(); engine.reopen(); _ui.update { it.copy(output = null) } }
+            refreshDirect()
+        }
     }
 
     private val deviceCallback = object : AudioDeviceCallback() {
         override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>) {
+            if (direct.ownsAudioDeviceEvents()) return
             if (removed.any { it.type == AudioDeviceInfo.TYPE_USB_HEADSET || it.type == AudioDeviceInfo.TYPE_USB_DEVICE }) {
                 // Never fall through to the phone speaker at full digital level: pause, re-plan.
                 engine.pause(); engine.reopen()
@@ -243,6 +331,7 @@ class PlayerService : Service() {
             }
         }
         override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>) {
+            if (direct.ownsAudioDeviceEvents()) return
             if (added.any { it.type == AudioDeviceInfo.TYPE_USB_HEADSET || it.type == AudioDeviceInfo.TYPE_USB_DEVICE }) {
                 // Re-negotiate for the new DAC at the current position; the user presses play.
                 refreshDsp()

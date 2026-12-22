@@ -10,6 +10,8 @@ enum class OutputMode(val label: String) {
     DSP("DSP"),
     /** Android's normal mixer: may resample, mix and apply volume. */
     SHARED("Android mixer"),
+    /** Fidelis drives the USB DAC itself (usbfs), bypassing Android's mixer. Experimental. */
+    DIRECT_USB("Direct USB"),
     /** Nothing to play to. */
     UNAVAILABLE("Unavailable"),
 }
@@ -37,14 +39,22 @@ data class AudioOutputStatus(
     val problems: List<String> = emptyList(),
     /** Mixer modes: what Android actually sends the DAC (from audio_flinger), e.g. "24/44.1 · not resampled". */
     val mixerNote: String? = null,
+    /** Direct USB: every transport fact holds for this segment on a confirmed DAC profile. */
+    val directVerified: Boolean = false,
 ) {
     /** The UI shows "BIT-PERFECT" only from FRAMEWORK_CONFIRMED up (REQUESTED_ONLY is never a pass). */
     val showBitPerfectBadge: Boolean
-        get() = (mode == OutputMode.BIT_PERFECT || mode == OutputMode.BIT_PERFECT_PADDED) &&
-            problems.isEmpty() && level >= VerificationLevel.FRAMEWORK_CONFIRMED
+        get() = (mode == OutputMode.DIRECT_USB && directVerified && problems.isEmpty()) ||
+            ((mode == OutputMode.BIT_PERFECT || mode == OutputMode.BIT_PERFECT_PADDED) &&
+            problems.isEmpty() && level >= VerificationLevel.FRAMEWORK_CONFIRMED)
 
     val badge: String
         get() = when {
+            mode == OutputMode.DIRECT_USB -> when {
+                showBitPerfectBadge -> "BIT-PERFECT · DIRECT USB VERIFIED"
+                problems.isNotEmpty() -> "Direct USB · " + problems.first().substringBefore(":")
+                else -> "Direct USB · experimental" + (mixerNote?.let { " · $it" } ?: "")
+            }
             showBitPerfectBadge -> "BIT-PERFECT · " + when (level) {
                 VerificationLevel.DEVICE_CONFIRMED -> "DAC confirmed"
                 VerificationLevel.END_TO_END_VERIFIED -> "measured"

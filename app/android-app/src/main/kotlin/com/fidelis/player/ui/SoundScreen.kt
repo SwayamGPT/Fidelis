@@ -37,6 +37,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.fidelis.dsp.EqPreset
 import com.fidelis.playback.SignalStage
+import com.fidelis.player.audio.usb.DirectUsbPrefs
 import com.fidelis.player.audio.usb.UsbDirect
 import com.fidelis.player.service.PlayerService
 import com.fidelis.player.service.PlayerUiState
@@ -115,7 +116,7 @@ fun SoundScreen(svc: PlayerService, ui: PlayerUiState, onBack: () -> Unit) {
                 }
             }
         }
-        DirectUsbSection()
+        DirectUsbSection(svc, ui)
     }
 }
 
@@ -124,10 +125,11 @@ fun SoundScreen(svc: PlayerService, ui: PlayerUiState, onBack: () -> Unit) {
  * music yet; the probe plays about 16 ms of silence and hands the DAC back to Android.
  */
 @Composable
-private fun DirectUsbSection() {
+private fun DirectUsbSection(svc: PlayerService, ui: PlayerUiState) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val usb = remember { UsbDirect(ctx.applicationContext) }
+    val d = ui.direct
     var busy by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<String?>(null) }
     var redact by remember { mutableStateOf(true) }
@@ -136,6 +138,7 @@ private fun DirectUsbSection() {
     }
     fun run(block: suspend () -> String) {
         if (busy) return
+        if (svc.directHolding) { result = "Fidelis is playing through the DAC directly: pause and wait 15 s, or turn Direct USB off, first."; return }
         busy = true
         scope.launch {
             val text = runCatching { withContext(Dispatchers.IO) { block() } }.getOrElse { "Failed: ${it.javaClass.simpleName}: ${it.message}" }
@@ -143,9 +146,55 @@ private fun DirectUsbSection() {
         }
     }
     Text("Direct USB (experimental)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-    Text("Checks whether Fidelis can drive your DAC itself, bypassing Android's mixer. The probe briefly takes the DAC from Android, " +
-        "sends a few milliseconds of silence and gives it back. It does not play music yet.",
+    Text("Fidelis drives the DAC itself, bypassing Android's mixer, so the DAC gets the file's exact rate and samples. " +
+        "While it does, Android's volume does not apply: the volume keys move the DAC's own volume, which starts low. " +
+        "Other apps' sound goes to the phone speaker until Fidelis hands the DAC back (15 s after pausing).",
         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Switch(d.enabled, { on ->
+            if (!on) { svc.setDirectEnabled(false); return@Switch }
+            if (busy) return@Switch
+            busy = true
+            scope.launch {
+                val why = withContext(Dispatchers.IO) { runCatching { usb.prepare() }.getOrElse { it.message } }
+                busy = false
+                if (why == null) { svc.setDirectEnabled(true); result = null } else result = why
+            }
+        }, enabled = !busy)
+        Text(when {
+            !d.enabled -> "Off: Android's audio path"
+            d.held -> "On: Fidelis is driving ${d.device ?: "the DAC"}"
+            else -> "On: used when a track starts"
+        }, color = if (d.enabled) Color(0xFF4CAF50) else MaterialTheme.colorScheme.onSurface)
+    }
+    if (d.enabled) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            var menu by remember { mutableStateOf(false) }
+            Text("Buffer")
+            Box {
+                OutlinedButton(onClick = { menu = true }) { Text("${d.bufferMs} ms") }
+                DropdownMenu(menu, { menu = false }) {
+                    DirectUsbPrefs.BUFFERS.forEach { ms -> DropdownMenuItem(text = { Text("$ms ms" + if (ms == 200) " (default)" else "") }, onClick = { menu = false; svc.setDirectBuffer(ms) }) }
+                }
+            }
+        }
+        if (d.held && d.volumeDb != null) {
+            Text("DAC hardware volume: %.0f dB".format(Locale.ROOT, d.volumeDb), style = MaterialTheme.typography.bodyMedium)
+            var v by remember(d.volumeDb) { mutableStateOf(d.volumeDb.toFloat()) }
+            Slider(v, { v = it }, valueRange = d.floorDb.toFloat()..d.ceilingDb.toFloat(), onValueChangeFinished = { svc.setDirectVolume(v.toDouble()) })
+            Text("The DAC's own attenuation (read back from the DAC). Samples are not touched.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        } else {
+            Text("Starting DAC volume (first use): %.0f dB".format(Locale.ROOT, d.initialDb), style = MaterialTheme.typography.bodyMedium)
+            var v by remember(d.initialDb) { mutableStateOf(d.initialDb) }
+            Slider(v, { v = it }, valueRange = -60f..0f, onValueChangeFinished = { svc.setDirectInitialDb(Math.round(v).toFloat()) })
+        }
+        d.stats?.let { st ->
+            Text("Stream: ${st.stateName} · ${st.urbsCompleted} URBs · ${st.underruns} underruns · ${st.urbErrors + st.packetErrors} errors · " +
+                "buffer ${st.ringFrames * 1000 / maxOf(1, ui.plan?.trackFormat?.sampleRate ?: 1)} ms · ${st.priorityName}",
+                style = MaterialTheme.typography.bodySmall)
+        }
+        d.lastFailure?.let { Text("Last direct USB failure: $it (played through the mixer instead)", style = MaterialTheme.typography.bodySmall, color = Color(0xFFFFB300)) }
+    }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Checkbox(redact, { redact = it })
         Text("Hide serial number and USB path", style = MaterialTheme.typography.bodySmall)
@@ -157,7 +206,7 @@ private fun DirectUsbSection() {
     if (busy) Text("Working… (Android may ask for USB permission)", style = MaterialTheme.typography.bodySmall)
     result?.let {
         val head = it.lineSequence().firstOrNull { l -> l.startsWith("Direct USB probe:") } ?: it.lineSequence().first()
-        Text("$head · copied to the clipboard", style = MaterialTheme.typography.bodySmall,
+        Text(if (it.startsWith("Fidelis USB DAC report")) "$head · copied to the clipboard" else head, style = MaterialTheme.typography.bodySmall,
             color = if ("FAILED" in head) Color(0xFFFFB300) else if ("PASSED" in head) Color(0xFF4CAF50) else MaterialTheme.colorScheme.onSurface)
     }
 }
