@@ -75,10 +75,16 @@ data class DspSettings(
     val loudnessDb: Double? = null,
     /** Normalisation the user asked for. Applied only while processing is on; bit-perfect paths bypass it. */
     val normalize: NormalizeMode = NormalizeMode.OFF,
+    /** TPDF (flat) or noise-shaped dither (first-order error feedback: noise moved toward high frequencies). */
+    val ditherKind: DitherKind = DitherKind.TPDF,
+    /** Optional true-peak limiter at -1 dBTP (after EQ and loudness). */
+    val limiter: Boolean = false,
 ) {
     val active: Boolean get() = enabled && (preset?.filters?.any { it.enabled } == true || (preset?.preampDb ?: 0.0) != 0.0 || outputRate != null ||
         channelMap != ChannelMap.NONE || bassMonoHz != null || speed != 1.0 || (loudnessDb ?: 0.0) != 0.0)
 }
+
+enum class DitherKind(val label: String) { TPDF("TPDF (flat)"), SHAPED("noise-shaped") }
 
 enum class NormalizeMode(val label: String) { OFF("off"), TRACK("track"), ALBUM("album") }
 

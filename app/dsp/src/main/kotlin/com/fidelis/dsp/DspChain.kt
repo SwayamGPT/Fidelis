@@ -36,6 +36,8 @@ class DspChain(
     private val scaleIn = 1.0 / (1L shl (sourceBits - 1))
     private var work = Array(channels) { DoubleArray(0) }
     private var resampled = Array(channels) { DoubleArray(0) }
+    private val limiter = if (settings.limiter) TruePeakLimiter(outRate, channels) else null
+    private val shapeErr = DoubleArray(channels)
     private var rng = 0x2545F4914F6CDD1DL
     var clipped = 0L; private set
     private var peak = 0.0
@@ -50,6 +52,8 @@ class DspChain(
         if (skipped > 0) append(" ($skipped above Nyquist skipped)")
         if (resampler != null) append(", resampled ${inRate} → ${outRate} Hz (${resampler.quality.label}, ${resampler.tapsPerPhase} taps/phase)")
         if (headroom != 1.0) append(", ${"%.1f".format(java.util.Locale.ROOT, settings.headroomDb)} dB headroom")
+        if (settings.limiter) append(", true-peak limiter at -1 dBTP")
+        if (settings.dither && settings.ditherKind == DitherKind.SHAPED) append(", noise-shaped dither")
     }
 
     /**
@@ -83,24 +87,30 @@ class DspChain(
                 l[i] = hiL + mono; r[i] = hiR + mono
             }
         }
-        val r = resampler ?: return count
+        val r = resampler ?: return count.also { limiter?.process(work, it) }
         val need = r.maxOutput(count)
         if (resampled[0].size < need) resampled = Array(channels) { DoubleArray(need) }
-        return r.process(work, count, resampled)
+        return r.process(work, count, resampled).also { limiter?.process(resampled, it) }
     }
 
     /** The frames produced by the last [process] call. */
     fun output(): Array<DoubleArray> = if (resampler != null) resampled else work
 
     /** Converts frame [i] channel [c] of [output] to an integer of [bits] (dithered, clipped and counted). */
-    fun toInt(x: Double, bits: Int): Int {
+    fun toInt(x: Double, bits: Int, channel: Int = 0): Int {
         val full = (1L shl (bits - 1)).toDouble()
         var v = x * full
+        val shaped = settings.dither && bits < 32 && settings.ditherKind == DitherKind.SHAPED
+        // Noise shaping: subtract the previous quantisation error (first order, H(z) = 1 - z^-1).
+        if (shaped) v -= shapeErr[channel]
+        val wanted = v
         if (settings.dither && bits < 32) v += tpdf()
         val a = kotlin.math.abs(x); if (a > peak) peak = a
         val max = full - 1
         if (v > max) { clipped++; v = max } else if (v < -full) { clipped++; v = -full }
-        return v.roundToLong().toInt()
+        val q = v.roundToLong()
+        if (shaped) shapeErr[channel] = (q - wanted).coerceIn(-4.0, 4.0)
+        return q.toInt()
     }
 
     fun toFloat(x: Double): Float {
@@ -118,5 +128,5 @@ class DspChain(
 
     fun report() = DspReport(description, clipped, if (peak == 0.0) Double.NEGATIVE_INFINITY else 20 * kotlin.math.log10(peak))
 
-    fun reset() { filters.forEach { it.reset() }; resampler?.reset(); bassLp?.forEach { it.reset() }; bassHp?.forEach { it.reset() } }
+    fun reset() { filters.forEach { it.reset() }; resampler?.reset(); bassLp?.forEach { it.reset() }; bassHp?.forEach { it.reset() }; limiter?.reset(); shapeErr.fill(0.0) }
 }

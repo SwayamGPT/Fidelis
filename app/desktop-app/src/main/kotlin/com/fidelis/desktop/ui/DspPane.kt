@@ -112,7 +112,9 @@ fun DspPane(app: DesktopApp, ui: PlayerUi, modifier: Modifier) {
                     OUTPUT_RATES.forEach { r -> DropdownMenuItem(text = { Text(rateLabel(r)) }, onClick = { menu = false; set(s.copy(outputRate = r)) }) }
                 }
             }
-            Checkbox(s.dither, { set(s.copy(dither = it)) }); Text("TPDF dither")
+            Checkbox(s.dither, { set(s.copy(dither = it)) }); Text("Dither")
+            Checkbox(s.ditherKind == com.fidelis.dsp.DitherKind.SHAPED, { set(s.copy(ditherKind = if (it) com.fidelis.dsp.DitherKind.SHAPED else com.fidelis.dsp.DitherKind.TPDF)) }); Text("noise-shaped")
+            Checkbox(s.limiter, { set(s.copy(limiter = it)) }); Text("True-peak limiter (-1 dBTP)")
         }
         player?.let { p ->
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {

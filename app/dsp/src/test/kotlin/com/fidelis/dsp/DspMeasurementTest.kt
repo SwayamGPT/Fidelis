@@ -154,4 +154,64 @@ class DspMeasurementTest {
         val produced = fast.process(arrayOf(IntArray(48000)), 0, 48000)
         assertEquals(38400.0, produced.toDouble(), 2.0); assertEquals(1.25, fast.timeScale)
     }
+
+    /** Spectrum of the quantisation error (power in a band), for the dither comparison. */
+    private fun errorBandPower(kind: DitherKind, loHz: Double, hiHz: Double): Pair<Double, Double> {
+        val chain = DspChain(DspSettings(enabled = true, preset = EqPreset("x", 0.0), headroomDb = 0.0, ditherKind = kind), 48000, 1, 24)
+        val n = 1 shl 16
+        val re = DoubleArray(n); val im = DoubleArray(n)
+        var mean = 0.0
+        for (i in 0 until n) {
+            val sig = 0.25 * sin(2 * PI * 997 * i / 48000)
+            val e = chain.toInt(sig, 16) - sig * 32768
+            re[i] = e; mean += e
+        }
+        // Plain DFT bins over the band (power, averaged).
+        var p = 0.0; var k = 0
+        var bin = (loHz * n / 48000).toInt()
+        val step = 37
+        while (bin < hiHz * n / 48000) {
+            var a = 0.0; var b = 0.0
+            for (i in 0 until n) { a += re[i] * cos(2 * PI * bin * i / n); b -= re[i] * sin(2 * PI * bin * i / n) }
+            p += (a * a + b * b) / n; k++; bin += step
+        }
+        return p / k to mean / n
+    }
+
+    @Test fun shapedDitherMovesNoiseUpAndStaysUnbiased() {
+        val (lowFlat, meanFlat) = errorBandPower(DitherKind.TPDF, 100.0, 4000.0)
+        val (lowShaped, meanShaped) = errorBandPower(DitherKind.SHAPED, 100.0, 4000.0)
+        val (highFlat, _) = errorBandPower(DitherKind.TPDF, 15000.0, 23000.0)
+        val (highShaped, _) = errorBandPower(DitherKind.SHAPED, 15000.0, 23000.0)
+        assertTrue(lowShaped < lowFlat / 4, "shaped noise below 4 kHz: $lowShaped vs flat $lowFlat")
+        assertTrue(highShaped > highFlat, "shaped noise above 15 kHz: $highShaped vs flat $highFlat")
+        assertTrue(abs(meanFlat) < 0.02 && abs(meanShaped) < 0.02, "means $meanFlat $meanShaped")
+    }
+
+    @Test fun limiterKeepsTruePeakUnderTheCeilingAndIsTransparentBelowIt() {
+        fun run(limit: Boolean, amp: Double): Pair<LoudnessResult, DoubleArray> {
+            val eq = EqPreset("boost", 0.0, listOf(EqFilter(FilterType.PEAKING, 3000.0, 6.0, 1.0)))
+            val chain = DspChain(DspSettings(enabled = true, preset = eq, headroomDb = 0.0, limiter = limit), 48000, 2, 24)
+            val meter = Loudness(48000, 2)
+            val out = ArrayList<Double>()
+            val block = 1000
+            var t = 0
+            repeat(48) {
+                val s = Array(2) { c -> IntArray(block) { i -> (amp * 8388607 * sin(2 * PI * (2990.0 + 13 * c) * (t + i) / 48000 + PI / 5)).toInt() } }
+                val n = chain.process(s, 0, block)
+                val o = chain.output()
+                meter.add(arrayOf(o[0].copyOf(n), o[1].copyOf(n)), n)
+                for (i in 0 until n) out += o[0][i]
+                t += block
+            }
+            return meter.result() to out.toDoubleArray()
+        }
+        val (hot, _) = run(true, 0.9)
+        assertTrue(hot.truePeakDb <= -1.0, "limited true peak ${hot.truePeakDb} dBTP")
+        val (unlimited, _) = run(false, 0.9)
+        assertTrue(unlimited.truePeakDb > 0, "without the limiter the boost overs: ${unlimited.truePeakDb}")
+        // Quiet signal: the limiter changes nothing.
+        val (_, a) = run(true, 0.05); val (_, b) = run(false, 0.05)
+        for (i in a.indices) assertEquals(b[i], a[i], 0.0)
+    }
 }

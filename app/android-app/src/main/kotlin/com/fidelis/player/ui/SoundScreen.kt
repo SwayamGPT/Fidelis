@@ -307,6 +307,8 @@ private fun DspStagesSection(svc: PlayerService, s: com.fidelis.dsp.DspSettings)
     choice("Resampling quality", s.quality, com.fidelis.dsp.ResampleQuality.entries.toList(), { "${it.label} (${it.stopbandDb.toInt()} dB)" }) { svc.setDsp(s.copy(quality = it)) }
     choice("Channels", s.channelMap, com.fidelis.dsp.ChannelMap.entries.toList(), { it.label }) { svc.setDsp(s.copy(channelMap = it, enabled = s.enabled || it != com.fidelis.dsp.ChannelMap.NONE)) }
     choice("Bass mono below", s.bassMonoHz, listOf(null, 80.0, 120.0, 200.0), { it?.let { hz -> "${hz.toInt()} Hz" } ?: "off" }) { svc.setDsp(s.copy(bassMonoHz = it, enabled = s.enabled || it != null)) }
+    choice("Dither", s.ditherKind, com.fidelis.dsp.DitherKind.entries.toList(), { it.label }) { svc.setDsp(s.copy(ditherKind = it)) }
+    choice("True-peak limiter (-1 dBTP)", s.limiter, listOf(false, true), { if (it) "on" else "off" }) { svc.setDsp(s.copy(limiter = it)) }
     val ui by svc.ui.collectAsState()
     choice("Loudness normalisation", s.normalize, com.fidelis.dsp.NormalizeMode.entries.toList(), { it.label }) { svc.setDsp(s.copy(normalize = it)) }
     if (s.normalize != com.fidelis.dsp.NormalizeMode.OFF && !s.active)

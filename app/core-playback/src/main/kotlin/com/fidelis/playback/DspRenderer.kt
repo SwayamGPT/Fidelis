@@ -46,15 +46,15 @@ class DspRenderer(private val chain: DspChain, private val target: FormatSpec) :
                     out[p] = v.toByte(); out[p + 1] = (v shr 8).toByte(); out[p + 2] = (v shr 16).toByte(); out[p + 3] = (v shr 24).toByte()
                 }
                 PcmEncoding.PCM_32 -> {
-                    val v = chain.toInt(x, validBits) shl shift
+                    val v = chain.toInt(x, validBits, c) shl shift
                     out[p] = v.toByte(); out[p + 1] = (v shr 8).toByte(); out[p + 2] = (v shr 16).toByte(); out[p + 3] = (v shr 24).toByte()
                 }
                 PcmEncoding.PCM_24_PACKED -> {
-                    val v = chain.toInt(x, validBits) shl shift
+                    val v = chain.toInt(x, validBits, c) shl shift
                     out[p] = v.toByte(); out[p + 1] = (v shr 8).toByte(); out[p + 2] = (v shr 16).toByte()
                 }
                 PcmEncoding.PCM_16 -> {
-                    val v = chain.toInt(x, validBits) shl shift
+                    val v = chain.toInt(x, validBits, c) shl shift
                     out[p] = v.toByte(); out[p + 1] = (v shr 8).toByte()
                 }
                 PcmEncoding.PCM_8 -> error("unreachable")
