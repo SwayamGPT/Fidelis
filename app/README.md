@@ -46,6 +46,29 @@ On Windows the badge says `BIT-PERFECT · WASAPI exclusive` when the engine repo
 ```
 Releases attach `fidelis-player-windows-<version>.msi` (per-user install, engine DLL bundled).
 
+## Direct USB (experimental, phones without bit-perfect mode)
+
+Some phones (many OnePlus/OPPO/Realme) offer no Android bit-perfect USB mode, so audio goes
+through Android's mixer. Fidelis is building a transport that drives a USB DAC itself over usbfs,
+on the USB permission Android grants (no root). It is being built in gated stages, and this
+release has only the first three:
+
+- **P0 probe** (Sound → *Test direct USB*): opens the DAC, claims its interfaces, selects a
+  streaming alt setting, sets the rate and reads it back, then submits and reaps two isochronous
+  URBs of silence and one feedback URB. It always cleans up (pending URBs are discarded, alt 0 is
+  set, the interfaces are released) so Android gets the DAC back. Each stage reports its result,
+  errno and timing. URB completion only shows that the host controller finished the transfer.
+- **P1 capabilities**: a defensive UAC1/UAC2 descriptor parser (clock sources and selectors,
+  validity, high-bandwidth endpoints, feedback endpoints, feature units), a capability model, and
+  a chooser that never resamples or truncates.
+- **P2 report** (Sound → *Copy USB DAC report*): identity, descriptor fingerprint, capabilities,
+  the chooser's decisions, volume capability and the raw descriptors. *Hide serial number and USB
+  path* is on by default.
+
+Music streaming over direct USB (P3–P5) waits until the probe passes on real hardware. Native
+code is in `android-app/src/main/cpp`, and its host tests run with
+`cmake -S android-app/src/main/cpp/test -B build/usb && cmake --build build/usb && ctest --test-dir build/usb`.
+
 ## DSP / AutoEQ (Phase 8)
 - **Where:** the **Sound** tab on Windows, **Sound** on Android. Settings belong to the output device: a USB DAC by product name on Android, the WASAPI endpoint on Windows. Any device without settings plays bit-perfect.
 - **Presets:** import AutoEQ's `ParametricEQ.txt` (Equalizer APO syntax). Lines the parser does not understand are reported, not skipped silently. Each filter can be switched off, and the preamp can be adjusted. The pane warns when the filters' largest boost exceeds the preamp's cut.

@@ -1,5 +1,7 @@
 package com.fidelis.player.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -25,6 +27,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -34,9 +37,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.fidelis.dsp.EqPreset
 import com.fidelis.playback.SignalStage
+import com.fidelis.player.audio.usb.UsbDirect
 import com.fidelis.player.service.PlayerService
 import com.fidelis.player.service.PlayerUiState
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private val RATES = listOf<Int?>(null, 44_100, 48_000, 88_200, 96_000, 176_400, 192_000)
 private fun rateLabel(r: Int?) = r?.let { if (it % 1000 == 0) "${it / 1000} kHz" else "%.1f kHz".format(Locale.ROOT, it / 1000.0) } ?: "Source rate"
@@ -108,6 +115,50 @@ fun SoundScreen(svc: PlayerService, ui: PlayerUiState, onBack: () -> Unit) {
                 }
             }
         }
+        DirectUsbSection()
+    }
+}
+
+/**
+ * Direct USB (experimental, P0–P2): the USB DAC report and the usbfs probe. Nothing here streams
+ * music yet; the probe plays about 16 ms of silence and hands the DAC back to Android.
+ */
+@Composable
+private fun DirectUsbSection() {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val usb = remember { UsbDirect(ctx.applicationContext) }
+    var busy by remember { mutableStateOf(false) }
+    var result by remember { mutableStateOf<String?>(null) }
+    var redact by remember { mutableStateOf(true) }
+    fun copy(text: String) {
+        ctx.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Fidelis USB DAC report", text))
+    }
+    fun run(block: suspend () -> String) {
+        if (busy) return
+        busy = true
+        scope.launch {
+            val text = runCatching { withContext(Dispatchers.IO) { block() } }.getOrElse { "Failed: ${it.javaClass.simpleName}: ${it.message}" }
+            result = text; copy(text); busy = false
+        }
+    }
+    Text("Direct USB (experimental)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+    Text("Checks whether Fidelis can drive your DAC itself, bypassing Android's mixer. The probe briefly takes the DAC from Android, " +
+        "sends a few milliseconds of silence and gives it back. It does not play music yet.",
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Checkbox(redact, { redact = it })
+        Text("Hide serial number and USB path", style = MaterialTheme.typography.bodySmall)
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton(onClick = { run { usb.report(redact) } }, enabled = !busy) { Text("Copy USB DAC report") }
+        OutlinedButton(onClick = { run { usb.probe(redact) } }, enabled = !busy) { Text("Test direct USB") }
+    }
+    if (busy) Text("Working… (Android may ask for USB permission)", style = MaterialTheme.typography.bodySmall)
+    result?.let {
+        val head = it.lineSequence().firstOrNull { l -> l.startsWith("Direct USB probe:") } ?: it.lineSequence().first()
+        Text("$head · copied to the clipboard", style = MaterialTheme.typography.bodySmall,
+            color = if ("FAILED" in head) Color(0xFFFFB300) else if ("PASSED" in head) Color(0xFF4CAF50) else MaterialTheme.colorScheme.onSurface)
     }
 }
 

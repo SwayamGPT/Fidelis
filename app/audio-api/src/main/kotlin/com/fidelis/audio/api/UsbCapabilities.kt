@@ -1,0 +1,195 @@
+package com.fidelis.audio.api
+
+import java.security.MessageDigest
+
+/** Live answers from the device (UAC2 control requests); supplied by the platform, faked in tests. */
+interface UsbClockQuery {
+    /** GET_CUR on a clock selector: the 1-based input pin in use. */
+    fun selectorInput(selectorId: Int): Int? = null
+    /** GET RANGE on a clock source's sampling-frequency control. */
+    fun ranges(clockId: Int): List<IntRange>? = null
+    /** GET_CUR on a clock source's validity control (null = not readable). */
+    fun valid(clockId: Int): Boolean? = null
+}
+
+/**
+ * One real combination a DAC offers: an alternate setting with its endpoint, sample format, the
+ * rates its clock supports and how the stream is clocked. Rates are ranges (a discrete rate is
+ * n..n). [unsupported] explains why Fidelis will not use it.
+ */
+data class UsbAudioCapability(
+    val interfaceNumber: Int,
+    val alternate: Int,
+    val uacVersion: Int,
+    val endpointAddress: Int,
+    val endpointMaxBytes: Int,
+    val endpointInterval: Int,
+    val syncType: SyncType,
+    val feedbackEndpoint: Int?,
+    val feedbackMaxBytes: Int?,
+    val feedbackInterval: Int?,
+    val subslotBytes: Int,
+    val bitResolution: Int,
+    val channels: Int,
+    val rates: List<IntRange>,
+    val terminalId: Int?,
+    /** Clock entities from the terminal to the source in use (selectors, multipliers, source). */
+    val clockPath: List<Int>,
+    val clockSourceId: Int?,
+    val unsupported: String? = null,
+) {
+    fun supports(rate: Int) = rates.any { rate in it }
+    /** The Android/Fidelis container encoding for this subslot (samples MSB-aligned, little-endian). */
+    val encoding: PcmEncoding? get() = when (subslotBytes) { 2 -> PcmEncoding.PCM_16; 3 -> PcmEncoding.PCM_24_PACKED; 4 -> PcmEncoding.PCM_32; else -> null }
+    val frameBytes get() = subslotBytes * channels
+    val label get() = "alt $alternate · $bitResolution-bit in ${subslotBytes * 8} · ${channels}ch · ${syncType.name.lowercase()}"
+}
+
+object UsbCapabilities {
+    /** Every alternate setting as a capability; unusable ones carry the reason. */
+    fun discover(d: UsbAudioDescription, clock: UsbClockQuery? = null): List<UsbAudioCapability> = d.altSettings.mapNotNull { a ->
+        val ep = a.dataEndpoint ?: return@mapNotNull null
+        val fb = a.feedbackEndpoint
+        val terminal = d.terminals.firstOrNull { it.id == a.terminalLink }
+        var reason: String? = null
+        // Clock: follow the terminal's clock through selectors and multipliers to a source.
+        val path = mutableListOf<Int>()
+        var sourceId: Int? = null
+        if (a.uacVersion == 2) {
+            var id = terminal?.clockId
+            var guard = 0
+            while (id != null && guard++ < 8) {
+                path += id
+                val src = d.clockSources.firstOrNull { it.id == id }
+                if (src != null) { sourceId = src.id; break }
+                val sel = d.clockSelectors.firstOrNull { it.id == id }
+                val mul = d.clockMultipliers.firstOrNull { it.id == id }
+                id = when {
+                    sel != null -> sel.inputs.getOrNull(((clock?.selectorInput(sel.id) ?: 1) - 1).coerceAtLeast(0))
+                    mul != null -> mul.source
+                    else -> null
+                }
+            }
+            if (sourceId == null) reason = "no clock source found for terminal ${a.terminalLink}"
+            else if (clock?.valid(sourceId) == false) reason = "clock $sourceId reports it is not valid"
+        }
+        val rates: List<IntRange> = when {
+            a.uacVersion == 1 -> a.uac1Rates.map { it..it } + listOfNotNull(a.uac1RateRange)
+            sourceId != null -> clock?.ranges(sourceId).orEmpty()
+            else -> emptyList()
+        }
+        reason = reason ?: when {
+            !a.pcm -> "not PCM"
+            a.formatType != null && a.formatType != 1 -> "format type ${a.formatType} (only Type I PCM)"
+            a.subslotBytes == null || a.bitResolution == null || a.channels == null -> "incomplete format descriptor"
+            a.subslotBytes !in 2..4 -> "unsupported subslot ${a.subslotBytes} bytes"
+            a.bitResolution!! > a.subslotBytes!! * 8 -> "bit resolution ${a.bitResolution} exceeds subslot"
+            ep.syncType == SyncType.ASYNC && fb == null -> "asynchronous endpoint without a feedback endpoint"
+            rates.isEmpty() -> "sample rates unknown"
+            else -> null
+        }
+        UsbAudioCapability(a.interfaceNumber, a.alternate, a.uacVersion, ep.address, ep.maxBytes, ep.interval, ep.syncType,
+            fb?.address, fb?.maxBytes, fb?.interval, a.subslotBytes ?: 0, a.bitResolution ?: 0, a.channels ?: 0, rates,
+            terminal?.id, path, sourceId, reason)
+    }
+}
+
+/** What the chooser picked, and why: always explainable in diagnostics. */
+data class UsbChoice(
+    val capability: UsbAudioCapability?,
+    /** The source's valid bits, carried MSB-aligned in the subslot (zero padding below). */
+    val validBits: Int,
+    val zeroPadded: Boolean,
+    val explanation: List<String>,
+) {
+    val ok get() = capability != null
+}
+
+object UsbFormatChooser {
+    /**
+     * Picks the alt setting for a source: exact bit resolution first, else the smallest wider one
+     * (lossless zero padding). Never a different rate or channel count, and never fewer bits.
+     */
+    fun choose(caps: List<UsbAudioCapability>, rate: Int, bits: Int, channels: Int): UsbChoice {
+        val why = mutableListOf<String>()
+        caps.filter { it.unsupported != null }.forEach { why += "${it.label}: skipped (${it.unsupported})" }
+        val usable = caps.filter { it.unsupported == null && it.encoding != null }
+        val ch = usable.filter { it.channels == channels }
+        if (ch.isEmpty()) return UsbChoice(null, bits, false, why + "no setting with $channels channels")
+        val rt = ch.filter { it.supports(rate) }
+        if (rt.isEmpty()) return UsbChoice(null, bits, false, why + "the DAC does not offer $rate Hz (Fidelis never resamples on this path)")
+        val wide = rt.filter { it.bitResolution >= bits }
+        if (wide.isEmpty()) return UsbChoice(null, bits, false, why + "no setting carries $bits bits without truncation")
+        val pick = wide.minWith(compareBy<UsbAudioCapability> { it.bitResolution != bits }.thenBy { it.bitResolution }.thenBy { it.subslotBytes }.thenBy { it.alternate })
+        val padded = pick.bitResolution > bits || pick.subslotBytes * 8 > bits
+        why += "chose ${pick.label} for $bits-bit / $rate Hz" + if (padded) " ($bits valid bits, MSB-aligned, zero padding)" else " (exact)"
+        return UsbChoice(pick, bits, padded, why)
+    }
+}
+
+/**
+ * Isochronous scheduling arithmetic, mirrored by the native engine: frames per packet from the
+ * service interval with a fractional accumulator (synchronous/adaptive), and feedback decoding
+ * (asynchronous). Kept here so it is unit-tested on the JVM.
+ */
+class IsoSchedule(val rate: Int, val serviceIntervalUs: Int) {
+    private val num = rate.toLong() * serviceIntervalUs   // frames per packet = num / 1e6
+    private var acc = 0L
+    /** Frames for the next packet (nominal clock). */
+    fun nextFrames(): Int { acc += num; val n = acc / 1_000_000; acc -= n * 1_000_000; return n.toInt() }
+    val packetsPerSecond get() = 1_000_000 / serviceIntervalUs
+    /** Packets in one URB of about [targetUs] microseconds (at least 1). */
+    fun packetsPerUrb(targetUs: Int = 8000) = (targetUs / serviceIntervalUs).coerceAtLeast(1)
+}
+
+object UsbFeedback {
+    /**
+     * Decodes an explicit-feedback value into frames per *data* service interval.
+     * Full speed: 3 bytes, 10.14 frames per 1 ms frame. High speed: 4 bytes, 16.16 frames per
+     * 125 µs microframe. The format comes from the bus speed (and a profile quirk only), never
+     * from guessing at the number. Returns null when the value is malformed or implausible
+     * (outside ±2 % of [rate]).
+     */
+    fun decode(bytes: ByteArray, len: Int, highSpeed: Boolean, rate: Int, dataServiceUs: Int, quirk1616AtFullSpeed: Boolean = false): Double? {
+        val perUnit: Double = when {
+            highSpeed -> { if (len < 4) return null; UsbAudioDescriptors.le32(bytes, 0).toLong().and(0xFFFFFFFFL) / 65536.0 }
+            quirk1616AtFullSpeed -> { if (len < 4) return null; UsbAudioDescriptors.le32(bytes, 0).toLong().and(0xFFFFFFFFL) / 65536.0 }
+            else -> { if (len < 3) return null; ((bytes[0].toInt() and 0xFF) or ((bytes[1].toInt() and 0xFF) shl 8) or ((bytes[2].toInt() and 0xFF) shl 16)) / 16384.0 }
+        }
+        val unitUs = if (highSpeed) 125.0 else 1000.0
+        val framesPerInterval = perUnit * (dataServiceUs / unitUs)
+        val nominal = rate * dataServiceUs / 1_000_000.0
+        return framesPerInterval.takeIf { nominal > 0 && kotlin.math.abs(it - nominal) <= nominal * 0.02 }
+    }
+}
+
+/**
+ * Known per-DAC quirks, applied only when the descriptor fingerprint matches (VID/PID alone is
+ * never trusted: firmware revisions change descriptors).
+ */
+data class DacProfile(
+    val schemaVersion: Int,
+    val vendorId: Int,
+    val productId: Int,
+    val bcdDevice: Int?,
+    /** SHA-256 (hex) of the raw descriptors this profile was validated against. */
+    val fingerprint: String,
+    val name: String,
+    val feedback1616AtFullSpeed: Boolean = false,
+    val forceAlternate: Int? = null,
+    val volumeOffsetDb: Double? = null,
+    val notes: String = "",
+    /** Direct USB confirmed working on real hardware (eligible for default-on). */
+    val confirmed: Boolean = false,
+) {
+    companion object {
+        const val SCHEMA = 1
+        fun fingerprint(raw: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(raw).joinToString("") { "%02x".format(it) }
+        /** Profiles bundled with the app (none confirmed yet). */
+        val BUILT_IN: List<DacProfile> = emptyList()
+        fun match(profiles: List<DacProfile>, vid: Int, pid: Int, raw: ByteArray): DacProfile? {
+            val fp = fingerprint(raw)
+            return profiles.firstOrNull { it.schemaVersion <= SCHEMA && it.vendorId == vid && it.productId == pid && it.fingerprint == fp }
+        }
+    }
+}

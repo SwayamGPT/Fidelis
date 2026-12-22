@@ -6,6 +6,7 @@ local.properties
 .idea/
 .kotlin/
 captures/
+.cxx/
 # Built artifacts handed to the user
 dist/
 # Phase 0 capture folders pulled from devices

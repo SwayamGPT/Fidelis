@@ -71,7 +71,7 @@ jobs:
         run: |
           sudo apt-get update -q && sudo apt-get install -y -q flac > /dev/null
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "$ANDROID_PLATFORM" "build-tools;$ANDROID_BUILD_TOOLS" > /dev/null
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "$ANDROID_PLATFORM" "build-tools;$ANDROID_BUILD_TOOLS" "ndk;27.2.12479018" "cmake;3.22.1" > /dev/null
 
       - name: Fetch the Spotify App Remote SDK (SHA-256 pinned)
         run: android-app/fetch-spotify-sdk.sh
@@ -79,6 +79,12 @@ jobs:
       - name: Build the native audio engine (desktop tests use its simulated device)
         working-directory: windows/fidelis-audio
         run: cargo build --release
+
+      - name: Native direct-USB tests (host build)
+        run: |
+          cmake -S android-app/src/main/cpp/test -B build/usb-native-tests
+          cmake --build build/usb-native-tests
+          ctest --test-dir build/usb-native-tests --output-on-failure
 
       - name: Unit tests, lint, debug APK
         run: >-
@@ -315,7 +321,7 @@ jobs:
         run: |
           android-app/fetch-spotify-sdk.sh
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "$ANDROID_PLATFORM" "build-tools;$ANDROID_BUILD_TOOLS" > /dev/null
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "$ANDROID_PLATFORM" "build-tools;$ANDROID_BUILD_TOOLS" "ndk;27.2.12479018" "cmake;3.22.1" > /dev/null
 
       - name: Restore signing keystore
         id: signing

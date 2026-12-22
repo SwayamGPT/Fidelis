@@ -51,6 +51,11 @@ android {
 
     buildFeatures { compose = true; buildConfig = true }
 
+    // Direct USB transport (native usbfs code, src/main/cpp).
+    ndkVersion = "27.2.12479018"
+    externalNativeBuild { cmake { path = file("src/main/cpp/CMakeLists.txt"); version = "3.22.1" } }
+    defaultConfig { ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") } }
+
     // Spotify App Remote (not on Maven Central): compiled in only when ./fetch-spotify-sdk.sh has
     // downloaded the AAR (CI does). Without it Spotify is controlled through Connect.
     if (appRemoteAar.exists()) sourceSets.getByName("main").java.srcDir("src/appremote/kotlin")
