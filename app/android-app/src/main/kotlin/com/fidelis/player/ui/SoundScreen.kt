@@ -118,6 +118,7 @@ fun SoundScreen(svc: PlayerService, ui: PlayerUiState, onBack: () -> Unit) {
             }
         }
         DspStagesSection(svc, s)
+        CertifySection(svc)
         ExclusiveSection(svc)
         PlaybackReportSection(svc)
         DirectUsbSection(svc, ui)
@@ -312,4 +313,28 @@ private fun DspStagesSection(svc: PlayerService, s: com.fidelis.dsp.DspSettings)
         Text("Normalisation applies only while processing is on; bit-perfect playback is never changed.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     choice("Crossfade", ui.crossfadeMs.takeIf { it > 0 } ?: svc.crossfadeMs(), listOf(0, 2000, 4000, 6000, 10000), { if (it == 0) "off (gapless)" else "${it / 1000} s" }) { svc.setCrossfade(it) }
     choice("Speed (tempo and pitch)", s.speed, listOf(0.9, 0.95, 1.0, 1.05, 1.1), { if (it == 1.0) "normal" else "×$it" }) { svc.setDsp(s.copy(speed = it, enabled = s.enabled || it != 1.0)) }
+}
+
+/** "Certify this device": the guided run's progress and the profile draft to send. */
+@Composable
+fun CertifySection(svc: PlayerService) {
+    var open by remember { mutableStateOf(false) }
+    var yaml by remember { mutableStateOf<String?>(null) }
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    TextButton(onClick = { open = !open; yaml = svc.certificationYaml() }) { Text(if (open) "Hide certification" else "Certify this device") }
+    if (!open) return
+    val done = svc.certification.entries().associateBy { it.capability }
+    Text("Play through Direct USB to gather evidence. Descriptors only make a capability \"supported\"; playing it makes it \"verified\".",
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    for ((cap, step) in com.fidelis.audio.api.pipeline.HardwareProfile.GUIDE) {
+        val e = done[cap]
+        val mark = when (e?.state) { com.fidelis.audio.api.pipeline.EvidenceState.VERIFIED -> "✓"; com.fidelis.audio.api.pipeline.EvidenceState.FAILED -> "✗"; else -> "○" }
+        Text("$mark $step", style = MaterialTheme.typography.bodySmall)
+    }
+    Text("Verified playing time: ${svc.certification.verifiedMinutes} min", style = MaterialTheme.typography.labelSmall)
+    val y = yaml
+    if (y == null) Text("Attach the DAC (and turn Direct USB on) to make a profile.", style = MaterialTheme.typography.bodySmall)
+    else Row {
+        TextButton(onClick = { yaml = svc.certificationYaml(); clipboard.setText(androidx.compose.ui.text.AnnotatedString(yaml ?: y)) }) { Text("Copy profile (YAML)") }
+    }
 }

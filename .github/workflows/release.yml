@@ -101,6 +101,28 @@ jobs:
             echo "- ⚠ Spotify Client ID: **not set**. Add SPOTIFY_CLIENT_ID under Settings → Secrets and variables → Actions → Variables; the apps will ask for it." >> "$GITHUB_STEP_SUMMARY"
           fi
 
+      - name: Release certification checklist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          # docs/release-checklist.md: CI gates from the latest runs on this commit; hardware from docs/hardware.
+          status() { gh run list -R "$REPO" --commit "$GITHUB_SHA" --workflow "$1" --json conclusion -q '.[0].conclusion' 2>/dev/null || echo "none"; }
+          mark() { case "$1" in success) echo "✅";; "") echo "⏳ not run";; *) echo "❌ $1";; esac; }
+          app=$(status app.yml); android=$(status android.yml); win=$(status windows.yml); audio=$(status audio-tests.yml)
+          profiles=$(ls docs/hardware/*.yaml 2>/dev/null | wc -l)
+          {
+            echo "### Release certification checklist"
+            echo "| Gate | Result |"; echo "|---|---|"
+            echo "| Unit and integration tests; Android builds (both ABIs) | App $(mark "$app") · Android $(mark "$android") |"
+            echo "| Windows release build | $(mark "$win") |"
+            echo "| Audio suite: no RT allocation, sanitizers, drift/underruns, negotiation, claims vs evidence, measurements | $(mark "$audio") |"
+            echo "| Hardware results documented | $profiles profile(s) in docs/hardware; check docs/hardware-matrix.md is current |"
+            if ./scripts/licence-audit.sh > /dev/null; then echo "| Licence audit | ✅ |"; else echo "| Licence audit | ❌ |"; fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$audio" != "success" ] && [ "$audio" != "" ]; then echo "::warning::Audio tests did not pass on this commit ($audio)."; fi
+          ./scripts/licence-audit.sh
+
       - name: Tag main
         env:
           GH_TOKEN: ${{ github.token }}

@@ -108,6 +108,9 @@ data class PlaybackReport(
                 backend == OutputBackend.ANDROID_MIXER || backend == OutputBackend.WASAPI_SHARED ->
                     Assessment(EvidenceState.UNSUPPORTED, reached, "Bit-perfect into the system mixer, which may resample, mix and apply volume", notProven)
                 backend == OutputBackend.CAST -> Assessment(EvidenceState.VERIFIED, reached, "Original file delivered", notProven + "the renderer's decoding and output")
+                // Direct USB before transfer completion is confirmed: say how far, and what is still open.
+                backend == OutputBackend.DIRECT_USB -> Assessment(EvidenceState.VERIFIED, reached, "Bit-perfect PCM path verified to ${reached!!.label}",
+                    notProven + "USB transfer completion (4b), not confirmed yet" + "DAC reception (4c)")
                 else -> Assessment(EvidenceState.VERIFIED, reached, "Bit-perfect PCM path verified to ${reached!!.label}", notProven)
             }
         }

@@ -102,6 +102,10 @@ class DirectUsbOutput(
 
     // ---- planning (no side effects: the engine also asks to predict the next track) -----------
     private fun audioDevice(): UsbDevice? = um.deviceList.values.firstOrNull { DirectUsbSession.isAudio(it) }
+    /** What "Certify this device" needs about the attached DAC: identity and descriptor capabilities. */
+    data class CertInfo(val vid: Int, val pid: Int, val product: String?, val manufacturer: String?, val fingerprint: String?, val caps: List<UsbAudioCapability>)
+    fun certInfo(): CertInfo? = audioDevice()?.let { d -> CertInfo(d.vendorId, d.productId, d.productName, d.manufacturerName, fingerprint(d), capabilities(d).orEmpty()) }
+
     /** The product name of an attached USB audio device, if any (for the "turn on Direct USB" hint). */
     fun attachedDacName(): String? = audioDevice()?.let { it.productName ?: "USB DAC" }
 

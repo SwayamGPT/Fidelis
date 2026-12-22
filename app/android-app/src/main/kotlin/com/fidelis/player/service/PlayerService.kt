@@ -336,6 +336,18 @@ class PlayerService : Service() {
         }
     }.getOrNull()
 
+    /** Evidence for "Certify this device", gathered while playing through Direct USB. */
+    val certification = com.fidelis.audio.api.pipeline.CertificationLog()
+
+    /** A docs/hardware/<identity>.yaml draft for the attached DAC, or null without one. */
+    fun certificationYaml(): String? {
+        val i = direct.certInfo() ?: return null
+        val app = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull() ?: "?"
+        return com.fidelis.audio.api.pipeline.HardwareProfile.draft(i.vid, i.pid, null, i.product, i.manufacturer, i.fingerprint, i.caps,
+            certification.entries(), "Android ${android.os.Build.VERSION.RELEASE} (${android.os.Build.MODEL})", "Fidelis $app",
+            java.time.LocalDate.now().toString())
+    }
+
     fun crossfadeMs(): Int = getSharedPreferences("playback", MODE_PRIVATE).getInt("crossfade_ms", 0)
     fun setCrossfade(ms: Int) {
         getSharedPreferences("playback", MODE_PRIVATE).edit().putInt("crossfade_ms", ms).apply()
@@ -454,6 +466,13 @@ class PlayerService : Service() {
             adaptBuffer(direct.stats())
             val status = direct.status(plan) ?: verifier.assess(plan)
             val report = engine.report(1000)
+            report?.let { r ->
+                certification.observe(r)
+                val g = r.grant
+                if (g?.backend == com.fidelis.audio.api.pipeline.OutputBackend.DIRECT_USB)
+                    g.capabilities["hardware volume"]?.let { st -> certification.record("hardware volume", st,
+                        if (st == com.fidelis.audio.api.pipeline.EvidenceState.VERIFIED) "set per channel and read back from the DAC" else "not usable: software volume used") }
+            }
             val hint = direct.attachedDacName()?.takeIf { !direct.prefs.enabled && status?.mode != com.fidelis.audio.api.OutputMode.BIT_PERFECT }
             _ui.update { it.copy(output = status, dumpGranted = verifier.dumpGranted(), report = report ?: it.report, directHint = hint) }
             main.post { refreshDirect() }
@@ -506,7 +525,15 @@ class PlayerService : Service() {
     /** A real unplug while Fidelis holds the DAC (Android's audio events are suppressed then). */
     private val usbDetachReceiver = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
-            if (direct.holding) { direct.deviceDetached(); engine.pause(); engine.reopen(); _ui.update { it.copy(output = null) } }
+            if (direct.holding) {
+                val wasPlaying = _ui.value.state == PlayState.PLAYING
+                direct.deviceDetached(); engine.pause(); engine.reopen(); _ui.update { it.copy(output = null) }
+                if (wasPlaying) main.postDelayed({
+                    val paused = _ui.value.state != PlayState.PLAYING
+                    certification.record("hot unplug", if (paused) com.fidelis.audio.api.pipeline.EvidenceState.VERIFIED else com.fidelis.audio.api.pipeline.EvidenceState.FAILED,
+                        if (paused) "unplugged while playing: playback paused and no other output was opened" else "playback continued after the DAC was unplugged")
+                }, 800)
+            }
             refreshDirect()
         }
     }

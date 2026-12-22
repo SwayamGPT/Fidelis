@@ -1,0 +1,50 @@
+# Fidelis hardware profile. Identity: VID:PID + descriptor SHA-256 (first 8 hex digits in the file name).
+# States: verified (observed on this hardware), supported (descriptors say so), unknown (not tested),
+# unsupported, failed. Nothing here is inferred.
+identity:
+  vid_pid: "06cb:1595"
+  product: "Headphone Zone x DDHiFi USB DAC (used with Moondrop Chu II)"
+  descriptor_sha256: 389795def1e0836d59b8aecc4bb9ca844192401b1ff99c65993f3fcf77d38d6f
+  usb: "high speed"
+  audio_class: "UAC2"
+  endpoint_sync: synchronous      # the DAC follows the USB clock: no feedback endpoint
+  formats_in_descriptors: "16/24/32-bit, 8000-384000 Hz; 88200 and 176400 Hz not offered"
+  hardware_volume: "per channel (feature unit)"
+tested_on:
+  platform: "Android 16 (OnePlus CPH2805)"
+  date: 2026-12-22
+capabilities:
+  - capability: "android bit-perfect mixer"
+    state: unsupported
+    how: "the phone offers no MIXER_BEHAVIOR_BIT_PERFECT configuration; Android's mixer resamples 44.1 to 48 kHz"
+    test: hardware
+  - capability: "direct usb probe (stream engine stage)"
+    state: verified
+    how: "USB probe passed every stage including the stream engine: 18 URBs, 0 errors, urgent-audio priority"
+    test: hardware
+  - capability: "pcm playback via direct usb (music)"
+    state: unknown
+    how: "not yet re-tested on hardware after the P1 to P5 changes; use Sound > Certify this device"
+    test: pending
+  - capability: "resampling 88.2/176.4 kHz to the same family"
+    state: unknown
+    how: "rate policy tested on the host (88.2 to 44.1 kHz); not yet heard on this DAC"
+    test: host
+  - capability: "hardware volume"
+    state: supported
+    how: "per-channel volume in the descriptors; set-and-read-back not yet confirmed on hardware"
+    test: descriptors
+  - capability: "dop"
+    state: unknown
+    how: "not tested; DoP stays off unless enabled for this identity"
+  - capability: "native dsd"
+    state: unknown
+    how: "no entry in the native DSD identity table"
+  - capability: "hot unplug"
+    state: unknown
+    how: "simulated on the host (pause, no reroute); not yet tested on hardware"
+    test: host
+  - capability: "long duration (30 min)"
+    state: unknown
+    how: "simulated drift tests pass on the host (synchronous: no drift by construction); not yet run on hardware"
+    test: host

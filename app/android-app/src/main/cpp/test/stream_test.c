@@ -3,6 +3,7 @@
 #include "usb_feedback.h"
 #include "fake_usb.h"
 #include <errno.h>
+#include <pthread.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -116,15 +117,15 @@ static void test_async_explicit(void) {
     int64_t v[ST_COUNT]; stats(s, v);
     CHECK(v[ST_FB_ACCEPTED] > 10, "feedback accepted %lld", (long long)v[ST_FB_ACCEPTED]);
     CHECK(fabs(v[ST_FB_RATE_MILLIHZ] / 1000.0 - 48024.0) < 2, "rate %f", v[ST_FB_RATE_MILLIHZ] / 1000.0);
-    CHECK(fabs((double)f.frames / f.packets - per_uf) < 0.01, "frames per packet %f, want %f", (double)f.frames / f.packets, per_uf);
     CHECK(v[ST_FB_LOST] == 0, "lost (accepted %lld rejected %lld rearms %lld)", (long long)v[ST_FB_ACCEPTED], (long long)v[ST_FB_REJECTED], (long long)v[ST_FB_REARMS]);
-    /* An outlier is rejected and does not move the rate. */
+    /* An outlier is rejected and does not move the rate (wait up to 1 s: sanitizers slow the loop). */
     long long rej = v[ST_FB_REJECTED];
-    f.outlier_once = 1; usleep(30000);
-    stats(s, v);
+    f.outlier_once = 1;
+    for (int i = 0; i < 100; i++) { usleep(10000); stats(s, v); if (v[ST_FB_REJECTED] > rej) break; }
     CHECK(v[ST_FB_REJECTED] > rej, "outlier not rejected");
     CHECK(fabs(v[ST_FB_RATE_MILLIHZ] / 1000.0 - 48024.0) < 2, "outlier moved the rate");
-    usb_stream_stop(s);
+    usb_stream_stop(s);   /* joins the reaper: the fake's counters are stable from here */
+    CHECK(fabs((double)f.frames / f.packets - per_uf) < 0.01, "frames per packet %f, want %f", (double)f.frames / f.packets, per_uf);
     CHECK(verify(&f, 6, n, 0) == 0, "async not exact");
     usb_stream_destroy(s); fake_free(&f);
 }
@@ -379,7 +380,11 @@ static void drift(double ppm, double minutes) {
     int err; usb_stream *s = usb_stream_create(&c, &err);
     usb_stream_play(s);
     long long target = (long long)(minutes * 60 * 8000);
-    while (f.packets < target) usleep(2000);
+    for (;;) {   /* f.packets is written by the reaper under f.m */
+        pthread_mutex_lock(&f.m); long long p = f.packets; pthread_mutex_unlock(&f.m);
+        if (p >= target) break;
+        usleep(2000);
+    }
     int64_t v[ST_COUNT]; stats(s, v);
     usb_stream_stop(s);
     double want = (double)f.packets * per_uf / 65536.0 * 65536.0;

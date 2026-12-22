@@ -312,3 +312,20 @@ device becomes the playback engine.
   plus a byte-exact FLAC delivery, a bit-exact WAV and PCM seeking.
 - **UI:** Now Playing → ⋮ → Cast to a streamer (Android), and "Cast to a streamer" on the Windows
   Now Playing page.
+
+## Certification, release gate and licences
+
+- **Certify this device** (Sound, Android): while you play through Direct USB, Fidelis records
+  only what it observes. Formats verified to USB transfer completion, hardware volume read back,
+  a hot unplug that paused playback, and 30 verified minutes become Verified; the descriptors
+  alone give Supported. A failure is never overwritten by a later pass. It produces a
+  `docs/hardware/<identity>.yaml` draft to send.
+- **Hardware results:** `docs/hardware/` and `docs/hardware-matrix.md` (the ddHiFi DAC is the
+  first row).
+- **Audio tests** (CI, `audio-tests.yml`): the JVM audio suite; the native cores under
+  ASan/UBSan and ThreadSanitizer; a zero-allocation check of the real-time paths; the licence
+  audit.
+- **Release gate:** `docs/release-checklist.md`. The Release workflow writes the gate results
+  for the commit it tags to the run summary.
+- **Licences:** `docs/licenses.md` and `scripts/licence-audit.sh`. Fidelis contains no Mornye
+  code, and every dependency and its licence is listed.

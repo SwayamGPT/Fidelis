@@ -1,0 +1,74 @@
+name: Audio tests
+
+# The audio suite: golden PCM, bit-exact sink captures, gapless and seek stress, SRC and loudness
+# measurements, authenticity calibration, network and cast fault injection (JVM); the native
+# USB/AAudio cores under AddressSanitizer, UBSan and ThreadSanitizer, with the no-allocation
+# check; the licence audit.
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: audio-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  jvm:
+    name: JVM audio suite
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Audio suite
+        working-directory: app
+        run: ./gradlew --no-daemon --continue :codec-flac:test :core-playback:test :dsp:test :audio-api:test :library:test :cast:test :netsource:test
+      - name: Measurements to the summary
+        if: always()
+        working-directory: app
+        run: |
+          {
+            echo "### Audio suite"
+            for f in */build/test-results/test/*.xml; do
+              n=$(grep -o 'tests="[0-9]*"' "$f" | head -1 | tr -dc 0-9); x=$(grep -o 'failures="[0-9]*"' "$f" | head -1 | tr -dc 0-9)
+              echo "- $(basename "$f" .xml | sed 's/TEST-com.fidelis.//'): $n tests, $x failures"
+            done
+            grep -ho 'Inspector [a-z][^&<]*' library/build/test-results/test/*.xml | sed 's/^/- /' || true
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: audio-suite-reports
+          path: app/*/build/reports/tests/
+          retention-days: 14
+
+  native:
+    name: Native cores (ASan, UBSan, TSan, no RT allocation)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build and run
+        working-directory: app/android-app/src/main/cpp
+        run: |
+          cmake -S test -B build -DFIDELIS_TSAN=ON -DCMAKE_BUILD_TYPE=Debug
+          cmake --build build -j"$(nproc)"
+          ctest --test-dir build --output-on-failure
+          echo "- Native: $(ctest --test-dir build -N | tail -1)" >> "$GITHUB_STEP_SUMMARY"
+
+  licence:
+    name: Licence audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - run: ./scripts/licence-audit.sh
