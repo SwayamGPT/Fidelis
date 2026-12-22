@@ -158,6 +158,7 @@ class PlayerService : Service() {
     }
 
     override fun onCreate() {
+        running = this
         super.onCreate()
         spotify = AndroidSpotify(this, object : LocalSession {
             override fun pauseLocal() = engine.pause()
@@ -208,6 +209,8 @@ class PlayerService : Service() {
     override fun onBind(intent: Intent?): IBinder = LocalBinder()
 
     override fun onDestroy() {
+        running = null
+        com.fidelis.player.service.LockScreenArt.clear(this)
         hub.close()
         spotify.close()
         engine.close()
@@ -577,6 +580,9 @@ class PlayerService : Service() {
                 updateSession(); updateForeground()
                 main.removeCallbacks(idleRelease)
                 if (state != PlayState.PLAYING) main.postDelayed(idleRelease, 15_000)
+                main.removeCallbacks(clearLockArt)
+                if (state == PlayState.PLAYING) _ui.value.queue.getOrNull(_ui.value.index)?.let { item -> NowPlayingArt.bitmap?.let { b -> collectionsIo.execute { LockScreenArt.show(this@PlayerService, item.id, b) } } }
+                else main.postDelayed(clearLockArt, if (state == PlayState.PAUSED) 30_000 else 0)
             }
             if (state == PlayState.PLAYING) scheduleVerify(1500)
         }
@@ -588,6 +594,12 @@ class PlayerService : Service() {
             _ui.update { it.copy(index = index, plan = plan, output = null, md5 = null, sourceLabel = engine.sourceLabel(item), report = null) }
             refreshPath()
             main.post { updateSession(); updateForeground() }
+            // The cover for the notification, media controls, lock screen and widget (once per track, off the main thread).
+            collectionsIo.execute {
+                val art = NowPlayingArt.load(item)
+                main.post { if (_ui.value.queue.getOrNull(_ui.value.index)?.id == item.id) { updateSession(); updateForeground() } }
+                if (art != null && _ui.value.state == PlayState.PLAYING) LockScreenArt.show(this@PlayerService, item.id, art)
+            }
             scheduleVerify(1500)
         }
         override fun onPosition(index: Int, positionMs: Long, durationMs: Long) {
@@ -745,7 +757,9 @@ class PlayerService : Service() {
             .putString(MediaMetadata.METADATA_KEY_ARTIST, item?.artist ?: "")
             .putString(MediaMetadata.METADATA_KEY_ALBUM, item?.album ?: "")
             .putLong(MediaMetadata.METADATA_KEY_DURATION, s.durationMs)
+            .apply { NowPlayingArt.bitmap?.let { putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, it); putBitmap(MediaMetadata.METADATA_KEY_ART, it) } }
             .build())
+        PlayerWidget.push(this, PlayerWidget.State(item?.title ?: "Fidelis", item?.artist ?: "Tap to open", s.state == PlayState.PLAYING, NowPlayingArt.bitmap))
         val st = when (s.state) { PlayState.PLAYING -> PlaybackState.STATE_PLAYING; PlayState.PAUSED -> PlaybackState.STATE_PAUSED; PlayState.ERROR -> PlaybackState.STATE_ERROR; else -> PlaybackState.STATE_STOPPED }
         session.setPlaybackState(PlaybackState.Builder()
             .setActions(PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or
@@ -763,7 +777,13 @@ class PlayerService : Service() {
             .setContentTitle(item?.title ?: "Fidelis")
             .setContentText(listOfNotNull(item?.artist, s.plan?.source?.toString()).joinToString(" · "))
             .setContentIntent(session.controller.sessionActivity)
-            .setStyle(Notification.MediaStyle().setMediaSession(session.sessionToken))
+            .setLargeIcon(NowPlayingArt.bitmap)
+            .addAction(Notification.Action.Builder(android.graphics.drawable.Icon.createWithResource(this, R.drawable.ic_ctl_prev), "Previous", controlIntent(PlayerWidget.ACTION_PREV, 11)).build())
+            .addAction(Notification.Action.Builder(android.graphics.drawable.Icon.createWithResource(this, if (playing) R.drawable.ic_ctl_pause else R.drawable.ic_ctl_play),
+                if (playing) "Pause" else "Play", controlIntent(PlayerWidget.ACTION_TOGGLE, 12)).build())
+            .addAction(Notification.Action.Builder(android.graphics.drawable.Icon.createWithResource(this, R.drawable.ic_ctl_next), "Next", controlIntent(PlayerWidget.ACTION_NEXT, 13)).build())
+            .setStyle(Notification.MediaStyle().setMediaSession(session.sessionToken).setShowActionsInCompactView(0, 1, 2))
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setOngoing(playing)
             .build()
         main.removeCallbacks(leaveForeground)
@@ -787,6 +807,12 @@ class PlayerService : Service() {
         }
     }
 
+    private fun controlIntent(action: String, code: Int) = android.app.PendingIntent.getBroadcast(this, code,
+        Intent(this, PlayerWidget::class.java).setAction(action), android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT)
+
+    /** Paused for a while: take Fidelis' picture off the lock screen. */
+    private val clearLockArt = Runnable { if (_ui.value.state != PlayState.PLAYING) LockScreenArt.clear(this) }
+
     /** Paused for 10 minutes: stop being a foreground service (the notification stays, dismissible). */
     private val leaveForeground = Runnable {
         if (_ui.value.state != PlayState.PLAYING && foreground) {
@@ -799,6 +825,8 @@ class PlayerService : Service() {
     companion object {
         /** A Spotify login redirect that arrived before the service was bound. */
         @Volatile var pendingSpotifyRedirect: android.net.Uri? = null
+        /** The live service (for widget buttons), or null. */
+        @Volatile var running: PlayerService? = null
         private const val CHANNEL = "playback"
         private const val USB_PERMISSION = "com.fidelis.player.DIRECT_USB_PERMISSION"
         private const val NOTIFICATION_ID = 1

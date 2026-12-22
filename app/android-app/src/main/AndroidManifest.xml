@@ -21,6 +21,8 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- Optional, asked from Settings: playback not stopped by the battery manager. -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- Optional (Settings → Appearance): the playing album's cover on the lock screen. -->
+    <uses-permission android:name="android.permission.SET_WALLPAPER" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- DLNA/UPnP casting: SSDP discovery is multicast on the Wi-Fi network. -->
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
@@ -84,6 +86,12 @@
             android:foregroundServiceType="dataSync" />
             <receiver android:name=".update.AppUpdater$InstallReceiver" android:exported="false">
             <intent-filter><action android:name="com.fidelis.player.UPDATE_INSTALL" /></intent-filter>
+        </receiver>
+            <receiver android:name=".service.PlayerWidget" android:exported="false" android:label="Fidelis">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_player_info" />
         </receiver>
     </application>
 </manifest>

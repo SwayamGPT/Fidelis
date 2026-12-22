@@ -1,5 +1,8 @@
 package com.fidelis.player.ui
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -73,6 +76,15 @@ fun AppearanceSettings() {
     Text("Accent colour", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
     PillTabs(AccentMode.entries, p.accentMode, { when (it) { AccentMode.AUTOMATIC -> "Album art"; AccentMode.THEME -> "Theme"; AccentMode.CUSTOM -> "Custom" } }, Modifier.fillMaxWidth()) { m -> set { it.copy(accentMode = m) } }
     if (p.accentMode == AccentMode.CUSTOM) AccentPicker(p.customAccent) { c -> set { it.copy(customAccent = c) } }
+    var lockArt by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(com.fidelis.player.service.LockScreenArt.enabled(ctx)) }
+    Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f).padding(end = 12.dp)) {
+            Text("Album art on the lock screen", style = MaterialTheme.typography.bodyLarge)
+            Text("While music plays. When it stops, the lock screen shows your home-screen wallpaper: Android does not let apps restore a separate lock-screen picture.",
+                style = MaterialTheme.typography.bodySmall, color = Fx.c.textSecondary)
+        }
+        androidx.compose.material3.Switch(lockArt, { lockArt = it; com.fidelis.player.service.LockScreenArt.setEnabled(ctx, it) })
+    }
     if (ThemeState.tokens.accentAdjusted && p.accentMode != AccentMode.AUTOMATIC)
         Text("Adjusted slightly so text and controls stay readable in this theme.", style = MaterialTheme.typography.bodySmall, color = Fx.c.textSecondary)
 }

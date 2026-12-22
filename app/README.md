@@ -432,3 +432,26 @@ compileSdk 36), so CI does not run it; the Android palettes are covered by the c
 (`mipmap-anydpi-v26`, foreground + background colour + monochrome layer for themed icons) and the
 notification icon `ic_stat_fidelis`. Windows: `desktop-app/icons/fidelis.ico` (16–256 px) for the
 installer, Start menu, shortcut and exe; `fidelis-icon.png` for the window, taskbar and the rail.
+
+## Equaliser, queue, notification, widget, lock screen
+
+- **Equaliser** (Settings → Equaliser, both apps): 10 bands (31 Hz–16 kHz, ±12 dB), presets
+  (Flat, Bass boost/cut, Treble, Vocal, Warm, Bright, V-shape, Loudness), automatic preamp so
+  nothing clips, saved per output device. It processes the audio, so the output is not
+  bit-perfect while it is on (the switch and the playback report say so). Imported AutoEQ
+  presets stay under Sound.
+- **Queue:** drag the ≡ handle to reorder, tap a row to play it, the bin removes it
+  (accessibility actions for move up/down and remove).
+- **Notification** (Android): album art, previous / play-pause / next (also in the compact view),
+  shown on the lock screen; the media session carries the art for Android's media controls.
+- **Widget** (Android): album art, title, artist and controls on the home screen; tapping the art
+  opens Fidelis.
+- **Album art on the lock screen** (Android, Settings → Appearance, off by default): while music
+  plays the lock-screen wallpaper is the cover on a blurred backdrop; 30 s after pausing (or on
+  stop) Fidelis removes it and the home-screen wallpaper shows. Android does not let apps read or
+  restore a separate lock-screen picture.
+- **Background behaviour** (Android): the playback service stays in the foreground for 10 minutes
+  after a pause, so resuming after a call or a notification is always allowed (starting it from
+  the background used to crash); if Android still refuses, Fidelis pauses instead of crashing.
+  While sharing on Soulseek, at most 20 network searches a second are answered, with the matching
+  done on a pre-normalised index (it used to cost enough CPU for Android to stop the app).
