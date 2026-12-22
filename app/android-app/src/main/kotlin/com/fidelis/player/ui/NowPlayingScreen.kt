@@ -136,17 +136,35 @@ private fun Player(svc: PlayerService, ui: PlayerUiState, title: String, artist:
         }
         Spacer(Modifier.height(8.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = svc::cycleRepeat) {
-                Icon(if (ui.repeat == RepeatMode.ONE) FIcons.RepeatOne else FIcons.Repeat, "Repeat ${ui.repeat.name.lowercase()}",
-                    tint = if (ui.repeat == RepeatMode.OFF) Fx.TextFaint else accent)
-            }
+            IconButton(onClick = svc::toggleShuffle) { Icon(FIcons.Shuffle, if (ui.shuffle) "Shuffle on" else "Shuffle off", tint = if (ui.shuffle) accent else Fx.TextFaint) }
             IconButton(onClick = svc::previous, Modifier.size(56.dp)) { Icon(FIcons.Prev, "Previous", tint = Fx.Text, modifier = Modifier.size(34.dp)) }
             Box(Modifier.size(76.dp).background(accent, CircleShape).clickable(onClick = svc::toggle), contentAlignment = Alignment.Center) {
                 Icon(if (ui.state == PlayState.PLAYING) FIcons.Pause else FIcons.Play, "Play or pause", tint = Fx.Bg, modifier = Modifier.size(40.dp))
             }
             IconButton(onClick = svc::next, Modifier.size(56.dp)) { Icon(FIcons.Next, "Next", tint = Fx.Text, modifier = Modifier.size(34.dp)) }
-            IconButton(onClick = { details = !details }) { Icon(FIcons.Wave, "Signal path", tint = if (details) accent else Fx.TextFaint) }
+            IconButton(onClick = svc::cycleRepeat) {
+                Icon(if (ui.repeat == RepeatMode.ONE) FIcons.RepeatOne else FIcons.Repeat, "Repeat ${ui.repeat.name.lowercase()}",
+                    tint = if (ui.repeat == RepeatMode.OFF) Fx.TextFaint else accent)
+            }
         }
+        // Secondary actions: queue, sleep timer, signal path.
+        var queueOpen by remember { mutableStateOf(false) }
+        var sleepOpen by remember { mutableStateOf(false) }
+        Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = { queueOpen = true }) { Icon(FIcons.Queue, "Queue", tint = Fx.TextDim) }
+            Box {
+                IconButton(onClick = { sleepOpen = true }) { Icon(FIcons.Timer, "Sleep timer", tint = if (ui.sleepAt != null || ui.sleepAtTrackEnd) accent else Fx.TextDim) }
+                DropdownMenu(sleepOpen, { sleepOpen = false }, containerColor = Fx.SurfaceHigh) {
+                    listOf(15, 30, 45, 60, 90).forEach { m -> DropdownMenuItem({ Text("$m minutes") }, { sleepOpen = false; svc.setSleepTimer(m) }) }
+                    DropdownMenuItem({ Text("End of this track") }, { sleepOpen = false; svc.setSleepTimer(null, endOfTrack = true) })
+                    if (ui.sleepAt != null || ui.sleepAtTrackEnd) DropdownMenuItem({ Text("Cancel timer") }, { sleepOpen = false; svc.setSleepTimer(null) })
+                }
+            }
+            IconButton(onClick = { details = !details }) { Icon(FIcons.Wave, "Signal path", tint = if (details) accent else Fx.TextDim) }
+        }
+        ui.sleepAt?.let { at -> Text("Sleep in ${((at - System.currentTimeMillis()) / 60_000).coerceAtLeast(0) + 1} min", style = MaterialTheme.typography.labelSmall, color = accent, modifier = Modifier.align(Alignment.CenterHorizontally)) }
+        if (ui.sleepAtTrackEnd) Text("Pauses at the end of this track", style = MaterialTheme.typography.labelSmall, color = accent, modifier = Modifier.align(Alignment.CenterHorizontally))
+        if (queueOpen) QueueSheet(svc, ui) { queueOpen = false }
         Spacer(Modifier.height(20.dp))
         HiFiReadout(ui) { details = !details }
         if (details) OutputDetails(ui, svc)
@@ -394,6 +412,37 @@ private fun CastPanel(svc: PlayerService, st: com.fidelis.cast.CastState) {
         Row {
             TextButton(onClick = { Thread { runCatching { if (st.transport == "PLAYING") svc.cast.pause() else svc.cast.play() } }.start() }) { Text(if (st.transport == "PLAYING") "Pause" else "Play") }
             TextButton(onClick = { Thread { svc.cast.stop() }.start() }) { Text("Stop casting") }
+        }
+    }
+}
+
+/** The play queue: jump to a track, move tracks up or down, remove them. The playing track stays put. */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun QueueSheet(svc: PlayerService, ui: PlayerUiState, onClose: () -> Unit) {
+    androidx.compose.material3.ModalBottomSheet(onDismissRequest = onClose, containerColor = Fx.SurfaceHigh) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Queue · ${ui.queue.size} tracks", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            TextButton(onClick = svc::toggleShuffle) { Text(if (ui.shuffle) "Shuffle: on" else "Shuffle: off", color = if (ui.shuffle) MaterialTheme.colorScheme.primary else Fx.TextDim) }
+        }
+        val listState = androidx.compose.foundation.lazy.rememberLazyListState(initialFirstVisibleItemIndex = ui.index.coerceAtLeast(0))
+        androidx.compose.foundation.lazy.LazyColumn(state = listState, modifier = Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
+            items(ui.queue.size, key = { "${ui.queue[it].id}#$it" }) { i ->
+                val q = ui.queue[i]
+                val current = i == ui.index
+                Row(Modifier.fillMaxWidth().clickable { svc.jumpTo(i) }.padding(start = 20.dp, end = 8.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(q.title, maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (current) MaterialTheme.colorScheme.primary else if (i < ui.index) Fx.TextFaint else Fx.Text,
+                            fontWeight = if (current) FontWeight.SemiBold else FontWeight.Normal)
+                        Text(q.artist, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = Fx.TextDim)
+                    }
+                    if (!current) {
+                        TextButton(onClick = { svc.moveInQueue(i, i - 1) }, enabled = i > 0) { Text("↑") }
+                        TextButton(onClick = { svc.moveInQueue(i, i + 1) }, enabled = i < ui.queue.size - 1) { Text("↓") }
+                        IconButton(onClick = { svc.removeFromQueue(i) }) { Icon(FIcons.Delete, "Remove from queue", tint = Fx.TextFaint) }
+                    } else Icon(FIcons.NowPlaying, "Playing", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(12.dp))
+                }
+            }
         }
     }
 }

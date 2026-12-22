@@ -63,7 +63,8 @@ enum class Overlay { SOUND, HUB, SPOTIFY, SOURCES }
  * mini-player above it everywhere else, and the accent taken from the playing album's cover.
  */
 @Composable
-fun FidelisApp(service: PlayerService?, library: LibrarySnapshot?, permissionDenied: Boolean, onRescan: () -> Unit, startDest: Dest = Dest.NOW) {
+fun FidelisApp(service: PlayerService?, library: LibrarySnapshot?, permissionDenied: Boolean, onRescan: () -> Unit, startDest: Dest = Dest.NOW,
+               onDelete: (List<String>) -> Unit = {}) {
     val ui by (service?.ui ?: remember { kotlinx.coroutines.flow.MutableStateFlow(PlayerUiState()) }).collectAsState()
     val acq by AcquireController.ui.collectAsState()
     var dest by rememberSaveable { mutableStateOf(startDest) }
@@ -91,10 +92,13 @@ fun FidelisApp(service: PlayerService?, library: LibrarySnapshot?, permissionDen
                         o == Overlay.SOURCES && service != null -> NetSourcesScreen(service.sources, { overlay = null }) { items, i -> service.playQueue(items, i) }
                         else -> when (dest) {
                             Dest.NOW -> NowPlayingScreen(service, ui, art, onOverlay = { overlay = it }, onRescan = onRescan, onBrowse = { dest = Dest.LIBRARY }, onSearch = { dest = Dest.SEARCH })
-                            Dest.LIBRARY -> LibraryScreen(library, permissionDenied, onRescan, ui.queue.getOrNull(ui.index)?.id) { list, i ->
-                                val svc = service ?: return@LibraryScreen
-                                svc.playQueue(list.map { it.toQueueItem(svc) }, i)
-                            }
+                            Dest.LIBRARY -> LibraryScreen(library, permissionDenied, onRescan, ui.queue.getOrNull(ui.index)?.id, LibraryActions(
+                                play = { list, i -> service?.let { svc -> svc.playQueue(list.map { it.toQueueItem(svc) }, i) } },
+                                shuffle = { list -> service?.let { svc -> svc.shufflePlay(list.map { it.toQueueItem(svc) }) } },
+                                playNext = { list -> service?.let { svc -> svc.playNext(list.map { it.toQueueItem(svc) }) } },
+                                addToQueue = { list -> service?.let { svc -> svc.addToQueue(list.map { it.toQueueItem(svc) }) } },
+                                delete = { list -> onDelete(list.map { it.path }) },
+                            ))
                             Dest.SEARCH -> SearchScreen(acq)
                             Dest.DOWNLOADS -> DownloadsScreen(acq)
                         }

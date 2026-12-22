@@ -1,8 +1,14 @@
+@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 package com.fidelis.player.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.material3.TextButton
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -53,9 +59,52 @@ import com.fidelis.player.library.LibrarySnapshot
 import com.fidelis.player.ui.theme.Fx
 
 private enum class LibTab(val label: String) { ALBUMS("Albums"), ARTISTS("Artists"), TRACKS("Tracks") }
+private enum class AlbumSort(val label: String) { ARTIST("Artist"), TITLE("Title"), YEAR("Year"), FORMAT("Quality") }
+private enum class TrackSort(val label: String) { ARTIST("Artist"), TITLE("Title"), ALBUM("Album"), FORMAT("Quality") }
+
+/** What the library can do with tracks (an album, an artist's tracks, one track). */
+class LibraryActions(
+    val play: (List<AllTracks>, Int) -> Unit,
+    val shuffle: (List<AllTracks>) -> Unit = {},
+    val playNext: (List<AllTracks>) -> Unit = {},
+    val addToQueue: (List<AllTracks>) -> Unit = {},
+    /** Removes the files from the device (the system asks for confirmation). */
+    val delete: (List<AllTracks>) -> Unit = {},
+)
+
+/** The menu for a set of tracks: play next, add to queue, shuffle, delete (with our own confirmation first). */
+@Composable
+private fun TracksMenu(open: Boolean, onDismiss: () -> Unit, what: String, tracks: List<AllTracks>, actions: LibraryActions) {
+    var confirm by remember { mutableStateOf(false) }
+    DropdownMenu(open, onDismiss, containerColor = Fx.SurfaceHigh) {
+        DropdownMenuItem({ Text("Play next") }, { onDismiss(); actions.playNext(tracks) })
+        DropdownMenuItem({ Text("Add to queue") }, { onDismiss(); actions.addToQueue(tracks) })
+        if (tracks.size > 1) DropdownMenuItem({ Text("Shuffle") }, { onDismiss(); actions.shuffle(tracks) })
+        DropdownMenuItem({ Text("Delete from device…", color = Fx.Bad) }, { onDismiss(); confirm = true })
+    }
+    if (confirm) androidx.compose.material3.AlertDialog(onDismissRequest = { confirm = false }, containerColor = Fx.SurfaceHigh,
+        title = { Text("Delete $what?") },
+        text = { Text("${tracks.size} file${if (tracks.size == 1) "" else "s"} will be removed from this phone. This cannot be undone.") },
+        confirmButton = { TextButton(onClick = { confirm = false; actions.delete(tracks) }) { Text("Delete", color = Fx.Bad) } },
+        dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } })
+}
 
 @Composable
-fun LibraryScreen(library: LibrarySnapshot?, denied: Boolean, onRescan: () -> Unit, playingId: String?, onPlay: (List<AllTracks>, Int) -> Unit) {
+private fun <T> SortChips(current: T, options: List<T>, label: (T) -> String, onPick: (T) -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("Sort", style = MaterialTheme.typography.labelMedium, color = Fx.TextFaint)
+        options.forEach { o ->
+            Text(label(o), style = MaterialTheme.typography.labelMedium, color = if (o == current) MaterialTheme.colorScheme.primary else Fx.TextDim,
+                modifier = Modifier.clickable { onPick(o) }.padding(horizontal = 4.dp, vertical = 6.dp))
+        }
+    }
+}
+
+@Composable
+fun LibraryScreen(library: LibrarySnapshot?, denied: Boolean, onRescan: () -> Unit, playingId: String?, actions: LibraryActions) {
+    val onPlay = actions.play
+    var albumSort by rememberSaveable { mutableStateOf(AlbumSort.ARTIST) }
+    var trackSort by rememberSaveable { mutableStateOf(TrackSort.ARTIST) }
     var tab by rememberSaveable { mutableStateOf(LibTab.ALBUMS) }
     var query by rememberSaveable { mutableStateOf("") }
     var filtering by rememberSaveable { mutableStateOf(false) }
@@ -69,10 +118,13 @@ fun LibraryScreen(library: LibrarySnapshot?, denied: Boolean, onRescan: () -> Un
         denied -> EmptyState("Allow access to music", "Fidelis needs to read your music files to play them.", "Allow", onRescan)
         tracks == null -> EmptyState("Indexing your library…", "Reading tags and checking every FLAC file.")
         tracks.isEmpty() -> EmptyState("No FLAC files yet", "Copy music to the phone (for example Music/), or find albums on Soulseek in Search.", "Rescan", onRescan)
-        album != null -> AlbumPage(album!!, tracks, playingId, onBack = { album = null }, onPlay = onPlay)
+        album != null -> AlbumPage(album!!, tracks, playingId, onBack = { album = null }, actions = actions)
         else -> Column(Modifier.fillMaxSize()) {
             val releases = library.releases
             ScreenTitle(artist ?: "Library", if (artist == null) "${releases.size} albums · ${tracks.size} tracks" else null) {
+                IconButton(onClick = { actions.shuffle(if (artist == null) tracks else tracks.filter { it.artist_name == artist }) }) {
+                    Icon(FIcons.Shuffle, if (artist == null) "Shuffle all" else "Shuffle $artist", tint = MaterialTheme.colorScheme.primary)
+                }
                 if (artist != null) IconButton(onClick = { artist = null }) { Icon(Icons.Default.Close, "Clear artist", tint = Fx.TextDim) }
                 IconButton(onClick = { filtering = !filtering; if (!filtering) query = "" }) { Icon(if (filtering) Icons.Default.Close else Icons.Default.Search, "Filter", tint = Fx.TextDim) }
             }
@@ -89,12 +141,20 @@ fun LibraryScreen(library: LibrarySnapshot?, denied: Boolean, onRescan: () -> Un
             val firstTrack = remember(tracks) { tracks.groupBy { it.release_id }.mapValues { it.value.first().path } }
             when {
                 artist != null || tab == LibTab.ALBUMS -> {
-                    val shown = remember(releases, q, artist) {
+                    val best = remember(tracks) { tracks.groupBy { it.release_id }.mapValues { (_, ts) -> ts.maxOf { it.bits_per_sample * 1_000_000L + it.sample_rate } } }
+                    val shown = remember(releases, q, artist, albumSort) {
                         releases.filter { (artist == null || it.artist_name == artist) && (q.isEmpty() || q in it.title.lowercase() || q in it.artist_name.lowercase()) }
+                            .let { l -> when (albumSort) {
+                                AlbumSort.ARTIST -> l
+                                AlbumSort.TITLE -> l.sortedBy { it.title.lowercase() }
+                                AlbumSort.YEAR -> l.sortedByDescending { it.year ?: 0 }
+                                AlbumSort.FORMAT -> l.sortedByDescending { best[it.id] ?: 0 }
+                            } }
                     }
                     LazyVerticalGrid(GridCells.Adaptive(156.dp), Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp, 4.dp, 16.dp, 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
-                        items(shown, key = { it.id }) { r -> AlbumTile(r, firstTrack[r.id]) { album = r } }
+                        item(span = { GridItemSpan(maxLineSpan) }) { SortChips(albumSort, AlbumSort.entries.toList(), { it.label }) { albumSort = it } }
+                        items(shown, key = { it.id }) { r -> AlbumTile(r, firstTrack[r.id], tracks.filter { it.release_id == r.id }, actions) { album = r } }
                         if (shown.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) { Text("Nothing matches “$query”.", color = Fx.TextDim) }
                     }
                 }
@@ -114,10 +174,19 @@ fun LibraryScreen(library: LibrarySnapshot?, denied: Boolean, onRescan: () -> Un
                     }
                 }
                 else -> {
-                    val shown = remember(tracks, q) {
-                        if (q.isEmpty()) tracks else tracks.filter { q in it.title.lowercase() || q in it.artist_name.lowercase() || q in (it.album ?: "").lowercase() }
+                    val shown = remember(tracks, q, trackSort) {
+                        (if (q.isEmpty()) tracks else tracks.filter { q in it.title.lowercase() || q in it.artist_name.lowercase() || q in (it.album ?: "").lowercase() })
+                            .let { l -> when (trackSort) {
+                                TrackSort.ARTIST -> l
+                                TrackSort.TITLE -> l.sortedBy { it.title.lowercase() }
+                                TrackSort.ALBUM -> l.sortedWith(compareBy({ (it.album ?: "").lowercase() }, { it.disc }, { it.position }))
+                                TrackSort.FORMAT -> l.sortedByDescending { it.bits_per_sample * 1_000_000L + it.sample_rate }
+                            } }
                     }
-                    TrackRows(shown, playingId, numbered = false, onPlay)
+                    Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        SortChips(trackSort, TrackSort.entries.toList(), { it.label }) { trackSort = it }
+                    }
+                    TrackRows(shown, playingId, numbered = false, actions)
                 }
             }
         }
@@ -125,8 +194,10 @@ fun LibraryScreen(library: LibrarySnapshot?, denied: Boolean, onRescan: () -> Un
 }
 
 @Composable
-private fun AlbumTile(r: AllReleases, artPath: String?, onClick: () -> Unit) {
-    Column(Modifier.clickable(onClick = onClick)) {
+private fun AlbumTile(r: AllReleases, artPath: String?, tracks: List<AllTracks>, actions: LibraryActions, onClick: () -> Unit) {
+    var menu by remember { mutableStateOf(false) }
+    Column(Modifier.combinedClickable(onClick = onClick, onLongClick = { menu = true })) {
+        TracksMenu(menu, { menu = false }, "the album “${r.title}”", tracks, actions)
         Artwork(artPath, r.title, RoundedCornerShape(12.dp), Modifier.fillMaxWidth().aspectRatio(1f).background(Fx.Surface))
         Spacer(Modifier.height(8.dp))
         Text(r.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -135,7 +206,8 @@ private fun AlbumTile(r: AllReleases, artPath: String?, onClick: () -> Unit) {
 }
 
 @Composable
-private fun AlbumPage(a: AllReleases, all: List<AllTracks>, playingId: String?, onBack: () -> Unit, onPlay: (List<AllTracks>, Int) -> Unit) {
+private fun AlbumPage(a: AllReleases, all: List<AllTracks>, playingId: String?, onBack: () -> Unit, actions: LibraryActions) {
+    val onPlay = actions.play
     val tracks = remember(all, a.id) { all.filter { it.release_id == a.id } }
     val fmt = tracks.firstOrNull()?.let { com.fidelis.library.FormatLabel.long(it.sample_rate.toInt(), it.bits_per_sample.toInt()) }
     LazyColumn(Modifier.fillMaxSize()) {
@@ -154,27 +226,39 @@ private fun AlbumPage(a: AllReleases, all: List<AllTracks>, playingId: String?, 
                     Pill("${tracks.size} tracks")
                 }
                 Spacer(Modifier.height(14.dp))
-                Button(onClick = { if (tracks.isNotEmpty()) onPlay(tracks, 0) }, shape = RoundedCornerShape(50)) {
-                    Icon(FIcons.Play, null, Modifier.size(20.dp)); Spacer(Modifier.width(6.dp)); Text("Play")
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Button(onClick = { if (tracks.isNotEmpty()) onPlay(tracks, 0) }, shape = RoundedCornerShape(50)) {
+                        Icon(FIcons.Play, null, Modifier.size(20.dp)); Spacer(Modifier.width(6.dp)); Text("Play")
+                    }
+                    androidx.compose.material3.OutlinedButton(onClick = { actions.shuffle(tracks) }, shape = RoundedCornerShape(50)) {
+                        Icon(FIcons.Shuffle, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Shuffle")
+                    }
+                    var menu by remember { mutableStateOf(false) }
+                    Box {
+                        IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "More", tint = Fx.TextDim) }
+                        TracksMenu(menu, { menu = false }, "the album “${a.title}”", tracks, actions)
+                    }
                 }
             }
         }
-        itemsIndexed(tracks, key = { _, t -> t.file_id }) { i, t -> TrackRow(t, t.path == playingId, numbered = true) { onPlay(tracks, i) } }
+        itemsIndexed(tracks, key = { _, t -> t.file_id }) { i, t -> TrackRow(t, t.path == playingId, numbered = true, actions) { onPlay(tracks, i) } }
         item { Spacer(Modifier.height(24.dp)) }
     }
 }
 
 @Composable
-private fun TrackRows(tracks: List<AllTracks>, playingId: String?, numbered: Boolean, onPlay: (List<AllTracks>, Int) -> Unit) {
+private fun TrackRows(tracks: List<AllTracks>, playingId: String?, numbered: Boolean, actions: LibraryActions) {
     LazyColumn(Modifier.fillMaxSize()) {
-        itemsIndexed(tracks, key = { _, t -> t.file_id }) { i, t -> TrackRow(t, t.path == playingId, numbered) { onPlay(tracks, i) } }
+        itemsIndexed(tracks, key = { _, t -> t.file_id }) { i, t -> TrackRow(t, t.path == playingId, numbered, actions) { actions.play(tracks, i) } }
     }
 }
 
 @Composable
-private fun TrackRow(t: AllTracks, playing: Boolean, numbered: Boolean, onClick: () -> Unit) {
+private fun TrackRow(t: AllTracks, playing: Boolean, numbered: Boolean, actions: LibraryActions, onClick: () -> Unit) {
     val accent = MaterialTheme.colorScheme.primary
-    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(20.dp, 10.dp), verticalAlignment = Alignment.CenterVertically) {
+    var menu by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth().combinedClickable(onClick = onClick, onLongClick = { menu = true }).padding(20.dp, 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        TracksMenu(menu, { menu = false }, "“${t.title}”", listOf(t), actions)
         if (numbered) Box(Modifier.width(30.dp)) {
             if (playing) Icon(FIcons.NowPlaying, "Playing", tint = accent, modifier = Modifier.size(16.dp))
             else Text(t.position?.toString() ?: "", style = MaterialTheme.typography.bodySmall, color = Fx.TextFaint)

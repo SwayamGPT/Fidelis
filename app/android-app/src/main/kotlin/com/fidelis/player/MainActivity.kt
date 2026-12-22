@@ -41,6 +41,27 @@ class MainActivity : ComponentActivity() {
 
     private val startDest = mutableStateOf(Dest.NOW)
 
+    /** Files waiting for the system's delete confirmation (Android asks the user itself). */
+    private var pendingDelete: List<android.net.Uri> = emptyList()
+    private val deleteRequest = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { r ->
+        val gone = pendingDelete; pendingDelete = emptyList()
+        if (r.resultCode == RESULT_OK) afterDelete(gone)
+    }
+
+    /** Deletes [uris] from the phone (after Android's confirmation), then updates the library and the queue. */
+    fun deleteFiles(uris: List<android.net.Uri>) {
+        if (uris.isEmpty()) return
+        pendingDelete = uris
+        val pi = android.provider.MediaStore.createDeleteRequest(contentResolver, uris)
+        deleteRequest.launch(androidx.activity.result.IntentSenderRequest.Builder(pi.intentSender).build())
+    }
+
+    private fun afterDelete(uris: List<android.net.Uri>) {
+        val ids = uris.map { it.toString() }.toSet()
+        service.value?.removeFromLibrary(ids)
+        thread(name = "library-delete") { library.value = LocalLibrary.scan(applicationContext) }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         bindService(Intent(this, PlayerService::class.java), conn, BIND_AUTO_CREATE)
@@ -58,6 +79,7 @@ class MainActivity : ComponentActivity() {
                 permissionDenied = permissionDenied.value,
                 onRescan = ::scan,
                 startDest = startDest.value,
+                onDelete = { uris -> deleteFiles(uris.map { android.net.Uri.parse(it) }) },
             )
         }
     }

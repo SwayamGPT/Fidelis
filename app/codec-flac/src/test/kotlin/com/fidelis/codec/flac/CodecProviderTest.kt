@@ -37,7 +37,7 @@ class CodecProviderTest {
         val d = Decoders.open(ByteArraySource(flac(24, 2)))
         val c = d.capabilities
         assertEquals(IntegrityCapability.MD5_AND_FRAME_CRC, c.integrity); assertEquals(SeekCapability.SAMPLE_EXACT, c.seek)
-        assertTrue(c.deterministic); assertFalse(c.crossPlatformDeterministic)
+        assertTrue(c.deterministic); assertTrue(c.crossPlatformDeterministic, "golden decode tests run on Linux and Windows CI")
         assertEquals(0, c.delayFrames); assertEquals(0, c.paddingFrames)
     }
 

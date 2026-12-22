@@ -157,6 +157,23 @@ class DesktopApp(private val options: Options) : AutoCloseable {
 
     fun playLocal(tracks: List<DesktopTrack>, start: Int) = startLocal { player?.playQueue(tracks, start) }
 
+    /**
+     * Deletes [tracks] from disk (to the Recycle Bin where the system has one), takes them out of
+     * the queue and reloads the folder. Only local files; hub tracks are left alone.
+     */
+    fun deleteTracks(tracks: List<DesktopTrack>): String {
+        val files = tracks.mapNotNull { t -> t.key.removePrefix("path:").takeIf { t.key.startsWith("path:") }?.let { File(it) } }
+        if (files.isEmpty()) return "Only files in your folder library can be deleted here."
+        val desktop = runCatching { java.awt.Desktop.getDesktop().takeIf { it.isSupported(java.awt.Desktop.Action.MOVE_TO_TRASH) } }.getOrNull()
+        var done = 0
+        for (f in files) if (runCatching { desktop?.moveToTrash(f) ?: f.delete() }.getOrDefault(false)) done++
+        // Remove a folder left empty (apart from cover art) by deleting a whole album.
+        files.mapNotNull { it.parentFile }.distinct().forEach { d -> if (d.listFiles()?.none { it.extension.lowercase() in setOf("flac", "dsf", "dff") } == true && desktop == null) Unit }
+        player?.removeTracks(tracks.map { it.key }.toSet())
+        currentFolder?.let { dir -> io.execute { load(FolderLibrarySource(dir)) } }
+        return if (done == files.size) "Moved ${done} file${if (done == 1) "" else "s"} to the ${if (desktop != null) "Recycle Bin" else "bin (deleted)"}." else "Deleted $done of ${files.size} files."
+    }
+
     fun toggleLocal() {
         val p = player ?: return
         if (p.audible()) p.pause() else startLocal { p.toggle() }

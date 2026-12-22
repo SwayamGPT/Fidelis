@@ -39,6 +39,10 @@ data class PlayerUi(
     val positionMs: Long = 0,
     val durationMs: Long = 0,
     val repeat: RepeatMode = RepeatMode.OFF,
+    val shuffle: Boolean = false,
+    /** Sleep timer: pause at this wall-clock time (ms), or at the end of the track. */
+    val sleepAt: Long? = null,
+    val sleepAtTrackEnd: Boolean = false,
     val deviceId: String? = null,
     val deviceName: String? = null,
     val plan: OutputPlan? = null,
@@ -81,7 +85,14 @@ class DesktopPlayer(
 
     private val listener = object : PlaybackListener {
         override fun onState(state: PlayState) = _ui.update { it.copy(state = state) }
-        override fun onTrackChanged(index: Int, item: QueueItem, plan: OutputPlan) = _ui.update { it.copy(index = index, plan = plan, error = null) }
+        override fun onTrackChanged(index: Int, item: QueueItem, plan: OutputPlan) {
+            if (_ui.value.sleepAtTrackEnd && index != _ui.value.index) sleepAtTrackEnd()
+            _ui.update { it.copy(index = index, plan = plan, error = null) }
+        }
+        override fun onQueueChanged(items: List<QueueItem>, index: Int) {
+            val byKey = (_ui.value.queue + originalQueue).associateBy { it.key }
+            _ui.update { it.copy(queue = items.mapNotNull { q -> byKey[q.id] }, index = index) }
+        }
         override fun onPosition(index: Int, positionMs: Long, durationMs: Long) = _ui.update { it.copy(positionMs = positionMs, durationMs = durationMs) }
         override fun onTrackDecoded(index: Int, item: QueueItem, md5: Md5Status) = _ui.update { it.copy(md5 = it.md5 + (item.id to md5)) }
         override fun onError(index: Int, item: QueueItem?, error: Throwable) =
@@ -181,8 +192,12 @@ class DesktopPlayer(
     init { background.scheduleWithFixedDelay(::poll, pollMs, pollMs, TimeUnit.MILLISECONDS) }
 
     fun playQueue(tracks: List<DesktopTrack>, start: Int) {
-        _ui.update { it.copy(queue = tracks, index = start, positionMs = 0, durationMs = tracks.getOrNull(start)?.durationMs ?: 0, error = null) }
-        playback.setQueue(tracks.map { it.toQueueItem() }, start, play = true)
+        originalQueue = tracks
+        val shuffleOn = _ui.value.shuffle
+        val order = if (shuffleOn) listOfNotNull(tracks.getOrNull(start)) + tracks.filterIndexed { i, _ -> i != start }.shuffled() else tracks
+        val at = if (shuffleOn) 0 else start
+        _ui.update { it.copy(queue = order, index = at, positionMs = 0, durationMs = order.getOrNull(at)?.durationMs ?: 0, error = null) }
+        playback.setQueue(order.map { it.toQueueItem() }, at, play = true)
         measureQueue()
     }
 
@@ -197,6 +212,49 @@ class DesktopPlayer(
     }
 
     fun pause() = playback.pause()
+
+    private var originalQueue: List<DesktopTrack> = emptyList()
+    private fun apply(order: List<DesktopTrack>) = playback.replaceQueue(order.map { it.toQueueItem() })
+
+    /** Plays [tracks] in random order with shuffle on. */
+    fun shufflePlay(tracks: List<DesktopTrack>) { if (tracks.isEmpty()) return; _ui.update { it.copy(shuffle = true) }; playQueue(tracks, kotlin.random.Random.nextInt(tracks.size)) }
+
+    fun toggleShuffle() {
+        val u = _ui.value; val on = !u.shuffle
+        _ui.update { it.copy(shuffle = on) }
+        if (u.queue.isEmpty()) return
+        if (on) { originalQueue = u.queue; apply(listOfNotNull(u.queue.getOrNull(u.index)) + u.queue.filterIndexed { i, _ -> i != u.index }.shuffled()) }
+        else { val present = u.queue.map { it.key }.toSet(); apply(originalQueue.filter { it.key in present } + u.queue.filter { q -> originalQueue.none { it.key == q.key } }) }
+    }
+
+    fun playNext(tracks: List<DesktopTrack>) {
+        val u = _ui.value
+        if (u.queue.isEmpty()) { playQueue(tracks, 0); return }
+        originalQueue = originalQueue + tracks
+        apply(u.queue.take(u.index + 1) + tracks + u.queue.drop(u.index + 1))
+    }
+    fun addToQueue(tracks: List<DesktopTrack>) { val u = _ui.value; if (u.queue.isEmpty()) playQueue(tracks, 0) else { originalQueue = originalQueue + tracks; apply(u.queue + tracks) } }
+    fun removeFromQueue(i: Int) { val u = _ui.value; if (i != u.index && i in u.queue.indices) apply(u.queue.filterIndexed { k, _ -> k != i }) }
+    fun moveInQueue(from: Int, to: Int) { val q = _ui.value.queue.toMutableList(); if (from in q.indices && to in q.indices) { q.add(to, q.removeAt(from)); apply(q) } }
+
+    /** Tracks removed from the library (deleted): out of the queue; the playing one stops. */
+    fun removeTracks(keys: Set<String>) {
+        val u = _ui.value
+        originalQueue = originalQueue.filter { it.key !in keys }
+        if (u.queue.getOrNull(u.index)?.key in keys) {
+            val rest = u.queue.filter { it.key !in keys }
+            if (rest.isEmpty()) { playback.stop(); _ui.update { it.copy(queue = emptyList(), index = -1) } } else playQueue(rest, 0)
+        } else apply(u.queue.filter { it.key !in keys })
+    }
+
+    private fun sleepAtTrackEnd() { Thread { pause(); setSleepTimer(null) }.start() }
+    private val sleepTimer = java.util.Timer("fidelis-sleep", true)
+    private var sleepTask: java.util.TimerTask? = null
+    fun setSleepTimer(minutes: Int?, endOfTrack: Boolean = false) {
+        sleepTask?.cancel(); sleepTask = null
+        if (minutes != null) sleepTask = object : java.util.TimerTask() { override fun run() { playback.pause(); _ui.update { it.copy(sleepAt = null) } } }.also { sleepTimer.schedule(it, minutes * 60_000L) }
+        _ui.update { it.copy(sleepAt = minutes?.let { m -> System.currentTimeMillis() + m * 60_000L }, sleepAtTrackEnd = endOfTrack) }
+    }
     /** Local audio can be heard: playing, or a pause not yet applied by the engine thread. */
     fun audible(): Boolean = _ui.value.state == PlayState.PLAYING
 

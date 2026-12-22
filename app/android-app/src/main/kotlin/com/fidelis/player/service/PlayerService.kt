@@ -54,6 +54,11 @@ data class PlayerUiState(
     /** Decode integrity of the current track (VERIFIED = MD5 matched after a full decode). */
     val md5: Md5Status? = null,
     val repeat: RepeatMode = RepeatMode.OFF,
+    /** Shuffle on: [queue] is in shuffled order; turning it off restores the original order. */
+    val shuffle: Boolean = false,
+    /** Sleep timer: playback pauses at this wall-clock time (ms), or at the end of the track when [sleepAtTrackEnd]. */
+    val sleepAt: Long? = null,
+    val sleepAtTrackEnd: Boolean = false,
     val dumpGranted: Boolean = false,
     val error: String? = null,
     /** DSP settings of the current output (USB DAC by product name, or the phone): off = bit-perfect path. */
@@ -206,8 +211,76 @@ class PlayerService : Service() {
     fun playQueue(items: List<QueueItem>, start: Int) = startLocal {
         requestDirectPermission()
         if (!requestFocus()) return@startLocal
-        _ui.update { it.copy(queue = items, index = start, error = null, md5 = null, output = null) }
-        engine.setQueue(items, start, play = true)
+        originalQueue = items
+        val shuffleOn = _ui.value.shuffle
+        val order = if (shuffleOn) com.fidelis.playback.QueueOrder.shuffled(items, start) else items
+        val at = if (shuffleOn) 0 else start
+        _ui.update { it.copy(queue = order, index = at, error = null, md5 = null, output = null) }
+        engine.setQueue(order, at, play = true)
+    }
+
+    /** The queue in its original (unshuffled) order. */
+    private var originalQueue: List<QueueItem> = emptyList()
+
+    /** Plays [items] in random order with shuffle on ("Shuffle all", "Shuffle album"). */
+    fun shufflePlay(items: List<QueueItem>) {
+        if (items.isEmpty()) return
+        _ui.update { it.copy(shuffle = true) }
+        playQueue(items, kotlin.random.Random.nextInt(items.size))
+    }
+
+    fun toggleShuffle() {
+        val u = _ui.value
+        val on = !u.shuffle
+        _ui.update { it.copy(shuffle = on) }
+        if (u.queue.isEmpty()) return
+        if (on) { originalQueue = u.queue; engine.replaceQueue(com.fidelis.playback.QueueOrder.shuffled(u.queue, u.index)) }
+        else engine.replaceQueue(com.fidelis.playback.QueueOrder.unshuffled(originalQueue, u.queue))
+    }
+
+    /** Files deleted from the phone: drop them from the queue (the playing one stops if it was deleted). */
+    fun removeFromLibrary(ids: Set<String>) {
+        val u = _ui.value
+        val cur = u.queue.getOrNull(u.index)
+        originalQueue = originalQueue.filter { it.id !in ids }
+        if (cur != null && cur.id in ids) {
+            val rest = u.queue.filter { it.id !in ids }
+            if (rest.isEmpty()) { engine.stop(); _ui.update { it.copy(queue = emptyList(), index = -1) } }
+            else { val next = u.queue.drop(u.index + 1).firstOrNull { it.id !in ids }; playQueue(rest, next?.let { rest.indexOf(it) } ?: 0) }
+        } else engine.replaceQueue(u.queue.filter { it.id !in ids })
+    }
+
+    fun playNext(items: List<QueueItem>) {
+        val u = _ui.value
+        if (u.queue.isEmpty()) { playQueue(items, 0); return }
+        originalQueue = com.fidelis.playback.QueueOrder.playNext(originalQueue, originalQueue.indexOfFirst { it.id == u.queue.getOrNull(u.index)?.id }, items)
+        engine.replaceQueue(com.fidelis.playback.QueueOrder.playNext(u.queue, u.index, items))
+    }
+
+    fun addToQueue(items: List<QueueItem>) {
+        val u = _ui.value
+        if (u.queue.isEmpty()) { playQueue(items, 0); return }
+        originalQueue = originalQueue + items
+        engine.replaceQueue(u.queue + items)
+    }
+
+    fun removeFromQueue(index: Int) {
+        val u = _ui.value
+        if (index == u.index || index !in u.queue.indices) return
+        val id = u.queue[index].id
+        originalQueue = originalQueue.filter { it.id != id }
+        engine.replaceQueue(com.fidelis.playback.QueueOrder.remove(u.queue, index))
+    }
+
+    fun moveInQueue(from: Int, to: Int) = engine.replaceQueue(com.fidelis.playback.QueueOrder.move(_ui.value.queue, from, to))
+
+    // ---- sleep timer ---------------------------------------------------------------------------
+    private val sleepRunnable = Runnable { pause(); _ui.update { it.copy(sleepAt = null) } }
+    /** Pauses after [minutes] (null = cancel); [endOfTrack] pauses when the current track ends instead. */
+    fun setSleepTimer(minutes: Int?, endOfTrack: Boolean = false) {
+        main.removeCallbacks(sleepRunnable)
+        if (minutes != null) main.postDelayed(sleepRunnable, minutes * 60_000L)
+        _ui.update { it.copy(sleepAt = minutes?.let { m -> System.currentTimeMillis() + m * 60_000L }, sleepAtTrackEnd = endOfTrack) }
     }
     fun toggle() {
         pausedByFocus = false
@@ -221,6 +294,7 @@ class PlayerService : Service() {
     fun handleSpotifyRedirect(uri: android.net.Uri) = spotify.completeLogin(uri)
     fun pause() { pausedByFocus = false; engine.pause() }
     fun next() = engine.next()
+    fun jumpTo(index: Int) = engine.jumpTo(index)
     fun previous() = engine.previous()
     fun seekTo(ms: Long) = engine.seekTo(ms)
     fun cycleRepeat() {
@@ -439,7 +513,9 @@ class PlayerService : Service() {
             }
             if (state == PlayState.PLAYING) scheduleVerify(1500)
         }
+        override fun onQueueChanged(items: List<QueueItem>, index: Int) { _ui.update { it.copy(queue = items, index = index) } }
         override fun onTrackChanged(index: Int, item: QueueItem, plan: OutputPlan) {
+            if (_ui.value.sleepAtTrackEnd && index != _ui.value.index) { main.post { pause(); setSleepTimer(null) } }
             _ui.update { it.copy(index = index, plan = plan, output = null, md5 = null, sourceLabel = engine.sourceLabel(item), report = null) }
             refreshPath()
             main.post { updateSession(); updateForeground() }

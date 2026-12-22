@@ -32,6 +32,8 @@ interface PlaybackListener {
     /** Decode of a track finished; [md5] is VERIFIED only for a complete, unseeked, bit-exact decode. */
     fun onTrackDecoded(index: Int, item: QueueItem, md5: Md5Status) {}
     fun onError(index: Int, item: QueueItem?, error: Throwable) {}
+    /** The queue was reordered or edited ([replaceQueue]); [index] is where the audible track now is. */
+    fun onQueueChanged(items: List<QueueItem>, index: Int) {}
 }
 
 /**
@@ -77,6 +79,7 @@ class PlaybackEngine(
         data object Next : Cmd
         data object Previous : Cmd
         data class Repeat(val mode: RepeatMode) : Cmd
+        data class ReplaceQueue(val items: List<QueueItem>) : Cmd
         data object Stop : Cmd
         data object Reopen : Cmd
         data object Reconfigure : Cmd
@@ -180,6 +183,14 @@ class PlaybackEngine(
     fun next() = cmds.put(Cmd.Next)
     fun previous() = cmds.put(Cmd.Previous)
     fun setRepeat(mode: RepeatMode) = cmds.put(Cmd.Repeat(mode))
+
+    /**
+     * Replaces the queue without interrupting playback (shuffle, reorder, remove, play next, add).
+     * The playing track keeps playing; tracks already decoded ahead stay right after it, so gapless
+     * output is never cut. Items are matched by [QueueItem.id]. The final order is reported
+     * through [PlaybackListener.onQueueChanged].
+     */
+    fun replaceQueue(items: List<QueueItem>) = cmds.put(Cmd.ReplaceQueue(items.toList()))
     fun stop() = cmds.put(Cmd.Stop)
     /**
      * The output device changed: re-negotiate and reopen the sink, keep the position, stay
@@ -361,6 +372,7 @@ class PlaybackEngine(
                 if (currentPositionMs() > 3000 || audibleIndex <= 0) seek(0) else startTrack(audibleIndex - 1, true)
             }
             is Cmd.Repeat -> repeat = c.mode
+            is Cmd.ReplaceQueue -> replace(c.items)
             is Cmd.Report -> c.result.complete(runCatching { buildReport() }.getOrNull())
             Cmd.Stop -> { generation++; sink.pause(); sinkFlush(); closeDecoder(); boundaries.clear(); pendingNext = null; draining = false; eosSignalled = false; setState(PlayState.IDLE) }
             Cmd.Reopen -> {
@@ -387,6 +399,33 @@ class PlaybackEngine(
             Cmd.Quit -> return false
         }
         return true
+    }
+
+    private fun replace(items: List<QueueItem>) {
+        val old = queue
+        if (old.isEmpty() || audibleIndex !in old.indices) {
+            queue = items
+            listener.onQueueChanged(queue, audibleIndex.coerceAtMost(queue.size - 1))
+            return
+        }
+        // Items already in the pipeline: the audible one, any later boundaries, the decoding one, the pending next.
+        val committed = (listOf(audibleIndex) + boundaries.map { it.index } + listOfNotNull(decIndex.takeIf { it >= 0 }, pendingNext))
+            .filter { it in old.indices }.distinct().map { old[it] }
+        val ids = committed.map { it.id }.toSet()
+        val rest = items.filter { it.id !in ids }
+        val anchor = items.indexOfFirst { it.id == old[audibleIndex].id }.let { if (it < 0) 0 else items.take(it).count { x -> x.id !in ids } }
+        val next = rest.take(anchor) + committed + rest.drop(anchor)
+        val pos = HashMap<String, Int>(); next.forEachIndexed { i, q -> pos.putIfAbsent(q.id, i) }
+        fun map(i: Int): Int = old.getOrNull(i)?.let { pos[it.id] } ?: -1
+        val newMeta = HashMap<Int, TrackMeta>(); meta.forEach { (k, v) -> map(k).takeIf { it >= 0 }?.let { newMeta[it] = v } }
+        meta.clear(); meta.putAll(newMeta)
+        val bs = boundaries.map { it.copy(index = map(it.index)) }
+        boundaries.clear(); boundaries.addAll(bs)
+        decIndex = if (decIndex >= 0) map(decIndex) else decIndex
+        pendingNext = pendingNext?.let { map(it) }
+        audibleIndex = map(audibleIndex)
+        queue = next
+        listener.onQueueChanged(queue, audibleIndex)
     }
 
     private fun nextIndex(userInitiated: Boolean): Int? {

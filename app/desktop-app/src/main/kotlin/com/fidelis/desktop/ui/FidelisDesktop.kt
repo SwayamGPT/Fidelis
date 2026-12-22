@@ -47,6 +47,8 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.Checkbox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -208,7 +210,9 @@ private fun NowPlayingPage(app: DesktopApp, ui: PlayerUi, cover: Cover?, onBrows
                 Seek(app, ui)
                 Spacer(Modifier.height(12.dp))
                 Transport(app, ui, big = true)
-                Spacer(Modifier.height(28.dp))
+                Spacer(Modifier.height(8.dp))
+                app.player?.let { QueueAndTimer(it, ui) }
+                Spacer(Modifier.height(20.dp))
                 HiFiReadout(ui)
                 app.player?.let { p -> LyricsPanel(p, t, ui.positionMs) }
                 app.player?.let { p -> CastSection(p, t, ui.positionMs) }
@@ -238,14 +242,52 @@ private fun Transport(app: DesktopApp, ui: PlayerUi, big: Boolean) {
     val accent = MaterialTheme.colorScheme.primary
     val size = if (big) 72.dp else 48.dp
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (big) 20.dp else 8.dp)) {
-        IconButton(onClick = { p?.setRepeat(RepeatMode.entries[(ui.repeat.ordinal + 1) % RepeatMode.entries.size]) }) {
-            Icon(if (ui.repeat == RepeatMode.ONE) FIcons.RepeatOne else FIcons.Repeat, "Repeat", tint = if (ui.repeat == RepeatMode.OFF) Fx.TextFaint else accent)
-        }
+        IconButton(onClick = { p?.toggleShuffle() }) { Icon(FIcons.Shuffle, if (ui.shuffle) "Shuffle on" else "Shuffle off", tint = if (ui.shuffle) accent else Fx.TextFaint) }
         IconButton(onClick = { p?.previous() }, enabled = p != null) { Icon(FIcons.Prev, "Previous", tint = Fx.Text, modifier = Modifier.size(if (big) 34.dp else 26.dp)) }
         Box(Modifier.size(size).background(accent, CircleShape).clickable(enabled = p != null && ui.queue.isNotEmpty()) { app.toggleLocal() }, contentAlignment = Alignment.Center) {
             Icon(if (ui.state == PlayState.PLAYING) FIcons.Pause else FIcons.Play, "Play or pause", tint = Fx.Bg, modifier = Modifier.size(size * 0.5f))
         }
         IconButton(onClick = { p?.next() }, enabled = p != null) { Icon(FIcons.Next, "Next", tint = Fx.Text, modifier = Modifier.size(if (big) 34.dp else 26.dp)) }
+        IconButton(onClick = { p?.setRepeat(RepeatMode.entries[(ui.repeat.ordinal + 1) % RepeatMode.entries.size]) }) {
+            Icon(if (ui.repeat == RepeatMode.ONE) FIcons.RepeatOne else FIcons.Repeat, "Repeat", tint = if (ui.repeat == RepeatMode.OFF) Fx.TextFaint else accent)
+        }
+    }
+}
+
+/** Sleep timer menu and the play queue (jump, reorder, remove). */
+@Composable
+private fun QueueAndTimer(p: com.fidelis.desktop.player.DesktopPlayer, ui: PlayerUi) {
+    val accent = MaterialTheme.colorScheme.primary
+    var sleep by remember { mutableStateOf(false) }
+    var showQueue by remember { mutableStateOf(false) }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        TextButton(onClick = { showQueue = !showQueue }) { Icon(FIcons.Queue, null, tint = Fx.TextDim, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(if (showQueue) "Hide queue" else "Queue (${ui.queue.size})") }
+        Box {
+            TextButton(onClick = { sleep = true }) {
+                Icon(FIcons.Timer, null, tint = if (ui.sleepAt != null || ui.sleepAtTrackEnd) accent else Fx.TextDim, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(6.dp))
+                Text(ui.sleepAt?.let { "Sleep in ${((it - System.currentTimeMillis()) / 60_000).coerceAtLeast(0) + 1} min" } ?: if (ui.sleepAtTrackEnd) "Sleep after this track" else "Sleep timer")
+            }
+            DropdownMenu(sleep, { sleep = false }, containerColor = Fx.SurfaceHigh) {
+                listOf(15, 30, 45, 60, 90).forEach { m -> DropdownMenuItem(text = { Text("$m minutes") }, onClick = { sleep = false; p.setSleepTimer(m) }) }
+                DropdownMenuItem(text = { Text("End of this track") }, onClick = { sleep = false; p.setSleepTimer(null, endOfTrack = true) })
+                if (ui.sleepAt != null || ui.sleepAtTrackEnd) DropdownMenuItem(text = { Text("Cancel timer") }, onClick = { sleep = false; p.setSleepTimer(null) })
+            }
+        }
+    }
+    if (showQueue) Column(Modifier.fillMaxWidth().background(Fx.Surface, RoundedCornerShape(12.dp)).padding(8.dp)) {
+        ui.queue.forEachIndexed { i, t ->
+            val cur = i == ui.index
+            Row(Modifier.fillMaxWidth().clickable { p.jumpTo(i) }.padding(horizontal = 8.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("${i + 1}", Modifier.width(32.dp), color = Fx.TextFaint, style = MaterialTheme.typography.labelSmall)
+                Text(t.title + " · " + t.artist, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    color = if (cur) accent else if (i < ui.index) Fx.TextFaint else Fx.Text, fontWeight = if (cur) FontWeight.SemiBold else FontWeight.Normal)
+                if (!cur) {
+                    TextButton(onClick = { p.moveInQueue(i, i - 1) }, enabled = i > 0) { Text("↑") }
+                    TextButton(onClick = { p.moveInQueue(i, i + 1) }, enabled = i < ui.queue.size - 1) { Text("↓") }
+                    IconButton(onClick = { p.removeFromQueue(i) }) { Icon(FIcons.Delete, "Remove from queue", tint = Fx.TextFaint, modifier = Modifier.size(18.dp)) }
+                }
+            }
+        }
     }
 }
 
@@ -326,11 +368,31 @@ private fun LibraryPage(app: DesktopApp, st: AppState, ui: PlayerUi) {
     val album = st.albums.firstOrNull { it.key == open }
     if (album != null) { AlbumPage(app, album, ui) { open = null }; return }
     Column(Modifier.fillMaxSize()) {
-        PageTitle("Library", "${st.albums.size} albums · ${st.source}${if (st.loading) " · loading…" else ""} · ${st.hub}") { LibraryActions(app, st, ui) }
+        PageTitle("Library", "${st.albums.size} albums · ${st.albums.sumOf { it.tracks.size }} tracks · ${st.source}${if (st.loading) " · loading…" else ""} · ${st.hub}") {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Button(onClick = { app.player?.shufflePlay(st.albums.flatMap { it.tracks }) }, enabled = st.albums.isNotEmpty(), shape = RoundedCornerShape(50)) {
+                    Icon(FIcons.Shuffle, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Shuffle all")
+                }
+                Spacer(Modifier.width(8.dp))
+                LibraryActions(app, st, ui)
+            }
+        }
         OutlinedTextField(filter, { filter = it }, Modifier.padding(horizontal = 28.dp).widthIn(max = 420.dp).fillMaxWidth(), singleLine = true,
             placeholder = { Text("Filter albums and artists") }, leadingIcon = { Icon(Icons.Default.Search, null, tint = Fx.TextDim) }, shape = RoundedCornerShape(14.dp))
         val q = filter.trim().lowercase()
-        val shown = remember(st.albums, q) { if (q.isEmpty()) st.albums else st.albums.filter { q in it.title.lowercase() || q in it.artist.lowercase() } }
+        var sort by remember { mutableStateOf("Artist") }
+        val shown = remember(st.albums, q, sort) {
+            (if (q.isEmpty()) st.albums else st.albums.filter { q in it.title.lowercase() || q in it.artist.lowercase() }).let { l -> when (sort) {
+                "Title" -> l.sortedBy { it.title.lowercase() }
+                "Year" -> l.sortedByDescending { it.year ?: 0 }
+                "Quality" -> l.sortedByDescending { a -> a.tracks.maxOfOrNull { it.format } ?: "" }
+                else -> l
+            } }
+        }
+        Row(Modifier.padding(horizontal = 28.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Sort", color = Fx.TextFaint, style = MaterialTheme.typography.labelMedium)
+            listOf("Artist", "Title", "Year", "Quality").forEach { o -> TextButton(onClick = { sort = o }) { Text(o, color = if (o == sort) MaterialTheme.colorScheme.primary else Fx.TextDim) } }
+        }
         if (shown.isEmpty()) Text(if (st.albums.isEmpty()) "No music yet: open a folder, start the hub, or find albums in Search." else "Nothing matches.", color = Fx.TextDim, modifier = Modifier.padding(28.dp))
         LazyVerticalGrid(GridCells.Adaptive(180.dp), Modifier.fillMaxSize(), contentPadding = PaddingValues(28.dp, 16.dp),
             horizontalArrangement = Arrangement.spacedBy(20.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) {
@@ -385,7 +447,21 @@ private fun AlbumPage(app: DesktopApp, album: DesktopAlbum, ui: PlayerUi, onBack
                     Pill("${album.tracks.size} tracks")
                 }
                 Spacer(Modifier.height(14.dp))
-                Button(onClick = { app.playLocal(album.tracks, 0) }, shape = RoundedCornerShape(50)) { Icon(FIcons.Play, null, Modifier.size(20.dp)); Spacer(Modifier.width(6.dp)); Text("Play") }
+                var confirm by remember { mutableStateOf(false) }
+                var note by remember { mutableStateOf<String?>(null) }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Button(onClick = { app.playLocal(album.tracks, 0) }, shape = RoundedCornerShape(50)) { Icon(FIcons.Play, null, Modifier.size(20.dp)); Spacer(Modifier.width(6.dp)); Text("Play") }
+                    OutlinedButton(onClick = { app.player?.shufflePlay(album.tracks) }, shape = RoundedCornerShape(50)) { Icon(FIcons.Shuffle, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Shuffle") }
+                    TextButton(onClick = { app.player?.playNext(album.tracks) }) { Text("Play next") }
+                    TextButton(onClick = { app.player?.addToQueue(album.tracks) }) { Text("Add to queue") }
+                    TextButton(onClick = { confirm = true }) { Icon(FIcons.Delete, null, tint = Fx.Bad, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(4.dp)); Text("Delete album", color = Fx.Bad) }
+                }
+                note?.let { Text(it, color = Fx.TextDim, style = MaterialTheme.typography.bodySmall) }
+                if (confirm) AlertDialog(onDismissRequest = { confirm = false }, containerColor = Fx.SurfaceHigh,
+                    title = { Text("Delete “${album.title}”?") },
+                    text = { Text("${album.tracks.size} files will be moved to the Recycle Bin.") },
+                    confirmButton = { TextButton(onClick = { confirm = false; note = app.deleteTracks(album.tracks); onBack() }) { Text("Delete", color = Fx.Bad) } },
+                    dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } })
             }
         }
         Spacer(Modifier.height(16.dp))
@@ -401,6 +477,15 @@ private fun AlbumPage(app: DesktopApp, album: DesktopAlbum, ui: PlayerUi, onBack
                     if (ui.md5[t.key] == Md5Status.VERIFIED) { Pill("MD5 ✓", Fx.Good); Spacer(Modifier.width(10.dp)) }
                     Text(t.format, Modifier.width(64.dp), style = MaterialTheme.typography.labelMedium, color = Fx.TextFaint)
                     Text(formatMs(t.durationMs), Modifier.width(56.dp), style = MaterialTheme.typography.bodySmall, color = Fx.TextDim)
+                    var menu by remember { mutableStateOf(false) }
+                    Box {
+                        IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "More", tint = Fx.TextFaint) }
+                        DropdownMenu(menu, { menu = false }, containerColor = Fx.SurfaceHigh) {
+                            DropdownMenuItem(text = { Text("Play next") }, onClick = { menu = false; app.player?.playNext(listOf(t)) })
+                            DropdownMenuItem(text = { Text("Add to queue") }, onClick = { menu = false; app.player?.addToQueue(listOf(t)) })
+                            DropdownMenuItem(text = { Text("Delete file", color = Fx.Bad) }, onClick = { menu = false; app.deleteTracks(listOf(t)) })
+                        }
+                    }
                 }
             }
         }
