@@ -18,6 +18,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.DropdownMenu
@@ -61,6 +63,7 @@ fun NowPlayingScreen(
     onOverlay: (Overlay) -> Unit, onRescan: () -> Unit, onBrowse: () -> Unit, onSearch: () -> Unit,
 ) {
     val item = ui.queue.getOrNull(ui.index)
+    var inspecting by remember { mutableStateOf<com.fidelis.playback.QueueItem?>(null) }
     Box(Modifier.fillMaxSize()) {
         // Backdrop: the cover, blurred and darkened.
         if (art != null) {
@@ -78,9 +81,11 @@ fun NowPlayingScreen(
                         DropdownMenuItem({ Text("Hub (optional)") }, { menu = false; onOverlay(Overlay.HUB) })
                         DropdownMenuItem({ Text("Spotify") }, { menu = false; onOverlay(Overlay.SPOTIFY) })
                         DropdownMenuItem({ Text("Rescan library") }, { menu = false; onRescan() })
+                        if (item != null) DropdownMenuItem({ Text("Inspect this file") }, { menu = false; inspecting = item })
                     }
                 }
             }
+            inspecting?.let { it -> InspectDialog(it) { inspecting = null } }
             val sp = service?.spotify
             val spUi = sp?.ui?.collectAsState()?.value
             val spState = sp?.state?.collectAsState(null)?.value
@@ -241,4 +246,63 @@ private fun OutputDetails(ui: PlayerUiState, svc: PlayerService) {
             style = MaterialTheme.typography.bodySmall, color = Fx.Warn, modifier = Modifier.padding(top = 4.dp))
         TextButton(onClick = svc::recheckOutput) { Text("Re-check") }
     }
+}
+
+/** The authenticity report for one file: each finding with its confidence and evidence, and the spectrum. */
+@Composable
+private fun InspectDialog(item: com.fidelis.playback.QueueItem, onClose: () -> Unit) {
+    var report by remember(item.id) { mutableStateOf<com.fidelis.library.inspect.InspectionReport?>(null) }
+    var failed by remember(item.id) { mutableStateOf<String?>(null) }
+    LaunchedEffect(item.id) {
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            runCatching {
+                item.open().use { src ->
+                    if (com.fidelis.codec.flac.Decoders.sniff(src) != com.fidelis.codec.flac.Decoders.Kind.FLAC) null
+                    else com.fidelis.library.inspect.Inspector.inspect(src)
+                }
+            }.onSuccess { r -> if (r == null) failed = "Inspection covers FLAC files. DSD files have no checksum to verify." else report = r }
+             .onFailure { failed = it.message ?: "inspection failed" }
+        }
+    }
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    AlertDialog(onDismissRequest = onClose, containerColor = Fx.SurfaceHigh,
+        confirmButton = { TextButton(onClick = onClose) { Text("Close") } },
+        dismissButton = { report?.let { r -> TextButton(onClick = { clipboard.setText(androidx.compose.ui.text.AnnotatedString(r.toText())) }) { Text("Copy") } } },
+        title = { Text("Inspect: ${item.title}") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                val r = report
+                when {
+                    failed != null -> Text(failed!!, color = Fx.Warn)
+                    r == null -> Text("Decoding the whole file and measuring…", color = Fx.TextDim)
+                    else -> {
+                        Text(r.chip, fontWeight = FontWeight.SemiBold, color = if (r.findings.any { it.problem && it.confidence != com.fidelis.library.inspect.Confidence.WEAK }) Fx.Warn else Fx.Good)
+                        Spectrum(r.spectrum)
+                        r.findings.forEach { f ->
+                            Text("${f.property}: ${f.verdict}", style = MaterialTheme.typography.bodyMedium, color = if (f.problem) Fx.Warn else Fx.Text, modifier = Modifier.padding(top = 8.dp))
+                            Text(f.confidence.label, style = MaterialTheme.typography.labelSmall, color = Fx.TextFaint)
+                            f.evidence.forEach { e -> Text("· $e", style = MaterialTheme.typography.bodySmall, color = Fx.TextDim) }
+                        }
+                        Text("Cannot be established: " + r.cannotEstablish.joinToString("; "), style = MaterialTheme.typography.bodySmall, color = Fx.TextFaint, modifier = Modifier.padding(top = 8.dp))
+                    }
+                }
+            }
+        })
+}
+
+@Composable
+private fun Spectrum(points: List<Pair<Double, Double>>) {
+    if (points.isEmpty()) return
+    val line = Fx.DefaultAccent
+    androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(110.dp).padding(top = 8.dp)) {
+        val maxHz = points.last().first
+        val path = androidx.compose.ui.graphics.Path()
+        points.forEachIndexed { i, (hz, db) ->
+            val x = (hz / maxHz * size.width).toFloat()
+            val y = ((-db.coerceIn(-140.0, 10.0) + 10) / 150 * size.height).toFloat()
+            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        }
+        drawPath(path, line, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2f))
+    }
+    Text("Average spectrum, 0 to ${"%.1f".format(java.util.Locale.ROOT, points.last().first / 1000)} kHz", style = MaterialTheme.typography.labelSmall, color = Fx.TextFaint)
 }

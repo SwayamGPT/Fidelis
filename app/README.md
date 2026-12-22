@@ -223,3 +223,29 @@ Both apps have their own Soulseek client: no PC, no slskd, no hub.
   and the Windows endpoint volume (read only: exclusive streams bypass it) are in the report.
 - **One instance:** a second Fidelis is refused, because two players would compete for the exclusive device.
 - **ASIO:** not shipped. See `docs/windows-asio.md`.
+
+## Authenticity inspector (P6)
+
+Every download and every library file gets one full-decode inspection (`library/inspect`). Each
+property is reported separately, with its evidence and a confidence level: Confirmed, Strong
+evidence, Weak evidence, Unknown.
+
+- **Integrity:** frame CRCs, MD5 and declared length. Confirmed pass or fail.
+- **Bit depth:** padded low bits are an exact finding (e.g. 16-bit audio in a 24-bit file).
+- **Bandwidth:** wideband, or band-limited at X kHz. On its own this never means "fake".
+- **Upscaled** (88.2 kHz and up): content ending at an old Nyquist frequency, a flat empty
+  floor above it, and mirror images. Two indicators are needed for Strong.
+- **Lossy history:** an encoder-style shelf, plus a transform-codec signature. When the file is
+  re-analysed with a 576- or 1024-sample lapped transform at the codec's alignment, dropped bands
+  come back empty. Two indicators are needed for Strong. A high-bitrate encode can leave no
+  trace, so the result reads "Not detected", never "clean".
+
+**Calibration** is checked in CI (InspectorTest): 30 genuine masters, all of which pass. They
+include band-limited 16 and 20 kHz masters, dithered 16-bit, noisy 24-bit and 96 kHz files, and
+none reaches Strong. The lapped-transform corpus is detected 4/4. The test codec is not MP3 or
+AAC, so real-world detection rates are not claimed.
+
+**Acquisition** rejects only confirmed damage by default. Stricter policies (reject Strong lossy,
+Strong upscaled, or both) are in `EngineConfig.inspectPolicy`. Downloads and library rows show
+the result as a label. Now Playing → ⋮ → Inspect this file (or "Inspect this file" in the DSP
+pane on Windows) shows the full report and the spectrum.

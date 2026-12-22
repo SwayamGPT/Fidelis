@@ -86,8 +86,9 @@ class EngineTest {
         val row = lib.db.filesQueries.fileByPath(dest.toPath().toRealPath().toString()).executeAsOne()
         assertEquals("CLAIMED_LOSSLESS", row.source_authenticity)
         assertEquals(songId.recordingId, lib.db.catalogQueries.recordingByMbid(songId.recordingId!!).executeAsOne().mbid)
-        assertEquals(listOf("downloaded", "verified", "metadata", "promoted", "committed", "complete"),
+        assertEquals(listOf("downloaded", "inspected", "verified", "metadata", "promoted", "committed", "complete"),
             lib.db.acquisitionQueries.journalOf(d.id).executeAsList().map { it.step })
+        assertTrue(e.list().single { it.id == d.id }.quality != null, "the inspection's label is shown with the download")
         assertFalse(localPathFor(slskdDl, remote).exists(), "slskd copy cleaned up")
         assertTrue(File(music, ".fidelis-staging").list().isNullOrEmpty())
         assertTrue(events.map { it.state }.containsAll(listOf(States.CANDIDATES_FOUND, States.DOWNLOADING, States.VERIFYING, States.IMPORTING, States.AVAILABLE)))

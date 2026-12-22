@@ -36,6 +36,8 @@ data class EngineConfig(
     val tickMs: Long = 1000,
     /** How long the metadata step waits for a folder cover that is still downloading. */
     val coverWaitMs: Long = 5 * 60_000,
+    /** What the authenticity inspection may reject. By default only confirmed damage. */
+    val inspectPolicy: com.fidelis.library.inspect.InspectPolicy = com.fidelis.library.inspect.InspectPolicy.DEFAULT,
 )
 
 /** Persisted per-download engine state (downloads.work). */
@@ -64,6 +66,9 @@ data class Work(
     val trackNumber: Int? = null,
     /** The downloaded file's own tags (direct picks without a MusicBrainz match keep them). */
     val ownTags: Map<String, List<String>> = emptyMap(),
+    /** The inspection's label and findings (text) once verified. */
+    val quality: String? = null,
+    val inspection: String? = null,
 )
 
 /** A file the user picked from search results. */
@@ -174,7 +179,7 @@ class AcquisitionEngine(
                 it.lengthSec?.let { s -> s * 1000L }, it.review) },
             d.created_at, d.updated_at,
             bytes = w.lastBytes, sizeBytes = sel?.size,
-            source = sel?.let { "${it.user} · ${it.filename.split('\\', '/').last()}" })
+            source = sel?.let { "${it.user} · ${it.filename.split('\\', '/').last()}" }, quality = w.quality)
     }
 
     // ---- duplicate guard ------------------------------------------------------------------------
@@ -356,16 +361,12 @@ class AcquisitionEngine(
         if (f == null || !f.isFile) return nextCandidate(d, w, "downloaded file missing")
         val c = selected(w)
         if (c != null && f.length() != c.size) return reject(d, w, f, "size ${f.length()} differs from advertised ${c.size}")
-        val (ok, why, durationMs) = try {
-            FlacDecoder(ChannelSource.open(f)).use { dec ->
-                while (dec.decodeFrame() != null) { /* CRC-checked */ }
-                when (dec.md5Status) {
-                    Md5Status.MISMATCH -> Triple(false, "decoded audio does not match its MD5", dec.info.durationMs)
-                    else -> Triple(true, null, dec.info.durationMs)
-                }
-            }
-        } catch (e: FlacFormatException) { Triple(false, "not a valid FLAC: ${e.message}", 0L) }
-        if (!ok) return reject(d, w, f, why!!)
+        // Full decode (frame CRCs, MD5, length) plus the authenticity inspection, in one pass.
+        val report = ChannelSource.open(f).use { com.fidelis.library.inspect.Inspector.inspect(it) }
+        cfg.inspectPolicy.rejects(report)?.let { return reject(d, w, f, it) }
+        val durationMs = try { FlacDecoder(ChannelSource.open(f)).use { it.info.durationMs } } catch (e: FlacFormatException) { 0L }
+        save(d.id, w.copy(quality = report.chip, inspection = report.toText()))
+        journal(d.id, "inspected", report.code)
         val expect = w.identity?.lengthMs ?: d.duration_ms
         if (expect != null && kotlin.math.abs(expect - durationMs) > 3000) return reject(d, w, f, "duration ${durationMs / 1000}s, expected ${expect / 1000}s")
         journal(d.id, "verified", "duration=$durationMs")

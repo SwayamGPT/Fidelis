@@ -105,6 +105,15 @@ class DesktopPlayer(
     private val playback = PlaybackEngine(sink, negotiator, listener, dsp = DspRenderer.factory { dspSettings() }, resampleQuality = { dspSettings().quality },
         crossfadeMs = { crossfadeMs })
 
+    /** Inspects the current file (full decode and measurements): the report, or null when nothing plays. */
+    fun inspectCurrent(): com.fidelis.library.inspect.InspectionReport? {
+        val t = _ui.value.current ?: return null
+        return t.toQueueItem().open().use { src ->
+            if (com.fidelis.codec.flac.Decoders.sniff(src) != com.fidelis.codec.flac.Decoders.Kind.FLAC) null
+            else com.fidelis.library.inspect.Inspector.inspect(src)
+        }
+    }
+
     /** The playback report of the segment playing now (text or JSON), or null. */
     fun playbackReport(json: Boolean): String? = playback.report()?.let { if (json) it.toJson() else it.toText() }
 

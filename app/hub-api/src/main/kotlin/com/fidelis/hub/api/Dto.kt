@@ -98,6 +98,8 @@ object Scopes {
     val sizeBytes: Long? = null,
     /** Where the file comes from: "user · file name". */
     val source: String? = null,
+    /** The authenticity inspection's short label once verified ("Verified 24-bit / 96 kHz", "Likely lossy source"). */
+    val quality: String? = null,
 )
 
 @Serializable data class CandidateDto(val id: String, val user: String, val filename: String, val sizeBytes: Long, val score: Double, val format: String? = null, val durationMs: Long? = null, val reasons: List<String> = emptyList())

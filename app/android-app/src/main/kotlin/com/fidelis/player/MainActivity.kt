@@ -93,6 +93,10 @@ class MainActivity : ComponentActivity() {
             // Show what is indexed at once, then rescan changes.
             if (library.value == null) library.value = LocalLibrary.snapshot(applicationContext).takeIf { it.tracks.isNotEmpty() }
             library.value = LocalLibrary.scan(applicationContext)
+            // Then inspect files not yet checked, in small batches, refreshing the chips as they come.
+            while (runCatching { LocalLibrary.verifySome(applicationContext) }.getOrDefault(0) > 0) {
+                library.value = LocalLibrary.snapshot(applicationContext, library.value?.report)
+            }
         }
     }
 

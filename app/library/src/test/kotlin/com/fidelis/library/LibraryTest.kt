@@ -176,9 +176,9 @@ class LibraryTest {
         val open = { f: com.fidelis.library.db.Audio_files -> ChannelSource.open(File(f.path)) }
         fun id(f: File) = q.filesQueries.fileByPath(f.toPath().toRealPath().toString()).executeAsOne().id
         val g = lib.verify(id(good), open)
-        assertTrue(g.containerValid); assertEquals("NONE", g.suspiciousTranscode); assertEquals(64, g.sha256!!.length)
+        assertTrue(g.containerValid); assertTrue(g.suspiciousTranscode!!.startsWith("INSPECT1;int=OK:CONFIRMED;bits=OK"), g.suspiciousTranscode); assertEquals(64, g.sha256!!.length)
         val p = lib.verify(id(padded), open)
-        assertTrue(p.containerValid); assertEquals("PADDED_BITS", p.suspiciousTranscode)
+        assertTrue(p.containerValid); assertTrue("bits=PROBLEM:CONFIRMED" in p.suspiciousTranscode!!, p.suspiciousTranscode)
         val b = lib.verify(id(bad), open)
         assertFalse(b.containerValid)
         val row = q.filesQueries.fileById(id(bad)).executeAsOne()

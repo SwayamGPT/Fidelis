@@ -28,6 +28,7 @@ dependencies {
     api("app.cash.sqldelight:runtime:2.0.2")
     testImplementation("app.cash.sqldelight:sqlite-driver:2.0.2")
     testImplementation(kotlin("test"))
+    testImplementation(project(":dsp"))
     testImplementation("junit:junit:4.13.2")
 }
 

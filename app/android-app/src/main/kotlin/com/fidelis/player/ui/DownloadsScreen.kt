@@ -87,9 +87,10 @@ private fun label(d: DownloadDto): Pair<String, Color> = when (d.state) {
         else -> "Asking the sender" to Fx.TextDim
     }
     States.VERIFYING -> "Checking: full decode, frame CRCs, MD5" to Fx.Text
-    States.METADATA_MATCHING -> "Tagging" to Fx.Text
+    States.METADATA_MATCHING -> ("Tagging" + (d.quality?.let { " · $it" } ?: "")) to Fx.Text
     States.IMPORTING -> "Adding to your library" to Fx.Text
-    States.AVAILABLE -> "In your library ✓" to Fx.Good
+    States.AVAILABLE -> ("In your library ✓" + (d.quality?.let { " · $it" } ?: "")) to
+        (if (d.quality == null || d.quality!!.startsWith("Verified")) Fx.Good else Fx.Warn)
     States.NOT_FOUND -> "Not found${d.error?.let { ": $it" } ?: ""}" to Fx.Bad
     States.REJECTED -> (if (d.error == "cancelled") "Cancelled" else "Rejected: ${d.error}") to Fx.TextFaint
     else -> "Failed: ${d.error ?: "unknown error"}" to Fx.Bad

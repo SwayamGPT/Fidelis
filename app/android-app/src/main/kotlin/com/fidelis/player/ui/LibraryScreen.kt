@@ -184,6 +184,12 @@ private fun TrackRow(t: AllTracks, playing: Boolean, numbered: Boolean, onClick:
             Text(listOfNotNull(t.artist_name, t.album?.takeIf { !numbered }).joinToString(" · "), maxLines = 1, overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.bodySmall, color = Fx.TextDim)
         }
-        Text(com.fidelis.library.FormatLabel.short(t.sample_rate.toInt(), t.bits_per_sample.toInt()), style = MaterialTheme.typography.labelMedium, color = Fx.TextFaint)
+        Column(horizontalAlignment = Alignment.End) {
+            Text(com.fidelis.library.FormatLabel.short(t.sample_rate.toInt(), t.bits_per_sample.toInt()), style = MaterialTheme.typography.labelMedium, color = Fx.TextFaint)
+            com.fidelis.library.inspect.InspectionCode.chip(t.quality_code)?.let { chip ->
+                val bad = com.fidelis.library.inspect.InspectionCode.problem(t.quality_code)
+                Text(if (bad) chip else "✓ verified", style = MaterialTheme.typography.labelSmall, color = if (bad) Fx.Warn else Fx.Good)
+            }
+        }
     }
 }

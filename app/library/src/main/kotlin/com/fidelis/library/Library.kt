@@ -239,24 +239,11 @@ class Library(val driver: SqlDriver, private val clock: () -> Long = System::cur
                     return@use VerificationResult(fileId, complete, Md5Status.NOT_PRESENT, "NONE", sha.digest().joinToString("") { "%02x".format(it) },
                         if (complete) null else "DSD data ends early")
                 }
-                FlacDecoder(src).use { d ->
-                    var lowBits = 0
-                    val padCheck = d.info.bitsPerSample > 16
-                    val shift = d.info.bitsPerSample - 16
-                    val mask = (1 shl shift.coerceAtLeast(0)) - 1
-                    while (true) {
-                        val fr = d.decodeFrame() ?: break
-                        if (padCheck && lowBits == 0) for (c in 0 until fr.channels) {
-                            val s = fr.samples[c]
-                            for (i in 0 until fr.blockSize) lowBits = lowBits or (s[i] and mask)
-                        }
-                    }
-                    val md5 = d.md5Status
-                    val valid = md5 == Md5Status.VERIFIED || md5 == Md5Status.NOT_PRESENT
-                    val suspicious = if (padCheck && lowBits == 0 && d.info.totalSamples > 0) "PADDED_BITS" else "NONE"
-                    VerificationResult(fileId, valid, md5, suspicious, sha.digest().joinToString("") { "%02x".format(it) },
-                        if (md5 == Md5Status.MISMATCH) "decoded audio does not match the file's MD5" else null)
-                }
+                // Full decode with the authenticity inspection; its compact code is stored with the file.
+                val r = com.fidelis.library.inspect.Inspector.inspect(src)
+                val md5 = r.md5 ?: Md5Status.INCOMPLETE
+                VerificationResult(fileId, !r.integrity.problem, md5, r.code, sha.digest().joinToString("") { "%02x".format(it) },
+                    if (r.integrity.problem) r.integrity.evidence.joinToString("; ") else null)
             }
         } catch (e: FlacFormatException) {
             VerificationResult(fileId, false, Md5Status.INCOMPLETE, "NONE", null, e.message)

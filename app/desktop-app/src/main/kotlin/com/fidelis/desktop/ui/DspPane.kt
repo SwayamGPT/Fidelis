@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -43,6 +44,7 @@ fun rateLabel(r: Int?) = r?.let { "%s kHz".format(Locale.ROOT, if (it % 1000 == 
 /** EQ / resampler for the current output device. Off is the bit-perfect path; on is labelled DSP everywhere. */
 @Composable
 fun DspPane(app: DesktopApp, ui: PlayerUi, modifier: Modifier) {
+    var inspectText by remember { mutableStateOf<String?>(null) }
     val player = app.player
     var presets by remember { mutableStateOf(app.dspStore.profiles().presets) }
     var note by remember { mutableStateOf<String?>(null) }
@@ -151,8 +153,16 @@ fun DspPane(app: DesktopApp, ui: PlayerUi, modifier: Modifier) {
             }
             OutlinedButton(onClick = { copy(false) }) { Text("Copy playback report") }
             TextButton(onClick = { copy(true) }) { Text("as JSON") }
+            OutlinedButton(onClick = {
+                inspectText = "Decoding the whole file and measuring…"
+                Thread {
+                    inspectText = runCatching { app.player?.inspectCurrent()?.toText() ?: "Inspection covers FLAC files; nothing FLAC is playing." }
+                        .getOrElse { "Inspection failed: ${it.message}" }
+                }.apply { isDaemon = true }.start()
+            }) { Text("Inspect this file") }
         }
         reportNote?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+        inspectText?.let { SelectionContainer { Text(it, style = MaterialTheme.typography.bodySmall) } }
     }
 }
 

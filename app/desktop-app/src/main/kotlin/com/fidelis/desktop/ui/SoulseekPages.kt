@@ -249,6 +249,7 @@ private fun DownloadRow(app: DesktopApp, d: DownloadDto, onCancel: () -> Unit, o
             Column(Modifier.weight(1f)) {
                 Text(d.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(listOfNotNull(d.artist, d.album, d.source).joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = Fx.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                d.quality?.let { q -> Text(q, style = MaterialTheme.typography.labelSmall, color = if (q.startsWith("Verified")) Fx.Good else Fx.Warn) }
                 Text(text, style = MaterialTheme.typography.bodySmall, color = color, maxLines = 2)
             }
             if (d.state !in States.TERMINAL) TextButton(onClick = onCancel) { Text("Cancel", color = Fx.TextDim) }

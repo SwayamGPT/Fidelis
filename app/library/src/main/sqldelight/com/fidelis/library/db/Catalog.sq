@@ -166,7 +166,7 @@ SELECT last_insert_rowid();
 allTracks:
 SELECT f.id AS file_id, f.path, rec.id AS recording_id, rec.title, a.name AS artist_name,
        rel.id AS release_id, rel.title AS album, rt.disc, rt.position,
-       f.sample_rate, f.bits_per_sample, f.total_samples
+       f.sample_rate, f.bits_per_sample, f.total_samples, f.suspicious_transcode AS quality_code
 FROM audio_files f
 JOIN mastering_variants v ON v.id = f.variant_id
 JOIN recordings rec ON rec.id = v.recording_id
