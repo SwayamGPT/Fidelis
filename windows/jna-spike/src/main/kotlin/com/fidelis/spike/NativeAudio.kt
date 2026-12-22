@@ -22,6 +22,7 @@ open class FaBuffer : Structure() {
     "buffersQueued", "buffersRendering", "lastHresult",
     "paused", "audioFrames", "generationAudioFrames", "audioGeneration",
     "rawSupported", "rawApplied", "sysFxDisabled", "activeEffects",
+    "shared", "mixRate", "mixBits", "mixChannels", "clockFrames", "deviceEvents",
 )
 open class FaStatus : Structure() {
     @JvmField var state: Int = 0
@@ -54,6 +55,13 @@ open class FaStatus : Structure() {
     @JvmField var rawApplied: Int = -1
     @JvmField var sysFxDisabled: Int = -1
     @JvmField var activeEffects: Int = -1
+    // ABI 4
+    @JvmField var shared: Int = 0
+    @JvmField var mixRate: Int = 0
+    @JvmField var mixBits: Int = 0
+    @JvmField var mixChannels: Int = 0
+    @JvmField var clockFrames: Long = 0
+    @JvmField var deviceEvents: Long = 0
 
     fun snapshot(): Status = Status(
         state, exclusive != 0, deviceInvalidated != 0, sampleRate, containerBits, validBits, channels,
@@ -103,7 +111,7 @@ interface FidelisAudioLib : Library {
         const val OK = 0
         const val NO_BUFFER = 1
         const val ERR_FORMAT_UNSUPPORTED = -4
-        const val ABI_VERSION = 3
+        const val ABI_VERSION = 4
 
         val INSTANCE: FidelisAudioLib by lazy { Native.load("fidelis_audio", FidelisAudioLib::class.java) }
     }

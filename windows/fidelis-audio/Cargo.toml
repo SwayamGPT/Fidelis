@@ -17,7 +17,14 @@ windows = { version = "0.62.2", features = [
     # Endpoint properties: raw-mode support and the "Disable all enhancements" setting.
     "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant",
     "Win32_UI_Shell_PropertiesSystem", "Win32_Storage_EnhancedStorage",
+    # Endpoint (master) volume, read only.
+    "Win32_Media_Audio_Endpoints",
 ] }
+
+[features]
+# ASIO output: off by default and never built in CI. Steinberg's licence forbids redistributing
+# the ASIO SDK, so this needs ASIO_SDK_DIR pointing at a copy you downloaded yourself.
+asio = []
 
 [profile.release]
 panic = "abort"

@@ -107,4 +107,44 @@ class NullDeviceTest {
             assertEquals(Md5Status.INCOMPLETE, p.ui.value.md5.values.single())
         }
     }
+
+    @Test fun sharedModeIsGrantedAsSharedAndReportedAsProcessing() {
+        val sink = WasapiSink(engine, "null")
+        assertTrue(sink.probe(FormatSpec(96000, PcmEncoding.PCM_32, 2, 24)) == true)
+        val f = FormatSpec(44100, PcmEncoding.PCM_16, 2, 16)
+        assertTrue(sink.tryOpenShared(f))
+        val g = sink.grant()!!
+        assertEquals(com.fidelis.audio.api.pipeline.OutputBackend.WASAPI_SHARED, g.backend)
+        assertTrue(sink.transformations().any { !it.lossless && "shared" in it.description })
+        sink.bufferMs = 20
+        sink.open(FormatSpec(48000, PcmEncoding.PCM_16, 2, 16))
+        assertEquals(960, sink.status().periodFrames, "the device buffer setting applies")
+        assertEquals(com.fidelis.audio.api.pipeline.OutputBackend.WASAPI_EXCLUSIVE, sink.grant()!!.backend)
+        sink.play()
+        assertTrue(waitFor(2000) { sink.status().clockFrames > 0 }, "device clock position advances")
+        assertTrue("device clock" in sink.transportStats())
+        sink.close()
+    }
+
+    @Test fun defaultDeviceChangePausesPlaybackWhenFollowingTheDefault() {
+        val dir = Files.createTempDirectory("fidelis-hotplug").toFile()
+        sineFlac(File(dir, "1.flac"), 44100, 16, 3000, mapOf("TITLE" to "A", "ALBUM" to "Al", "ARTIST" to "X", "TRACKNUMBER" to "1"))
+        val album = FolderLibrarySource(dir).load().single()
+        DesktopPlayer(engine, null, "Default", pollMs = 20).use { p ->
+            p.playQueue(album.tracks, 0)
+            assertTrue(waitFor(5000) { p.ui.value.state == PlayState.PLAYING })
+            engine.simulateDeviceEvent()
+            assertTrue(waitFor(3000) { p.ui.value.state == PlayState.PAUSED }, "paused on a device change")
+            assertTrue(p.ui.value.error!!.contains("output device changed"))
+        }
+    }
+
+    @Test fun singleInstanceLock() {
+        val dir = Files.createTempDirectory("fidelis-lock").toFile()
+        val a = SingleInstance.tryAcquire(dir)
+        assertTrue(a != null)
+        assertEquals(null, SingleInstance.tryAcquire(dir), "a second instance is refused")
+        a!!.close()
+        SingleInstance.tryAcquire(dir)!!.close()
+    }
 }

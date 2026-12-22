@@ -112,6 +112,20 @@ fun DspPane(app: DesktopApp, ui: PlayerUi, modifier: Modifier) {
             }
             Checkbox(s.dither, { set(s.copy(dither = it)) }); Text("TPDF dither")
         }
+        player?.let { p ->
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                var bm by remember { mutableStateOf(false) }
+                var buffer by remember { mutableStateOf(p.bufferMs) }
+                Text("Device buffer")
+                Box {
+                    OutlinedButton(onClick = { bm = true }) { Text(if (buffer == 0) "driver default" else "$buffer ms") }
+                    DropdownMenu(bm, { bm = false }) { listOf(0, 3, 5, 10, 20, 50).forEach { ms -> DropdownMenuItem(text = { Text(if (ms == 0) "driver default" else "$ms ms") }, onClick = { bm = false; buffer = ms; p.bufferMs = ms }) } }
+                }
+                var shared by remember { mutableStateOf(p.sharedFallback) }
+                Checkbox(shared, { shared = it; p.sharedFallback = it })
+                Text("Use WASAPI shared mode when the device refuses exclusive mode (Windows mixes and converts: reported as processed)")
+            }
+        }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             var qm by remember { mutableStateOf(false) }
             Text("Resampling quality")

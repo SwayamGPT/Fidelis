@@ -207,3 +207,19 @@ Both apps have their own Soulseek client: no PC, no slskd, no hub.
   4. otherwise unavailable, with the reason.
 - **Get FLACs through the hub (optional):** under **Hub**, ask the hub for a recording by artist and title. The hub runs the acquisition with slskd. Not needed any more: both apps search Soulseek themselves (below).
 - **Keep on phone:** downloads an album's best files and pins them. Unpinned copies may be evicted. With no hub reachable, the phone still plays everything kept on it.
+
+## Windows output (P8)
+
+- **WASAPI exclusive** (default): the device is opened in exactly the negotiated format. Formats
+  are first asked of the driver (IsFormatSupported, no open), integer before float, 24-in-32
+  checked separately from packed 24. The claim: exclusive access and the submitted format are
+  verified; processing in the driver or device after WASAPI is not.
+- **WASAPI shared** is only used if you allow it (DSP pane) and the device refuses exclusive mode.
+  It is reported as processed ("system mixer: Windows shared mode, converted to …").
+- **Hot-plug:** Windows device notifications. Removing or disabling the open device pauses
+  playback; when following the Windows default device, a default change pauses too. Nothing is
+  rerouted. Press play to continue.
+- **Device buffer** setting (driver default, or 3 to 50 ms), the device position from IAudioClock,
+  and the Windows endpoint volume (read only: exclusive streams bypass it) are in the report.
+- **One instance:** a second Fidelis is refused, because two players would compete for the exclusive device.
+- **ASIO:** not shipped. See `docs/windows-asio.md`.

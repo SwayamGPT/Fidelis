@@ -11,7 +11,7 @@
 
 #![allow(clippy::missing_safety_doc)] // documented once at module level
 
-use crate::backend::{list_devices_json, NULL_SIMULATE_DEVICE_LOSS};
+use crate::backend::{list_devices_json, OpenOptions, NULL_SIMULATE_DEVICE_LOSS};
 use crate::engine::Engine;
 use crate::format::PcmFormat;
 use crate::pool::SubmitError;
@@ -29,7 +29,7 @@ pub const FA_ERR_DEVICE: i32 = -5;
 pub const FA_ERR_TOO_LARGE: i32 = -6;
 pub const FA_ERR_BUFFER_TOO_SMALL: i32 = -7;
 
-pub const FA_ABI_VERSION: u32 = 3;
+pub const FA_ABI_VERSION: u32 = 4;
 
 /// A buffer the producer now owns: write up to `capacity_bytes` at `data`, then submit.
 #[repr(C)]
@@ -73,6 +73,17 @@ pub struct FaStatus {
     pub raw_applied: u32,
     pub sysfx_disabled: u32,
     pub active_effects: u32,
+    // ---- ABI 4 ----
+    /// 1 = shared mode (Windows mixes and converts; never bit-perfect).
+    pub shared: u32,
+    /// Shared mode: the Windows mixer's rate / valid bits / channels (0 = not applicable).
+    pub mix_rate: u32,
+    pub mix_bits: u32,
+    pub mix_channels: u32,
+    /// Device position from IAudioClock, in frames.
+    pub clock_frames: u64,
+    /// Device notifications while open (removed, disabled, default changed).
+    pub device_events: u64,
 }
 
 /// # Safety
@@ -151,6 +162,76 @@ pub unsafe extern "C" fn fa_open(
         Ok(_) => FA_OK,
         Err(err) => err.code(),
     }
+}
+
+unsafe fn device_arg(device_id: *const c_char) -> Result<Option<String>, i32> {
+    if device_id.is_null() {
+        return Ok(None);
+    }
+    match unsafe { CStr::from_ptr(device_id) }.to_str() {
+        Ok(s) => Ok(Some(s.to_owned())),
+        Err(_) => Err(FA_ERR_INVALID_ARG),
+    }
+}
+
+/// ABI 4: as `fa_open`, with `flags` (bit 0 = shared mode, an explicit fallback) and the device
+/// buffer in ms (0 = the driver's default).
+#[no_mangle]
+pub unsafe extern "C" fn fa_open2(
+    e: *mut Engine,
+    device_id: *const c_char,
+    sample_rate: u32,
+    container_bits: u32,
+    valid_bits: u32,
+    channels: u32,
+    flags: u32,
+    buffer_ms: u32,
+) -> i32 {
+    let Some(engine) = eng(e) else { return FA_ERR_INVALID_ARG };
+    let device = match unsafe { device_arg(device_id) } { Ok(d) => d, Err(c) => return c };
+    let fmt = PcmFormat::new(sample_rate, container_bits as u16, valid_bits as u16, channels as u16);
+    match engine.open_with(device, fmt, OpenOptions { shared: flags & 1 != 0, buffer_ms }) {
+        Ok(_) => FA_OK,
+        Err(err) => err.code(),
+    }
+}
+
+/// ABI 4: 1 = the device accepts this format exclusively, 0 = it refuses; negative = error.
+/// Does not open the device.
+#[no_mangle]
+pub unsafe extern "C" fn fa_probe(device_id: *const c_char, sample_rate: u32, container_bits: u32, valid_bits: u32, channels: u32, is_float: u32) -> i32 {
+    let device = match unsafe { device_arg(device_id) } { Ok(d) => d, Err(c) => return c };
+    let mut fmt = PcmFormat::new(sample_rate, container_bits as u16, valid_bits as u16, channels as u16);
+    fmt.is_float = is_float as u16;
+    match crate::backend::probe(device.as_deref(), fmt) {
+        Ok(ok) => ok as i32,
+        Err(err) => err.code(),
+    }
+}
+
+/// ABI 4: the endpoint's master volume (read only). Writes dB, scalar (0..1) and mute (0/1).
+#[no_mangle]
+pub unsafe extern "C" fn fa_endpoint_volume(device_id: *const c_char, db: *mut f32, scalar: *mut f32, muted: *mut u32) -> i32 {
+    if db.is_null() || scalar.is_null() || muted.is_null() {
+        return FA_ERR_INVALID_ARG;
+    }
+    let device = match unsafe { device_arg(device_id) } { Ok(d) => d, Err(c) => return c };
+    match crate::backend::endpoint_volume(device.as_deref()) {
+        Ok((d, s, m)) => {
+            unsafe { *db = d; *scalar = s; *muted = m as u32; }
+            FA_OK
+        }
+        Err(err) => err.code(),
+    }
+}
+
+/// Test hook (null backend only): this engine's stream reports a device event, as if the
+/// default device changed.
+#[no_mangle]
+pub unsafe extern "C" fn fa_debug_simulate_device_event(e: *mut Engine) -> i32 {
+    let Some(engine) = eng(e) else { return FA_ERR_INVALID_ARG };
+    engine.control.simulate_event.store(true, Ordering::Release);
+    FA_OK
 }
 
 #[no_mangle]
@@ -275,6 +356,12 @@ pub unsafe extern "C" fn fa_get_status(e: *mut Engine, out: *mut FaStatus) -> i3
         raw_applied: proc_.raw_applied,
         sysfx_disabled: proc_.sysfx_disabled,
         active_effects: proc_.active_effects,
+        shared: engine.open_info().map(|i| !i.exclusive as u32).unwrap_or(0),
+        mix_rate: engine.open_info().and_then(|i| i.mix_format).map(|m| m.0).unwrap_or(0),
+        mix_bits: engine.open_info().and_then(|i| i.mix_format).map(|m| m.1).unwrap_or(0),
+        mix_channels: engine.open_info().and_then(|i| i.mix_format).map(|m| m.2).unwrap_or(0),
+        clock_frames: c.clock_frames.load(Ordering::Acquire),
+        device_events: c.device_events.load(Ordering::Acquire),
     };
     unsafe { *out = st };
     FA_OK
@@ -309,8 +396,75 @@ mod processing_tests {
             assert_eq!(fa_get_status(e, &mut s), FA_OK);
             let u = crate::backend::FA_UNKNOWN;
             assert_eq!((s.raw_supported, s.raw_applied, s.sysfx_disabled, s.active_effects), (u, u, u, u));
-            assert_eq!(std::mem::size_of::<FaStatus>(), 160);
+            assert_eq!(std::mem::size_of::<FaStatus>(), 192);
             fa_engine_destroy(e);
         }
+    }
+}
+
+#[cfg(test)]
+mod abi4_tests {
+    use super::*;
+    use std::ffi::CString;
+
+    fn status(e: *mut Engine) -> FaStatus {
+        let mut s = unsafe { std::mem::zeroed::<FaStatus>() };
+        assert_eq!(unsafe { fa_get_status(e, &mut s) }, FA_OK);
+        s
+    }
+
+    #[test]
+    fn probe_does_not_open_and_rejects_float_on_the_simulated_device() {
+        let dev = CString::new("null").unwrap();
+        unsafe {
+            assert_eq!(fa_probe(dev.as_ptr(), 96_000, 32, 24, 2, 0), 1);
+            assert_eq!(fa_probe(dev.as_ptr(), 96_000, 32, 32, 2, 1), 0);
+            assert_eq!(fa_probe(dev.as_ptr(), 96_000, 20, 20, 2, 0), FA_ERR_INVALID_ARG);
+        }
+    }
+
+    #[test]
+    fn shared_mode_is_reported_with_the_mix_format_and_the_clock_advances() {
+        let mut e: *mut Engine = std::ptr::null_mut();
+        let dev = CString::new("null").unwrap();
+        unsafe {
+            assert_eq!(fa_engine_create(4, 4096, &mut e), FA_OK);
+            assert_eq!(fa_open2(e, dev.as_ptr(), 44_100, 16, 16, 2, 1, 20), FA_OK);
+            let s = status(e);
+            assert_eq!((s.shared, s.exclusive, s.mix_rate, s.mix_channels), (1, 0, 48_000, 2));
+            assert_eq!(s.period_frames, 882, "20 ms buffer at 44.1 kHz");
+            std::thread::sleep(std::time::Duration::from_millis(120));
+            assert!(status(e).clock_frames > 0, "audio clock position advances");
+            fa_close(e);
+            assert_eq!(fa_open2(e, dev.as_ptr(), 44_100, 16, 16, 2, 0, 0), FA_OK);
+            let s = status(e);
+            assert_eq!((s.shared, s.exclusive, s.mix_rate), (0, 1, 0));
+            fa_engine_destroy(e);
+        }
+    }
+
+    #[test]
+    fn device_events_are_counted_and_reset_on_open() {
+        let mut e: *mut Engine = std::ptr::null_mut();
+        let dev = CString::new("null").unwrap();
+        unsafe {
+            assert_eq!(fa_engine_create(4, 4096, &mut e), FA_OK);
+            assert_eq!(fa_open2(e, dev.as_ptr(), 48_000, 16, 16, 2, 0, 0), FA_OK);
+            fa_debug_simulate_device_event(e);
+            let t = std::time::Instant::now();
+            while status(e).device_events == 0 && t.elapsed().as_secs() < 2 { std::thread::sleep(std::time::Duration::from_millis(5)); }
+            assert_eq!(status(e).device_events, 1);
+            fa_close(e);
+            assert_eq!(fa_open2(e, dev.as_ptr(), 48_000, 16, 16, 2, 0, 0), FA_OK);
+            assert_eq!(status(e).device_events, 0);
+            fa_engine_destroy(e);
+        }
+    }
+
+    #[test]
+    fn endpoint_volume_is_unavailable_on_the_simulated_device() {
+        let dev = CString::new("null").unwrap();
+        let (mut db, mut sc, mut m) = (0f32, 0f32, 0u32);
+        assert_eq!(unsafe { fa_endpoint_volume(dev.as_ptr(), &mut db, &mut sc, &mut m) }, FA_ERR_DEVICE);
     }
 }

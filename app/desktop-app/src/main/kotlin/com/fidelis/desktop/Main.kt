@@ -17,6 +17,12 @@ fun configureNativePath() {
 
 fun main(args: Array<String>) {
     configureNativePath()
+    val instance = SingleInstance.tryAcquire(File(System.getProperty("user.home"), ".fidelis"))
+    if (instance == null) {
+        javax.swing.JOptionPane.showMessageDialog(null, "Fidelis is already running.", "Fidelis", javax.swing.JOptionPane.INFORMATION_MESSAGE)
+        return
+    }
+    Runtime.getRuntime().addShutdownHook(Thread { instance.close() })
     val app = DesktopApp(parseOptions(args))
     application {
         Window(

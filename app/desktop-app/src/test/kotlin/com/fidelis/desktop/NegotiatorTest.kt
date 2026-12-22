@@ -115,4 +115,37 @@ class NegotiatorTest {
         // Without DSP the same device is an explicit refusal: the bit-perfect path never resamples.
         assertFailsWith<FormatRefusedException> { WasapiNegotiator(dev).plan(cd) }
     }
+
+    @Test fun probingSkipsRefusedFormatsWithoutOpening() {
+        val dev = object : FormatProber {
+            override var deviceId: String? = "dac"
+            val opened = mutableListOf<FormatSpec>()
+            override fun currentFormat(): FormatSpec? = null
+            override fun busy() = false
+            override fun tryOpen(format: FormatSpec): Boolean { opened += format; return true }
+            override fun lastMessage() = ""
+            // Only 24-in-32 is accepted (a typical USB driver).
+            override fun probe(format: FormatSpec) = format.encoding.containerBits == 32 && format.sourceBits == 24
+        }
+        val p = WasapiNegotiator(dev).plan(hires)
+        assertEquals(PcmEncoding.PCM_32, p.trackFormat.encoding)
+        assertEquals(1, dev.opened.size, "only the accepted format is opened")
+    }
+
+    @Test fun sharedFallbackOnlyWhenAllowedAndReportedAsMixer() {
+        class Dev(override val sharedFallback: Boolean) : FormatProber {
+            override var deviceId: String? = "dac"
+            var sharedOpened: FormatSpec? = null
+            override fun currentFormat(): FormatSpec? = null
+            override fun busy() = false
+            override fun tryOpen(format: FormatSpec) = false
+            override fun lastMessage() = "refused"
+            override fun tryOpenShared(format: FormatSpec): Boolean { sharedOpened = format; return true }
+        }
+        assertFailsWith<com.fidelis.desktop.audio.FormatRefusedException> { WasapiNegotiator(Dev(false)).plan(cd) }
+        val d = Dev(true)
+        val p = WasapiNegotiator(d).plan(cd)
+        assertEquals(OutputMode.SHARED, p.mode)
+        assertEquals(cd, d.sharedOpened)
+    }
 }

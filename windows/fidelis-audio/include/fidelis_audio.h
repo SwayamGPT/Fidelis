@@ -1,5 +1,5 @@
 /*
- * fidelis_audio.h: C ABI of the Fidelis exclusive-mode audio engine (ABI version 2).
+ * fidelis_audio.h: C ABI of the Fidelis exclusive-mode audio engine (ABI version 4).
  *
  * Threading model
  *   - One producer thread (the decoder) calls fa_acquire_buffer / fa_submit_buffer /
@@ -27,7 +27,7 @@
 extern "C" {
 #endif
 
-#define FA_ABI_VERSION 3
+#define FA_ABI_VERSION 4
 #define FA_UNKNOWN 0xFFFFFFFFu  /* ABI 3 processing fields: not observable */
 
 #define FA_OK                      0
@@ -85,6 +85,13 @@ typedef struct FaStatus {
     uint32_t raw_applied;     /* stream opened with AUDCLNT_STREAMOPTIONS_RAW */
     uint32_t sysfx_disabled;  /* "Disable all enhancements" set on the endpoint */
     uint32_t active_effects;  /* effects Windows reports ON for this stream (Windows 11+) */
+    /* ABI 4 */
+    uint32_t shared;          /* 1 = shared mode: Windows mixes and converts (never bit-perfect) */
+    uint32_t mix_rate;        /* shared mode: the Windows mixer's format, else 0 */
+    uint32_t mix_bits;
+    uint32_t mix_channels;
+    uint64_t clock_frames;    /* device position from IAudioClock, in frames */
+    uint64_t device_events;   /* device notifications while open: removed, disabled, default changed */
 } FaStatus;
 
 uint32_t fa_abi_version(void);
@@ -118,6 +125,17 @@ int32_t fa_set_paused(FaEngine *e, uint32_t paused);
 
 /* Test hook: the null backend reports device loss on its next period. */
 void fa_debug_simulate_device_loss(void);
+
+/* ABI 4: flags bit 0 = shared mode (explicit fallback); buffer_ms 0 = driver default. */
+int32_t fa_open2(FaEngine *e, const char *device_id, uint32_t sample_rate, uint32_t container_bits,
+                 uint32_t valid_bits, uint32_t channels, uint32_t flags, uint32_t buffer_ms);
+/* ABI 4: 1 = accepted exclusively, 0 = refused, negative = error. Does not open the device. */
+int32_t fa_probe(const char *device_id, uint32_t sample_rate, uint32_t container_bits,
+                 uint32_t valid_bits, uint32_t channels, uint32_t is_float);
+/* ABI 4: endpoint master volume, read only. */
+int32_t fa_endpoint_volume(const char *device_id, float *db, float *scalar, uint32_t *muted);
+/* ABI 4 test hook: this engine's null stream reports one device event. */
+int32_t fa_debug_simulate_device_event(FaEngine *e);
 
 #ifdef __cplusplus
 }

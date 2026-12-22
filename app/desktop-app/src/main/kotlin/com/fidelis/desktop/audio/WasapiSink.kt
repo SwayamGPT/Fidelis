@@ -17,6 +17,12 @@ interface FormatProber {
     /** Opens the device exclusively in exactly [format]. False = the device refused. Leaves it open on success. */
     fun tryOpen(format: FormatSpec): Boolean
     fun lastMessage(): String
+    /** Asks the driver without opening: true / false, null = cannot tell (then [tryOpen] decides). */
+    fun probe(format: FormatSpec): Boolean? = null
+    /** The user allows WASAPI shared mode when exclusive is refused (reported as processed). */
+    val sharedFallback: Boolean get() = false
+    /** Opens shared mode in [format] (Windows converts). */
+    fun tryOpenShared(format: FormatSpec): Boolean = false
 }
 
 /**
@@ -32,6 +38,10 @@ class WasapiSink(private val engine: NativeEngine, @Volatile override var device
     private var generation = 0L
     private var submittedFrames = 0L
     private val buf = FaBuffer()
+    /** Device buffer in ms (0 = the driver's default). Applies at the next open. */
+    @Volatile var bufferMs: Int = 0
+    @Volatile override var sharedFallback: Boolean = false
+    private var shared = false
 
     val currentGeneration: Long get() = generation
 
@@ -45,10 +55,18 @@ class WasapiSink(private val engine: NativeEngine, @Volatile override var device
 
     override fun busy(): Boolean = format != null && pendingFrames() > 0
 
-    override fun tryOpen(format: FormatSpec): Boolean {
-        if (this.format == format && alive()) return true
+    override fun probe(format: FormatSpec): Boolean? =
+        runCatching { NativeEngine.probe(deviceId, format.sampleRate, format.encoding.containerBits, format.sourceBits, format.channels) }.getOrNull()
+
+    override fun tryOpenShared(format: FormatSpec): Boolean = tryOpen(format, shared = true)
+
+    override fun tryOpen(format: FormatSpec): Boolean = tryOpen(format, shared = false)
+
+    private fun tryOpen(format: FormatSpec, shared: Boolean): Boolean {
+        if (this.format == format && this.shared == shared && alive()) return true
         closeDevice()
-        val rc = engine.open(deviceId, format.sampleRate, format.encoding.containerBits, format.sourceBits, format.channels)
+        val rc = engine.open(deviceId, format.sampleRate, format.encoding.containerBits, format.sourceBits, format.channels, shared, bufferMs)
+        this.shared = shared && rc == FidelisAudioLib.OK
         if (rc != FidelisAudioLib.OK) return false
         engine.setPaused(true)
         this.format = format
@@ -63,7 +81,7 @@ class WasapiSink(private val engine: NativeEngine, @Volatile override var device
     override fun open(format: FormatSpec) {
         require(format.encoding != PcmEncoding.FLOAT && format.encoding != PcmEncoding.PCM_8) { "exclusive output takes integer PCM only, not $format" }
         if (this.format == format && alive()) {
-            // Same stream: keep the device open (no rate switch on the DAC), start a clean generation.
+            // Same stream (exclusive or the shared fallback the negotiator opened): keep the device open (no rate switch on the DAC), start a clean generation.
             engine.setPaused(true)
             generation = engine.beginGeneration()
             submittedFrames = 0
@@ -71,7 +89,9 @@ class WasapiSink(private val engine: NativeEngine, @Volatile override var device
             return
         }
         digest.reset()
-        if (!tryOpen(format)) throw IllegalStateException("The device refused $format in exclusive mode: ${lastMessage()}")
+        // A new format: exclusive first; shared only if the user allowed it and exclusive is refused.
+        if (!tryOpen(format) && !(sharedFallback && tryOpen(format, shared = true)))
+            throw com.fidelis.playback.OutputUnavailableException("The device refused $format in exclusive mode: ${lastMessage()}")
     }
 
     override fun write(data: ByteArray, off: Int, len: Int): Int {
@@ -123,6 +143,15 @@ class WasapiSink(private val engine: NativeEngine, @Volatile override var device
     override fun grant(): com.fidelis.audio.api.pipeline.OutputGrant? {
         val f = format ?: return null
         val simulated = deviceId == "null"
+        val st0 = engine.status()
+        if (st0.shared) return com.fidelis.audio.api.pipeline.OutputGrant(
+            backend = com.fidelis.audio.api.pipeline.OutputBackend.WASAPI_SHARED,
+            device = if (simulated) "Simulated device" else (deviceId ?: "Default device"),
+            route = "WASAPI", sharing = "shared (Windows mixer${st0.mixFormat?.let { " at $it" } ?: ""})",
+            sampleRate = f.sampleRate, layout = com.fidelis.audio.api.pipeline.PcmLayout.of(f),
+            capabilities = mapOf("exclusive access" to E.UNSUPPORTED),
+            notes = listOf("Shared mode was allowed because the device refused exclusive mode: Windows mixes, converts and may process."),
+        )
         return com.fidelis.audio.api.pipeline.OutputGrant(
             backend = com.fidelis.audio.api.pipeline.OutputBackend.WASAPI_EXCLUSIVE,
             device = if (simulated) "Simulated device" else (deviceId ?: "Default device"),
@@ -137,8 +166,22 @@ class WasapiSink(private val engine: NativeEngine, @Volatile override var device
 
     override fun submitted() = digest.digest()
 
+    override fun transformations(): List<com.fidelis.audio.api.pipeline.Transformation> {
+        val s = engine.status()
+        return if (format != null && s.shared) listOf(com.fidelis.audio.api.pipeline.Transformation.SystemMixer("Windows shared mode" + (s.mixFormat?.let { ", converted to $it" } ?: ""))) else emptyList()
+    }
+
     override fun transportStats(): Map<String, String> {
         val s = engine.status()
-        return mapOf("engine" to s.state.name, "delivered frames" to "${s.generationAudioFrames}")
+        val rate = format?.sampleRate ?: 0
+        val vol = runCatching { NativeEngine.endpointVolume(deviceId) }.getOrNull()
+        return linkedMapOf(
+            "engine" to s.state.name,
+            "delivered frames" to "${s.generationAudioFrames}",
+            "device buffer" to "${s.periodFrames} frames" + (if (rate > 0) " (${s.periodFrames * 1000 / rate} ms)" else ""),
+            "device clock" to if (rate > 0) "%.1f s (IAudioClock)".format(java.util.Locale.ROOT, s.clockFrames.toDouble() / rate) else "-",
+            "device events" to "${s.deviceEvents}",
+            "Windows volume" to (vol?.let { "%.1f dB%s (not used by Fidelis; exclusive streams bypass it)".format(java.util.Locale.ROOT, it.db, if (it.muted) ", muted" else "") } ?: "not available"),
+        )
     }
 }

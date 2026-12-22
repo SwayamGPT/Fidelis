@@ -22,6 +22,7 @@ open class FaBuffer : Structure() {
     "buffersQueued", "buffersRendering", "lastHresult",
     "paused", "audioFrames", "generationAudioFrames", "audioGeneration",
     "rawSupported", "rawApplied", "sysFxDisabled", "activeEffects",
+    "shared", "mixRate", "mixBits", "mixChannels", "clockFrames", "deviceEvents",
 )
 open class FaStatus : Structure() {
     @JvmField var state: Int = 0
@@ -54,6 +55,13 @@ open class FaStatus : Structure() {
     @JvmField var rawApplied: Int = -1
     @JvmField var sysFxDisabled: Int = -1
     @JvmField var activeEffects: Int = -1
+    // ABI 4
+    @JvmField var shared: Int = 0
+    @JvmField var mixRate: Int = 0
+    @JvmField var mixBits: Int = 0
+    @JvmField var mixChannels: Int = 0
+    @JvmField var clockFrames: Long = 0
+    @JvmField var deviceEvents: Long = 0
 
     fun snapshot() = EngineStatus(
         state = when (state) { 1 -> EngineState.RUNNING; 2 -> EngineState.DEVICE_INVALIDATED; 3 -> EngineState.ERROR; else -> EngineState.CLOSED },
@@ -62,6 +70,9 @@ open class FaStatus : Structure() {
         paused = paused != 0, audioFrames = audioFrames, generationAudioFrames = generationAudioFrames, audioGeneration = audioGeneration,
         processing = WindowsProcessing(flag(rawSupported), flag(rawApplied), flag(sysFxDisabled), activeEffects.takeIf { it >= 0 }),
         lastHresult = lastHresult,
+        shared = shared != 0,
+        mixFormat = if (mixRate > 0) "$mixBits-bit / $mixRate Hz / ${mixChannels}ch" else null,
+        clockFrames = clockFrames, deviceEvents = deviceEvents,
     )
 }
 
@@ -90,7 +101,17 @@ data class EngineStatus(
     val periodFrames: Int, val underrunEvents: Long, val staleBuffersDropped: Long,
     val paused: Boolean, val audioFrames: Long, val generationAudioFrames: Long, val audioGeneration: Long, val lastHresult: Int,
     val processing: WindowsProcessing = WindowsProcessing(),
+    /** Shared mode: Windows mixes and converts (to [mixFormat]). Never bit-perfect. */
+    val shared: Boolean = false,
+    val mixFormat: String? = null,
+    /** Device position from IAudioClock, in frames. */
+    val clockFrames: Long = 0,
+    /** Device notifications while open (removed, disabled, default changed). */
+    val deviceEvents: Long = 0,
 )
+
+/** The endpoint's master volume (read only: Fidelis never changes the Windows volume). */
+data class EndpointVolume(val db: Float, val scalar: Float, val muted: Boolean)
 
 @Suppress("FunctionName")
 interface FidelisAudioLib : Library {
@@ -109,11 +130,15 @@ interface FidelisAudioLib : Library {
     fun fa_get_status(e: Pointer, out: FaStatus): Int
     fun fa_set_paused(e: Pointer, paused: Int): Int
     fun fa_mark_end_of_stream(e: Pointer, generation: Long): Int
+    fun fa_open2(e: Pointer, deviceId: String?, sampleRate: Int, containerBits: Int, validBits: Int, channels: Int, flags: Int, bufferMs: Int): Int
+    fun fa_probe(deviceId: String?, sampleRate: Int, containerBits: Int, validBits: Int, channels: Int, isFloat: Int): Int
+    fun fa_endpoint_volume(deviceId: String?, db: com.sun.jna.ptr.FloatByReference, scalar: com.sun.jna.ptr.FloatByReference, muted: com.sun.jna.ptr.IntByReference): Int
+    fun fa_debug_simulate_device_event(e: Pointer): Int
 
     companion object {
         const val OK = 0
         const val NO_BUFFER = 1
-        const val ABI_VERSION = 3
+        const val ABI_VERSION = 4
 
         /** Loads fidelis_audio from `jna.library.path` (set by Main to the app's resources dir). */
         val INSTANCE: FidelisAudioLib by lazy { Native.load("fidelis_audio", FidelisAudioLib::class.java) }
@@ -140,8 +165,9 @@ class NativeEngine(bufferCount: Int = 16, bufferBytes: Int = 32 * 1024) : AutoCl
         handle = ref.value
     }
 
-    @Synchronized fun open(device: String?, sampleRate: Int, containerBits: Int, validBits: Int, channels: Int): Int =
-        lib.fa_open(handle, device, sampleRate, containerBits, validBits, channels)
+    @Synchronized fun open(device: String?, sampleRate: Int, containerBits: Int, validBits: Int, channels: Int, shared: Boolean = false, bufferMs: Int = 0): Int =
+        lib.fa_open2(handle, device, sampleRate, containerBits, validBits, channels, if (shared) 1 else 0, bufferMs)
+    @Synchronized fun simulateDeviceEvent() { lib.fa_debug_simulate_device_event(handle) }
     @Synchronized fun closeDevice() { lib.fa_close(handle) }
     @Synchronized fun lastMessage(): String = readString { b, l -> lib.fa_last_message(handle, b, l) }
     @Synchronized fun beginGeneration(): Long = lib.fa_begin_generation(handle)
@@ -163,6 +189,15 @@ class NativeEngine(bufferCount: Int = 16, bufferBytes: Int = 32 * 1024) : AutoCl
     companion object {
         /** JSON array of {id, name, default, backend}. Always includes the simulated "null" device. */
         fun listDevicesJson(): String = readString { b, l -> FidelisAudioLib.INSTANCE.fa_list_devices(b, l) }
+
+        /** IsFormatSupported (exclusive) without opening: true / false, or null if the driver could not be asked. */
+        fun probe(device: String?, sampleRate: Int, containerBits: Int, validBits: Int, channels: Int, float: Boolean = false): Boolean? =
+            when (FidelisAudioLib.INSTANCE.fa_probe(device, sampleRate, containerBits, validBits, channels, if (float) 1 else 0)) { 1 -> true; 0 -> false; else -> null }
+
+        fun endpointVolume(device: String?): EndpointVolume? {
+            val db = com.sun.jna.ptr.FloatByReference(); val sc = com.sun.jna.ptr.FloatByReference(); val m = com.sun.jna.ptr.IntByReference()
+            return if (FidelisAudioLib.INSTANCE.fa_endpoint_volume(device, db, sc, m) == FidelisAudioLib.OK) EndpointVolume(db.value, sc.value, m.value != 0) else null
+        }
 
         private fun readString(call: (ByteArray?, Int) -> Int): String {
             var need = -call(null, 0)

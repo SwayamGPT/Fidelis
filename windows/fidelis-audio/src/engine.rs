@@ -2,7 +2,7 @@
 //! Control operations (open/close) are serialized by the caller (one control thread);
 //! the producer hot path (acquire/submit) is lock-free.
 
-use crate::backend::{self, BackendKind, OpenInfo};
+use crate::backend::{self, BackendKind, OpenInfo, OpenOptions};
 use crate::format::PcmFormat;
 use crate::pool::{Pool, SubmitError};
 use crate::render::{Control, RenderCore, Stats};
@@ -81,6 +81,11 @@ impl Engine {
     /// Opens `device` (None = default) exclusively in exactly `fmt` and starts rendering
     /// (silence until the producer submits buffers). Never falls back to another format.
     pub fn open(&mut self, device: Option<String>, fmt: PcmFormat) -> Result<OpenInfo, EngineError> {
+        self.open_with(device, fmt, OpenOptions::default())
+    }
+
+    /// As [Engine::open], with shared mode (explicit fallback) and the device buffer size.
+    pub fn open_with(&mut self, device: Option<String>, fmt: PcmFormat, opts: OpenOptions) -> Result<OpenInfo, EngineError> {
         if self.thread.is_some() {
             return Err(EngineError::BadState("already open; close first (format switch = close + open)".into()));
         }
@@ -92,6 +97,8 @@ impl Engine {
         self.control.device_invalidated.store(false, Ordering::Release);
         self.control.exclusive.store(false, Ordering::Release);
         self.control.last_error.store(0, Ordering::Release);
+        self.control.device_events.store(0, Ordering::Release);
+        self.control.clock_frames.store(0, Ordering::Release);
         // New stream: nothing from before may play.
         self.control.generation.fetch_add(1, Ordering::AcqRel);
 
@@ -100,7 +107,7 @@ impl Engine {
         let control = self.control.clone();
         let handle = std::thread::Builder::new()
             .name("fidelis-render".into())
-            .spawn(move || backend::run(kind, device, fmt, core, control, tx))
+            .spawn(move || backend::run(kind, device, fmt, opts, core, control, tx))
             .map_err(|e| EngineError::Device(format!("spawn render thread: {e}")))?;
 
         match rx.recv() {

@@ -37,6 +37,12 @@ pub struct Control {
     pub last_error: AtomicU64,
     /// Paused: the device gets silence, queued audio stays queued, nothing counts as an underrun.
     pub paused: AtomicBool,
+    /// Device notifications seen while open (our device removed or disabled, the default changed).
+    pub device_events: AtomicU64,
+    /// Device position from the audio clock (IAudioClock), in frames of the stream's rate.
+    pub clock_frames: AtomicU64,
+    /// Test hook for the null backend: report one device event.
+    pub simulate_event: AtomicBool,
 }
 
 impl Default for Control {
@@ -50,6 +56,9 @@ impl Default for Control {
             exclusive: AtomicBool::new(false),
             last_error: AtomicU64::new(0),
             paused: AtomicBool::new(false),
+            device_events: AtomicU64::new(0),
+            clock_frames: AtomicU64::new(0),
+            simulate_event: AtomicBool::new(false),
         }
     }
 }

@@ -12,14 +12,16 @@
 //! * AUDCLNT_E_DEVICE_INVALIDATED (unplugged DAC, device change) ends the stream and is reported
 //!   as `DEVICE_INVALIDATED`. `exclusive` is cleared, so nothing keeps claiming exclusive output.
 
-use crate::backend::{json_escape, OpenInfo, Processing, FA_UNKNOWN};
+use crate::backend::{json_escape, OpenInfo, OpenOptions, Processing, FA_UNKNOWN};
 use crate::engine::{EngineError, STATE_DEVICE_INVALIDATED, STATE_ERROR};
 use crate::format::PcmFormat;
 use crate::render::{Control, RenderCore};
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::Sender;
 use std::sync::Arc;
-use wasapi::{AudioClientProperties, DeviceEnumerator, Direction, SampleType, StreamCategory, StreamMode, StreamOption, WasapiError, WaveFormat};
+use wasapi::{AudioClientProperties, DeviceEnumerator, DeviceEventCallbacks, DeviceState, Direction, SampleType, StreamCategory, StreamMode, StreamOption, WasapiError, WaveFormat};
+use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
+use windows::Win32::System::Com::CLSCTX_ALL;
 use windows::core::w;
 use windows::Win32::Foundation::PROPERTYKEY;
 use windows::Win32::Media::Audio::{PKEY_AudioEndpoint_Disable_SysFx, AUDIO_EFFECT_STATE_ON};
@@ -74,15 +76,52 @@ pub fn list_devices_json() -> Vec<String> {
     out
 }
 
+fn wave_format(fmt: PcmFormat) -> WaveFormat {
+    let sample_type = if fmt.is_float == 1 { SampleType::Float } else { SampleType::Int };
+    WaveFormat::new(fmt.container_bits as usize, fmt.valid_bits as usize, sample_type, fmt.sample_rate as usize, fmt.channels as usize, None)
+}
+
+fn device_of(enumerator: &DeviceEnumerator, device: Option<&str>) -> Result<wasapi::Device, EngineError> {
+    match device {
+        Some(id) => enumerator.get_device(id).map_err(|e| EngineError::Device(format!("get device: {e}"))),
+        None => enumerator.get_default_device(Direction::Render).map_err(|e| EngineError::Device(format!("default device: {e}"))),
+    }
+}
+
+/// IsFormatSupported in exclusive mode (with the WAVEFORMATEX/EXTENSIBLE quirks), without opening.
+pub fn probe(device: Option<&str>, fmt: PcmFormat) -> Result<bool, EngineError> {
+    let _ = wasapi::initialize_mta();
+    let enumerator = DeviceEnumerator::new().map_err(|e| EngineError::Device(format!("device enumerator: {e}")))?;
+    let dev = device_of(&enumerator, device)?;
+    let client = dev.get_iaudioclient().map_err(|e| EngineError::Device(format!("activate IAudioClient: {e}")))?;
+    Ok(client.is_supported_exclusive_with_quirks(&wave_format(fmt)).is_ok())
+}
+
+/// The endpoint's master volume (read only): dB, scalar and mute.
+pub fn endpoint_volume(device: Option<&str>) -> Result<(f32, f32, bool), EngineError> {
+    let _ = wasapi::initialize_mta();
+    let enumerator = DeviceEnumerator::new().map_err(|e| EngineError::Device(format!("device enumerator: {e}")))?;
+    let dev = device_of(&enumerator, device)?;
+    // SAFETY: COM on this thread's MTA; the interface is released when dropped.
+    unsafe {
+        let vol: IAudioEndpointVolume = dev.as_immdevice().Activate(CLSCTX_ALL, None).map_err(|e| EngineError::Device(format!("IAudioEndpointVolume: {e}")))?;
+        let db = vol.GetMasterVolumeLevel().map_err(|e| EngineError::Device(format!("volume level: {e}")))?;
+        let scalar = vol.GetMasterVolumeLevelScalar().map_err(|e| EngineError::Device(format!("volume scalar: {e}")))?;
+        let mute = vol.GetMute().map_err(|e| EngineError::Device(format!("mute: {e}")))?.as_bool();
+        Ok((db, scalar, mute))
+    }
+}
+
 pub fn run(
     device: Option<String>,
     fmt: PcmFormat,
+    opts: OpenOptions,
     mut core: RenderCore,
     control: Arc<Control>,
     opened: Sender<Result<OpenInfo, EngineError>>,
 ) {
     // Everything below happens on this (render) thread: COM apartment, client, event, MMCSS.
-    match open_stream(device.as_deref(), fmt) {
+    match open_stream(device.as_deref(), fmt, opts) {
         Err(e) => {
             let _ = opened.send(Err(e));
         }
@@ -91,24 +130,58 @@ pub fn run(
             let mut task_index = 0u32;
             let mmcss = unsafe { AvSetMmThreadCharacteristicsW(w!("Pro Audio"), &mut task_index) }.ok();
 
-            // Exclusive event mode: prime one full buffer of silence before starting.
-            let silence = &s.scratch[..s.buffer_frames as usize * s.bpf];
+            // Device notifications (IMMNotificationClient): our endpoint removed or no longer active
+            // ends the stream as lost; the default endpoint changing is counted, so the player can
+            // pause instead of letting Windows reroute anything.
+            let mut callbacks = DeviceEventCallbacks::new();
+            {
+                let (c, id) = (control.clone(), s.id.clone());
+                callbacks.set_device_removed_callback(move |gone: String| {
+                    if gone == id { c.device_events.fetch_add(1, Ordering::AcqRel); c.device_invalidated.store(true, Ordering::Release); }
+                });
+            }
+            {
+                let (c, id) = (control.clone(), s.id.clone());
+                callbacks.set_device_state_callback(move |dev: String, st: DeviceState| {
+                    if dev == id && !matches!(st, DeviceState::Active) { c.device_events.fetch_add(1, Ordering::AcqRel); c.device_invalidated.store(true, Ordering::Release); }
+                });
+            }
+            {
+                let c = control.clone();
+                callbacks.set_default_device_callback(move |dir, _role, _id| {
+                    if matches!(dir, Direction::Render) { c.device_events.fetch_add(1, Ordering::AcqRel); }
+                });
+            }
+            let registration = s.enumerator.register_notification_callback(callbacks).ok();
+            let clock = s.client.get_audioclock().ok();
+            let clock_freq = clock.as_ref().and_then(|c| c.get_frequency().ok()).unwrap_or(0);
+
+            // Prime the free space with silence before starting (all of it in exclusive mode).
+            let prime = if s.shared { s.client.get_available_space_in_frames().unwrap_or(0) as usize } else { s.buffer_frames as usize };
+            let silence = &s.scratch[..prime * s.bpf];
             let primed = s.render.write_to_device(silence, None).and_then(|_| s.client.start_stream());
             if let Err(e) = primed {
                 let _ = opened.send(Err(EngineError::Device(format!("start stream: {e}"))));
                 return;
             }
-            control.exclusive.store(true, Ordering::Release);
+            control.exclusive.store(!s.shared, Ordering::Release);
             let _ = opened.send(Ok(OpenInfo {
                 device_name: s.name.clone(),
-                exclusive: true,
+                exclusive: !s.shared,
                 period_frames: s.buffer_frames,
-                backend: "wasapi-exclusive",
+                backend: if s.shared { "wasapi-shared" } else { "wasapi-exclusive" },
                 processing: s.processing,
+                mix_format: s.mix_format,
             }));
+            let mut ticks = 0u32;
 
             loop {
                 if control.stop.load(Ordering::Acquire) {
+                    break;
+                }
+                if control.device_invalidated.load(Ordering::Acquire) {
+                    control.exclusive.store(false, Ordering::Release);
+                    control.state.store(STATE_DEVICE_INVALIDATED, Ordering::Release);
                     break;
                 }
                 if let Err(e) = s.event.wait_for_event(1000) {
@@ -135,7 +208,15 @@ pub fn run(
                     fail(&control, &e);
                     break;
                 }
+                // Device position from the audio clock, a few times a second.
+                ticks = ticks.wrapping_add(1);
+                if ticks.is_multiple_of(8) && clock_freq > 0 {
+                    if let Some(Ok((pos, _))) = clock.as_ref().map(|c| c.get_position()) {
+                        control.clock_frames.store((pos as u128 * fmt.sample_rate as u128 / clock_freq as u128) as u64, Ordering::Release);
+                    }
+                }
             }
+            drop(registration);
             let _ = s.client.stop_stream();
             core.release_all();
             control.exclusive.store(false, Ordering::Release);
@@ -158,6 +239,10 @@ fn fail(control: &Control, e: &WasapiError) {
 }
 
 struct Stream {
+    enumerator: DeviceEnumerator,
+    id: String,
+    shared: bool,
+    mix_format: Option<(u32, u32, u32)>,
     client: wasapi::AudioClient,
     render: wasapi::AudioRenderClient,
     event: wasapi::Handle,
@@ -194,7 +279,7 @@ fn active_effects(client: &wasapi::AudioClient) -> u32 {
     }
 }
 
-fn open_stream(device: Option<&str>, fmt: PcmFormat) -> Result<Stream, EngineError> {
+fn open_stream(device: Option<&str>, fmt: PcmFormat, opts: OpenOptions) -> Result<Stream, EngineError> {
     let dev_err = |what: &str, e: WasapiError| EngineError::Device(format!("{what}: {e}"));
     if wasapi::initialize_mta().is_err() {
         return Err(EngineError::Device("CoInitializeEx(MTA) failed".into()));
@@ -205,6 +290,7 @@ fn open_stream(device: Option<&str>, fmt: PcmFormat) -> Result<Stream, EngineErr
         None => enumerator.get_default_device(Direction::Render).map_err(|e| dev_err("default device", e))?,
     };
     let name = dev.get_friendlyname().unwrap_or_else(|_| "unknown".into());
+    let id = dev.get_id().unwrap_or_default();
     let mut client = dev.get_iaudioclient().map_err(|e| dev_err("activate IAudioClient", e))?;
 
     // Ask Windows to skip its processing (must precede Initialize). Raw is refused on endpoints
@@ -220,15 +306,23 @@ fn open_stream(device: Option<&str>, fmt: PcmFormat) -> Result<Stream, EngineErr
         0
     };
 
-    let sample_type = if fmt.is_float == 1 { SampleType::Float } else { SampleType::Int };
-    let wanted = WaveFormat::new(
-        fmt.container_bits as usize,
-        fmt.valid_bits as usize,
-        sample_type,
-        fmt.sample_rate as usize,
-        fmt.channels as usize,
-        None,
-    );
+    let wanted = wave_format(fmt);
+    if opts.shared {
+        // Shared mode, asked for explicitly: Windows' mixer converts to its own format and may
+        // process. Reported as such (never bit-perfect).
+        let mix = client.get_mixformat().ok().map(|m| (m.get_samplespersec(), m.get_validbitspersample() as u32, m.get_nchannels() as u32));
+        let hns = if opts.buffer_ms == 0 { 0 } else { opts.buffer_ms as i64 * 10_000 };
+        client
+            .initialize_client(&wanted, Direction::Render, StreamMode::EventsShared { autoconvert: true, buffer_duration_hns: hns }, None)
+            .map_err(|e| dev_err("initialize shared client", e))?;
+        let event = client.set_get_eventhandle().map_err(|e| dev_err("event handle", e))?;
+        let buffer_frames = client.get_buffer_size().map_err(|e| dev_err("buffer size", e))?;
+        let render = client.get_audiorenderclient().map_err(|e| dev_err("render client", e))?;
+        let bpf = fmt.bytes_per_frame();
+        let processing = Processing { raw_supported, raw_applied, sysfx_disabled, active_effects: active_effects(&client) };
+        return Ok(Stream { enumerator, id, shared: true, mix_format: mix, client, render, event, buffer_frames, bpf,
+            scratch: vec![0u8; buffer_frames as usize * bpf], name, processing });
+    }
     // Accepts only this exact format (channel-mask/WAVEFORMATEX variants of it are fine).
     let accepted = client.is_supported_exclusive_with_quirks(&wanted).map_err(|_| {
         EngineError::FormatUnsupported(format!(
@@ -237,8 +331,9 @@ fn open_stream(device: Option<&str>, fmt: PcmFormat) -> Result<Stream, EngineErr
         ))
     })?;
     let (default_period, _min) = client.get_device_period().map_err(|e| dev_err("device period", e))?;
+    let want_hns = if opts.buffer_ms == 0 { default_period.max(100_000) } else { (opts.buffer_ms as i64 * 10_000).max(_min) };
     let period = client
-        .calculate_aligned_period_near(default_period.max(100_000), Some(128), &accepted)
+        .calculate_aligned_period_near(want_hns, Some(128), &accepted)
         .map_err(|e| dev_err("aligned period", e))?;
     client
         .initialize_client(&accepted, Direction::Render, StreamMode::EventsExclusive { period_hns: period }, None)
@@ -251,5 +346,5 @@ fn open_stream(device: Option<&str>, fmt: PcmFormat) -> Result<Stream, EngineErr
     let render = client.get_audiorenderclient().map_err(|e| dev_err("render client", e))?;
     let bpf = fmt.bytes_per_frame();
     let processing = Processing { raw_supported, raw_applied, sysfx_disabled, active_effects: active_effects(&client) };
-    Ok(Stream { client, render, event, buffer_frames, bpf, scratch: vec![0u8; buffer_frames as usize * bpf], name, processing })
+    Ok(Stream { enumerator, id, shared: false, mix_format: None, client, render, event, buffer_frames, bpf, scratch: vec![0u8; buffer_frames as usize * bpf], name, processing })
 }

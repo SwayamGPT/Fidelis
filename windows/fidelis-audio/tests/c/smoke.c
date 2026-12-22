@@ -18,11 +18,13 @@ static void sleep_ms(int ms) { struct timespec t = {ms / 1000, (ms % 1000) * 100
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "FAIL %s:%d %s\n", __FILE__, __LINE__, #c); return 1; } } while (0)
 
 int main(void) {
-    _Static_assert(sizeof(FaStatus) == 8 * 4 + 8 * 8 + 6 * 4 + 3 * 8 + 4 * 4, "FaStatus layout (ABI 3)");
+    _Static_assert(sizeof(FaStatus) == 8 * 4 + 8 * 8 + 6 * 4 + 3 * 8 + 4 * 4 + 4 * 4 + 2 * 8, "FaStatus layout (ABI 4)");
+    _Static_assert(offsetof(FaStatus, clock_frames) == 176, "FaStatus.clock_frames offset");
     _Static_assert(offsetof(FaStatus, generation) == 32, "FaStatus.generation offset");
     CHECK(fa_abi_version() == FA_ABI_VERSION);
     FaEngine *e = NULL;
     CHECK(fa_engine_create(4, 4096, &e) == FA_OK && e);
+    CHECK(fa_probe("null", 48000, 16, 16, 2, 0) == 1);
     CHECK(fa_open(e, "null", 48000, 16, 16, 2) == FA_OK);
     uint64_t gen = fa_begin_generation(e);
     FaBuffer b;

@@ -88,6 +88,18 @@ class DesktopPlayer(
             _ui.update { it.copy(error = (item?.let { i -> "${i.title}: " } ?: "") + (error.message ?: error.javaClass.simpleName)) }
     }
 
+    private val prefs = java.util.prefs.Preferences.userRoot().node("fidelis/output")
+    init { sink.bufferMs = prefs.getInt("buffer_ms", 0); sink.sharedFallback = prefs.getBoolean("shared_fallback", false) }
+    /** Device buffer (0 = driver default): applies at the next open. */
+    var bufferMs: Int
+        get() = sink.bufferMs
+        set(v) { sink.bufferMs = v; prefs.putInt("buffer_ms", v); if (_ui.value.index >= 0) playback.reopen() }
+    /** Allow WASAPI shared mode when the device refuses exclusive mode (reported as processed). */
+    var sharedFallback: Boolean
+        get() = sink.sharedFallback
+        set(v) { sink.sharedFallback = v; prefs.putBoolean("shared_fallback", v); negotiator.forgetDevice() }
+    private var seenDeviceEvents = 0L
+
     @Volatile var crossfadeMs: Int = java.util.prefs.Preferences.userRoot().node("fidelis/playback").getInt("crossfade_ms", 0)
         set(v) { field = v; java.util.prefs.Preferences.userRoot().node("fidelis/playback").putInt("crossfade_ms", v) }
     private val playback = PlaybackEngine(sink, negotiator, listener, dsp = DspRenderer.factory { dspSettings() }, resampleQuality = { dspSettings().quality },
@@ -152,6 +164,16 @@ class DesktopPlayer(
             playback.pause()
             _ui.update { it.copy(error = "Output device lost. Playback paused; press play to reopen it.") }
         }
+        // Hot-plug: when following the Windows default device, a default-device change pauses
+        // (nothing is rerouted). Removal of the open device arrives as DEVICE_INVALIDATED above.
+        if (st != null && st.deviceEvents > seenDeviceEvents) {
+            if (sink.deviceId == null && _ui.value.state == PlayState.PLAYING) {
+                playback.pause()
+                _ui.update { it.copy(error = "The Windows output device changed. Playback paused; press play to continue on the new device.") }
+                lostDevice = true
+            }
+            seenDeviceEvents = st.deviceEvents
+        } else if (st != null && st.deviceEvents < seenDeviceEvents) seenDeviceEvents = st.deviceEvents
         val u = _ui.value
         val out = if (u.index >= 0 && u.state != PlayState.IDLE) DesktopOutputAssessor.assess(u.plan, st, u.deviceId, u.deviceName) else null
         val path = if (out != null) SignalPath.build(u.plan, u.current?.let { u.md5[it.key] }, playback.dspDescription, playback.dspReport(), out,

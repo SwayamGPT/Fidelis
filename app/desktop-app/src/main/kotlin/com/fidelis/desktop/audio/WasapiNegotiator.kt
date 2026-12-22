@@ -41,12 +41,16 @@ class WasapiNegotiator(
         if (prober.busy()) return planFor(source, ladder.first())
         val tried = mutableListOf<String>()
         for (f in ladder) {
-            if (prober.tryOpen(f)) {
+            // Ask the driver first (no open); only a yes or a "cannot tell" costs an open.
+            if (prober.probe(f) != false && prober.tryOpen(f)) {
                 synchronized(accepted) { accepted[key] = f }
                 return planFor(source, f)
             }
             tried += "${f.encoding.containerBits}-bit container/${f.sourceBits} valid"
         }
+        if (prober.sharedFallback && prober.tryOpenShared(ladder.first()))
+            return OutputPlan(OutputMode.SHARED, source, ladder.first(), MixerSelection.None("exclusive refused"),
+                "WASAPI shared (allowed in settings): the device refused exclusive mode for this format, so Windows mixes and converts")
         throw FormatRefusedException(
             "The device refused ${source.sourceBits}-bit/${source.sampleRate} Hz/${source.channels}ch in exclusive mode " +
                 "(tried ${tried.joinToString()}). Fidelis does not resample: ${prober.lastMessage()}",
