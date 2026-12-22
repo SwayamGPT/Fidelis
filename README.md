@@ -74,3 +74,9 @@ See `reports/phase-0-test-plan.md` §A. In short:
 3. Run `android/tools/phase0-capture.ps1 -Apk <apk>` on the PC.
 4. Run buttons 1–4 in "Fidelis Diagnostics".
 5. Send back the `phase0-capture-*` folder.
+
+## Licence
+
+Copyright (c) 2026 Swayam Gupta. All rights reserved. Fidelis is **not open source**: the code
+may not be copied, reused or redistributed. Contributions are welcome under the terms in
+[LICENSE](LICENSE) and [CONTRIBUTING.md](CONTRIBUTING.md).

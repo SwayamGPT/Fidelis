@@ -3,7 +3,7 @@ name = "fidelis-audio"
 version = "0.1.0"
 edition = "2021"
 description = "Fidelis native audio engine: buffer-pool + render core with a WASAPI exclusive backend (C ABI for JNA)."
-license = "UNLICENSED"
+license-file = "../../LICENSE"
 publish = false
 
 [lib]

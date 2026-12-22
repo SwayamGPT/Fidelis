@@ -1,0 +1,57 @@
+Fidelis Proprietary License
+
+Copyright (c) 2026 Swayam Gupta. All rights reserved.
+
+This repository, including its source code, binaries, documentation, designs and all other
+material in it (the "Software"), is the property of Swayam Gupta (the "Owner"). The Software is
+not open source. Making it visible does not grant any licence beyond the terms below.
+
+1. What you may do
+   a. View the Software on the hosting platform, to the extent the platform's terms of service
+      require (for example, viewing and forking on GitHub for the purpose of contributing).
+   b. Make changes in a fork or branch solely in order to propose them to the Owner as a
+      contribution (a pull request, patch or issue), under section 3.
+   c. Install and use official builds that the Owner publishes, for your own personal,
+      non-commercial use.
+
+2. What you may not do, unless the Owner gives you prior written permission
+   a. Copy, reproduce, or reuse any part of the Software, in whole or in part, in any other
+      project, product or service.
+   b. Modify the Software for any purpose other than proposing a contribution under 1(b).
+   c. Distribute, publish, sublicense, sell, rent, lend or otherwise make the Software or any
+      derivative of it available to anyone.
+   d. Build, release or publish your own versions, forks or derivative works of the Software,
+      or use its name, logo or branding.
+   e. Use the Software, or any part of it, to train, fine-tune or evaluate machine-learning
+      models, or to create a competing product.
+   f. Remove or alter this notice or any copyright notice in the Software.
+
+3. Contributions
+   a. Contributions are welcome. By submitting a contribution (code, documentation, designs,
+      tests, issues or any other material) you confirm that you wrote it or otherwise have the
+      right to submit it, and that it does not include material under terms incompatible with
+      this licence.
+   b. You assign to the Owner all right, title and interest, including copyright, in your
+      contribution. Where an assignment is not possible under applicable law, you grant the
+      Owner an exclusive, perpetual, worldwide, irrevocable, royalty-free licence to use,
+      modify, relicense, distribute and otherwise exploit the contribution in any way, and you
+      waive (or agree not to assert) any moral rights in it.
+   c. Contributing gives you no rights in the Software beyond those in section 1.
+   d. The Owner may accept, change or reject any contribution, and is not obliged to use it.
+
+4. Third-party components
+   Third-party libraries used by the Software remain under their own licences (listed in
+   docs/licenses.md). This licence does not change those terms.
+
+5. Termination
+   Any use outside these terms ends your permissions under this licence automatically. You must
+   then stop using the Software and delete any copies you hold.
+
+6. No warranty and no liability
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+   INCLUDING BUT NOT LIMITED TO MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+   NON-INFRINGEMENT. IN NO EVENT SHALL THE OWNER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+   LIABILITY ARISING FROM OR IN CONNECTION WITH THE SOFTWARE OR ITS USE. Audio equipment can be
+   damaged by incorrect output levels or formats; you use the Software at your own risk.
+
+For permissions beyond this licence, contact the Owner through the repository.
