@@ -157,6 +157,7 @@ class PlayerService : Service() {
         am = getSystemService(AudioManager::class.java)
         dspStore = com.fidelis.dsp.DspStore(java.io.File(filesDir, "dsp.json"))
         output = AndroidAudioOutput(this) { dspSettings() }
+        com.fidelis.player.audio.AudioBoost.init(this)
         direct = com.fidelis.player.audio.usb.DirectUsbOutput(this, output, com.fidelis.player.audio.usb.DirectUsbPrefs(this), { dspSettings().active },
             onChange = { main.post { refreshDirect(); updateVolumeRouting() } },
             // Reopen through the mixer once Android has re-attached the DAC (its own driver takes a moment).
@@ -167,6 +168,8 @@ class PlayerService : Service() {
             crossfadeMs = { crossfadeMs() },
             adaptiveQuality = { getSharedPreferences("playback", MODE_PRIVATE).getBoolean("adaptive_quality", false) },
             raisePriority = { runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_AUDIO); true }.getOrDefault(false) },
+            onAudioThread = { com.fidelis.player.audio.AudioBoost.onAudioThread() },
+            onDecodeWork = { w, a -> com.fidelis.player.audio.AudioBoost.report(w, a) },
             environment = { powerFacts() },
             loudness = { item ->
                 val mode = dspSettings().normalize
@@ -492,6 +495,7 @@ class PlayerService : Service() {
             "power saver" to if (pm.isPowerSaveMode) "on (quality unchanged)" else "off",
             "wake lock" to if (runCatching { wake.held }.getOrDefault(false)) "held (Fidelis feeds the output)" else "released",
             "buffer profile" to bufferProfile().label,
+            "cpu performance hint" to if (com.fidelis.player.audio.AudioBoost.hinting) "on (audio threads report their work; Android keeps the CPU fast enough)" else "not available on this phone",
             "battery optimisation" to if (pm.isIgnoringBatteryOptimizations(packageName)) "exempt" else "applies (playback runs in a foreground service)",
         )
     }

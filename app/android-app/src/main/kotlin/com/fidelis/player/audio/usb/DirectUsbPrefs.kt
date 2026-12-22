@@ -35,5 +35,5 @@ class DirectUsbPrefs(ctx: Context) {
         p.edit().putString("clk_$fingerprint", m.entries.joinToString(";") { (id, rs) -> "$id=" + rs.joinToString(",") { "${it.first}-${it.last}" } }).apply()
     }
 
-    companion object { val BUFFERS = listOf(50, 100, 200, 300) }
+    companion object { val BUFFERS = listOf(50, 100, 200, 300, 400, 500) }
 }

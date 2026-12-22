@@ -33,7 +33,10 @@ JNIEXPORT jlong JNICALL Java_com_fidelis_player_audio_usb_UsbNative_streamCreate
         jint bInterval, jboolean highSpeed, jint frameBytes, jint rate, jint bufferMs,
         jint fbKind, jint fbEp, jint fbMax, jint fbInterval, jint fbFrameBytes, jboolean quirk1616, jboolean dop, jint channels) {
     (void)env; (void)cls;
-    usb_stream_config c = { usb_ops_fd(fd), ep, maxPacket, bInterval, highSpeed ? 1 : 0, frameBytes, rate, bufferMs, 8, 8000,
+    /* URBs in flight (8 ms each): a deeper queue rides out longer scheduling stalls of the stream
+     * thread on a busy phone (16 = 128 ms already on its way to the DAC). Small buffers keep 8. */
+    int urbs = bufferMs >= 200 ? 16 : bufferMs >= 100 ? 12 : 8;
+    usb_stream_config c = { usb_ops_fd(fd), ep, maxPacket, bInterval, highSpeed ? 1 : 0, frameBytes, rate, bufferMs, urbs, 8000,
                             fbKind, fbEp, fbMax, fbInterval, fbFrameBytes, quirk1616 ? 1 : 0, dop ? 1 : 0, channels };
     int err = 0;
     usb_stream *s = usb_stream_create(&c, &err);

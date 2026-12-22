@@ -19,7 +19,7 @@ typedef struct {
     usb_ops ops;
     int endpoint, max_packet_bytes, b_interval, high_speed;
     int frame_bytes, rate;
-    int buffer_ms;          /* ring capacity: 50, 100, 200 or 300 */
+    int buffer_ms;          /* ring capacity: 50, 100, 200, 300, 400 or 500 */
     int urb_count;          /* data URBs in flight, e.g. 8 */
     int urb_target_us;      /* per URB, e.g. 8000 */
     /* Feedback (asynchronous endpoints). kind: 0 none, 1 explicit, 2 implicit (an IN data endpoint). */

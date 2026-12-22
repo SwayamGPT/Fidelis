@@ -10,7 +10,8 @@ import java.util.concurrent.TimeUnit
  * (network, card) or a slow decode does not starve the output. The engine thread consumes
  * [poll] results and hands frames back with [recycle]. No allocation per block once warm.
  */
-class DecodeAhead(private val dec: TrackDecoder, blocks: Int = 8, private val name: String = "fidelis-decode") {
+class DecodeAhead(private val dec: TrackDecoder, blocks: Int = 16, private val name: String = "fidelis-decode",
+                  private val onStart: () -> Unit = {}, private val onWork: (workNs: Long, audioNs: Long) -> Unit = { _, _ -> }) {
     sealed interface Item
     class Data(val frame: Frame) : Item
     data object End : Item
@@ -36,6 +37,7 @@ class DecodeAhead(private val dec: TrackDecoder, blocks: Int = 8, private val na
     }
 
     private fun loop() {
+        runCatching { onStart() }
         try {
             while (running) {
                 val slot = free.poll(50, TimeUnit.MILLISECONDS) ?: continue
@@ -50,6 +52,8 @@ class DecodeAhead(private val dec: TrackDecoder, blocks: Int = 8, private val na
                 }
                 slot.channels = f.channels; slot.blockSize = f.blockSize; slot.firstSample = f.firstSample; slot.sourceCrc = f.sourceCrc
                 decodedFrames += f.blockSize
+                val rate = dec.info.sampleRate
+                if (rate > 0) runCatching { onWork(System.nanoTime() - t0, f.blockSize * 1_000_000_000L / rate) }
                 put(Data(slot))
             }
         } catch (_: InterruptedException) {

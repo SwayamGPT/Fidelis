@@ -427,7 +427,7 @@ usb_stream *usb_stream_create(const usb_stream_config *cfg, int *err) {
     usb_stream *s = mem;
     s->cfg = *cfg;
     int ms = cfg->buffer_ms;
-    if (ms != 50 && ms != 100 && ms != 200 && ms != 300) ms = 200;
+    if (ms != 50 && ms != 100 && ms != 200 && ms != 300 && ms != 400 && ms != 500) ms = 200;
     size_t cap = (size_t)cfg->rate * (size_t)ms / 1000 * (size_t)cfg->frame_bytes;
     s->ring_storage = malloc(cap);
     if (!s->ring_storage) { free(s); *err = ENOMEM; return NULL; }

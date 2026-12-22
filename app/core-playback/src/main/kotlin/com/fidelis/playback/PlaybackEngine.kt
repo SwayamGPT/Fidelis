@@ -60,6 +60,14 @@ class PlaybackEngine(
     private val adaptiveQuality: () -> Boolean = { false },
     /** Raises the engine threads' priority (platform-specific); true if granted. */
     private val raisePriority: () -> Boolean = { false },
+    /**
+     * Runs first on each audio thread the engine starts (the engine thread and every decode-ahead
+     * thread), so the platform can give them real-time treatment from the start (Android:
+     * urgent-audio priority and a CPU performance hint), not only after a dropout.
+     */
+    private val onAudioThread: (role: String) -> Unit = {},
+    /** Time one decode took, in ns, and the audio it produced, in ns (for a CPU performance hint). */
+    private val onDecodeWork: (workNs: Long, audioNs: Long) -> Unit = { _, _ -> },
     /** Platform facts for the report (thermal state, battery, wake lock). */
     private val environment: () -> Map<String, String> = { emptyMap() },
     /**
@@ -107,7 +115,7 @@ class PlaybackEngine(
 
     // ---- decode-ahead, crossfade, watchdog ----------------------------------------------------
     private var ahead: com.fidelis.playback.pipeline.DecodeAhead? = null
-    private var aheadBlocks = 8
+    private var aheadBlocks = 16
     private var crossfade: com.fidelis.playback.pipeline.Crossfade? = null
     private val watchdog = com.fidelis.playback.pipeline.Watchdog()
     private var renderNanos = 0L
@@ -123,7 +131,7 @@ class PlaybackEngine(
 
     private fun startAhead(dec: TrackDecoder) {
         ahead?.stop()
-        ahead = com.fidelis.playback.pipeline.DecodeAhead(dec, aheadBlocks).start()
+        ahead = com.fidelis.playback.pipeline.DecodeAhead(dec, aheadBlocks, onStart = { onAudioThread("decode") }, onWork = onDecodeWork).start()
     }
     /** The output failed; it is reopened before playing again. */
     private var outputFault = false
@@ -327,6 +335,7 @@ class PlaybackEngine(
 
     // ---- engine thread ---------------------------------------------------------------------
     private fun loop() {
+        runCatching { onAudioThread("engine") }
         try {
             while (true) {
                 val wait = if (state == PlayState.PLAYING) 0L else positionIntervalMs
