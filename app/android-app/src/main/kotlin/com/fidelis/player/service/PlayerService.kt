@@ -146,6 +146,17 @@ class PlayerService : Service() {
     /** The paired hub: synced catalog, offline copies, play-time resolution. */
     lateinit var hub: com.fidelis.player.hub.HubRepository; private set
 
+    /** Android needs memory: give back image caches first, so playback is the last thing it takes. */
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        val critical = level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL && level < android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN ||
+            level >= android.content.ComponentCallbacks2.TRIM_MEMORY_BACKGROUND
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW || critical) {
+            com.fidelis.player.ui.ArtCache.trim(all = critical); com.fidelis.player.ui.BackdropCache.trim()
+            com.fidelis.player.ui.RemoteArtCache.images.evictAll()
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         spotify = AndroidSpotify(this, object : LocalSession {

@@ -32,7 +32,14 @@ import kotlinx.coroutines.withContext
 
 /** Embedded cover art (FLAC picture block, or ID3 APIC in DSF/DFF), decoded off the main thread and cached (null = no cover). */
 object ArtCache {
-    private val cache = LruCache<String, Any>(96)
+    /** Covers by size, not count: at most an eighth of the heap, never over 48 MB (KB units). */
+    private val cache = object : LruCache<String, Any>(budgetKb()) {
+        override fun sizeOf(key: String, value: Any) = (value as? ImageBitmap)?.let { it.asAndroidBitmap().byteCount / 1024 } ?: 1
+    }
+    private fun budgetKb() = (minOf(48L * 1024 * 1024, Runtime.getRuntime().maxMemory() / 8) / 1024).toInt()
+
+    /** Android asked for memory back: drop half (running low) or all (critical, or app hidden). */
+    fun trim(all: Boolean) { if (all) cache.evictAll() else cache.trimToSize(cache.size() / 2); accents.trimToSize(64) }
     private object None
 
     fun cached(key: String): ImageBitmap? = cache.get(key) as? ImageBitmap
@@ -75,6 +82,7 @@ object ArtCache {
  * byte budget (8 MB); evicted bitmaps are recycled. Built off the main thread.
  */
 object BackdropCache {
+    fun trim() = cache.evictAll()
     private const val PX = 96
     private val cache = object : LruCache<String, android.graphics.Bitmap>(8 * 1024 * 1024) {
         override fun sizeOf(key: String, value: android.graphics.Bitmap) = value.byteCount
@@ -117,7 +125,9 @@ fun Placeholder(seed: String) {
 }
 
 /** Downloaded cover thumbnails (by URL), decoded small. */
-private object RemoteArtCache { val images = LruCache<String, ImageBitmap>(64) }
+internal object RemoteArtCache {
+    val images = object : LruCache<String, ImageBitmap>(16 * 1024) { override fun sizeOf(key: String, value: ImageBitmap) = value.asAndroidBitmap().byteCount / 1024 }
+}
 
 /**
  * An album cover found by name (Soulseek results, downloads): MusicBrainz → Cover Art Archive,

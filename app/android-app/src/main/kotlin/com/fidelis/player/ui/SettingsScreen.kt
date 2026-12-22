@@ -62,6 +62,14 @@ fun SettingsScreen(svc: PlayerService, onBack: () -> Unit) {
             Toggle("Look up lyrics online (LRCLIB)", "Only when a file has no lyrics of its own.", lyricsOnline) { lyricsOnline = it; svc.setLyricsOnline(it) }
 
             Choice("Buffer", svc.bufferProfile(), com.fidelis.audio.api.pipeline.BufferProfile.entries.toList(), { it.label }) { svc.setBufferProfile(it) }
+            var exempt by remember { mutableStateOf(BatteryExemption.exempt(ctx)) }
+            if (!exempt) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text("Keep playing when the phone is busy", style = MaterialTheme.typography.bodyLarge)
+                    Text("Lets Fidelis run without battery restrictions, so the phone's battery manager does not stop playback.", style = MaterialTheme.typography.bodySmall, color = Fx.c.textSecondary)
+                }
+                OutlinedButton(onClick = { BatteryExemption.request(ctx); exempt = BatteryExemption.exempt(ctx) }) { Text("Allow") }
+            }
             var adaptive by remember { mutableStateOf(svc.adaptiveQuality()) }
             Toggle("Lower processing quality if the phone can't keep up", "Only when processing (EQ, resampling) is on; always shown in the playback report.", adaptive) { adaptive = it; svc.setAdaptiveQuality(it) }
         }
@@ -99,6 +107,12 @@ fun SettingsScreen(svc: PlayerService, onBack: () -> Unit) {
                 ctx.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Fidelis connection log", AcquireController.connectionLog()))
                 AcquireController.showMessage("Connection log copied")
             }) { Text("Copy connection log") }
+            Text("Recent closes", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            Text(com.fidelis.player.service.ExitReport.details.lineSequence().take(6).joinToString("\n"), style = MaterialTheme.typography.bodySmall, color = Fx.c.textSecondary)
+            OutlinedButton(onClick = {
+                ctx.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Fidelis recent closes", com.fidelis.player.service.ExitReport.details))
+                AcquireController.showMessage("Copied")
+            }) { Text("Copy close and crash details") }
             Text("Hardware", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
             CertifySection(svc)
             if (!ui.dumpGranted) Text("To let Fidelis read what Android's mixer does, run once from a computer: adb shell pm grant ${ctx.packageName} android.permission.DUMP",

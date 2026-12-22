@@ -142,6 +142,7 @@ fun FidelisApp(service: PlayerService?, library: LibrarySnapshot?, permissionDen
                             acq.message?.let { Banner(it) }
                         }
                         UpdateBanner()
+                        ExitNotice()
                         if (overlay == null && dest != Dest.NOW && service != null && current != null) MiniPlayer(ui, service) { dest = Dest.NOW }
                         if (size == SizeClass.COMPACT) BottomBar(dest, acq.activeDownloads) { overlay = null; dest = it }
                     }
@@ -301,5 +302,27 @@ private fun UpdateBanner() {
         action?.let { a -> TextButton(onClick = a) { Text(actionLabel) } }
         if (st is com.fidelis.player.update.UpdateState.Available || st is com.fidelis.player.update.UpdateState.Failed)
             TextButton(onClick = { com.fidelis.player.update.AppUpdater.dismiss() }) { Text("Later", color = Fx.c.textSecondary) }
+    }
+}
+
+/** Why Fidelis was closed last time, when it was not by you (from Android's record). */
+@Composable
+private fun ExitNotice() {
+    val n = com.fidelis.player.service.ExitReport.notice ?: return
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    androidx.compose.foundation.layout.Row(Modifier.fillMaxWidth().background(Fx.c.warning.copy(alpha = 0.14f)).padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(n, style = MaterialTheme.typography.bodySmall, color = Fx.c.onSurface, modifier = Modifier.weight(1f))
+        if (com.fidelis.player.service.ExitReport.suggestBatteryExemption) TextButton(onClick = { BatteryExemption.request(ctx) }) { Text("Allow") }
+        TextButton(onClick = { com.fidelis.player.service.ExitReport.notice = null }) { Text("OK", color = Fx.c.textSecondary) }
+    }
+}
+
+/** Asks Android to let Fidelis run without battery restrictions (playback is then not stopped by the battery manager). */
+object BatteryExemption {
+    fun exempt(ctx: android.content.Context) = ctx.getSystemService(android.os.PowerManager::class.java).isIgnoringBatteryOptimizations(ctx.packageName)
+    @android.annotation.SuppressLint("BatteryLife")
+    fun request(ctx: android.content.Context) {
+        runCatching { ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, android.net.Uri.parse("package:${ctx.packageName}")).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            .onFailure { ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
     }
 }

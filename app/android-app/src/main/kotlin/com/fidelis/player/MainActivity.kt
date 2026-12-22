@@ -71,6 +71,8 @@ class MainActivity : ComponentActivity() {
         destFrom(intent)
         com.fidelis.player.update.AppUpdater.checkOnStart(this)
         com.fidelis.player.ui.theme.ThemeSettings.load(this)
+        com.fidelis.player.service.ExitReport.installCrashLog(this)
+        com.fidelis.player.service.ExitReport.check(this)
         setContent {
             // Imports land in the library DB already; refresh what the screens show.
             val imports = AcquireController.ui.collectAsState().value.imports
@@ -138,4 +140,9 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onResume() { super.onResume(); com.fidelis.player.ui.theme.ThemeSettings.refreshSystem(this) }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) { com.fidelis.player.ui.ArtCache.trim(all = true); com.fidelis.player.ui.BackdropCache.trim() }
+    }
 }
