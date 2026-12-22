@@ -25,6 +25,15 @@ JNIEXPORT jstring JNICALL Java_com_fidelis_player_audio_usb_UsbNative_probeStrea
 #include <string.h>
 #include <errno.h>
 #include "../engine/usb_stream.h"
+#include <sys/ioctl.h>
+#include <linux/usbdevice_fs.h>
+
+/* USBDEVFS_RESET: the device re-enumerates as if replugged, so Android's audio stack finds it
+ * again and moves playing streams to it. Used only when Fidelis hands the DAC back. 0 or -errno. */
+JNIEXPORT jint JNICALL Java_com_fidelis_player_audio_usb_UsbNative_resetDevice(JNIEnv *env, jclass cls, jint fd) {
+    (void)env; (void)cls;
+    return ioctl(fd, USBDEVFS_RESET, 0) == 0 ? 0 : -errno;
+}
 
 #define STREAM(h) ((usb_stream *)(intptr_t)(h))
 

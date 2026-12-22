@@ -6,6 +6,8 @@ object UsbNative {
 
     /** USBDEVFS_SETINTERFACE: 0 or -errno. */
     external fun setInterface(fd: Int, iface: Int, alt: Int): Int
+    /** Re-enumerates the device (a software replug): 0 or -errno. */
+    external fun resetDevice(fd: Int): Int
     /** USBDEVFS_GET_SPEED: 1 low, 2 full, 3 high, 5 super; -errno. */
     external fun speed(fd: Int): Int
     /** Submits/reaps silence and one feedback URB; one "stage|ok|errno|micros|detail" line per stage. */

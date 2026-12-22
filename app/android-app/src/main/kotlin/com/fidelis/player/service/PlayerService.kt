@@ -167,6 +167,8 @@ class PlayerService : Service() {
         hub = com.fidelis.player.hub.HubRepository(this)
         pendingSpotifyRedirect?.let { pendingSpotifyRedirect = null; spotify.completeLogin(it) }
         am = getSystemService(AudioManager::class.java)
+        // Calls: pause and hand the DAC back while the phone is in a call.
+        runCatching { am.addOnModeChangedListener(java.util.concurrent.Executors.newSingleThreadExecutor(), modeListener) }
         dspStore = com.fidelis.dsp.DspStore(java.io.File(filesDir, "dsp.json"))
         output = AndroidAudioOutput(this) { dspSettings() }
         com.fidelis.player.audio.AudioBoost.init(this)
@@ -210,6 +212,7 @@ class PlayerService : Service() {
 
     override fun onDestroy() {
         running = null
+        runCatching { am.removeOnModeChangedListener(modeListener) }
         com.fidelis.player.service.LockScreenArt.clear(this)
         hub.close()
         spotify.close()
@@ -571,6 +574,36 @@ class PlayerService : Service() {
     /** Paused for a while on Direct USB: give the DAC back to Android so other apps can play through it. */
     private val idleRelease = Runnable { if (_ui.value.state != PlayState.PLAYING && direct.holding) engine.releaseOutput() }
 
+    /** Pauses and gives the DAC to Android at once (another player, a call); the next play takes it back. */
+    private fun handBackOutput() {
+        engine.pause()
+        if (direct.holding) direct.resetOnRelease = true
+        engine.releaseOutput()
+    }
+
+    // ---- calls ----------------------------------------------------------------------------------
+    /**
+     * Incoming and outgoing calls: as soon as the phone is in a call, Fidelis pauses and hands the
+     * DAC back, so the call can use your earphones (Direct USB would otherwise keep them). When the
+     * call ends it resumes if it was playing, a moment later.
+     */
+    @Volatile private var pausedByCall = false
+    private fun inCall(mode: Int) = mode == AudioManager.MODE_IN_CALL || mode == AudioManager.MODE_IN_COMMUNICATION ||
+        mode == AudioManager.MODE_CALL_SCREENING || mode == AudioManager.MODE_CALL_REDIRECT || mode == AudioManager.MODE_COMMUNICATION_REDIRECT || mode == AudioManager.MODE_RINGTONE
+    private val modeListener = AudioManager.OnModeChangedListener { mode ->
+        main.post {
+            if (inCall(mode)) {
+                if (_ui.value.state == PlayState.PLAYING || pausedByFocus) pausedByCall = true
+                pausedByFocus = false
+                handBackOutput()
+            } else if (pausedByCall) {
+                pausedByCall = false
+                // Give Android a moment to move the call audio off the DAC, then resume (and reclaim it).
+                main.postDelayed({ if (!inCall(am.mode)) engine.play() }, 1500)
+            }
+        }
+    }
+
     // ---- engine events (engine thread) --------------------------------------------------------
     private val listener = object : PlaybackListener {
         override fun onState(state: PlayState) {
@@ -654,7 +687,26 @@ class PlayerService : Service() {
      * loss (another player) only pauses. Never ducks: lowering the level would alter the samples.
      */
     @Volatile private var pausedByFocus = false
+    @Volatile private var duckedByFocus = false
+
+    /** What a notification sound does to the music (Settings → Playback). */
+    enum class NotificationBehaviour(val label: String) { PAUSE("Pause"), LOWER_VOLUME("Lower the volume"), KEEP_PLAYING("Keep playing") }
+    fun notificationBehaviour(): NotificationBehaviour =
+        runCatching { NotificationBehaviour.valueOf(uiPrefs.getString("notification_behaviour", "PAUSE")!!) }.getOrDefault(NotificationBehaviour.PAUSE)
+    fun setNotificationBehaviour(b: NotificationBehaviour) = uiPrefs.edit().putString("notification_behaviour", b.name).apply()
+
+    /** Lowers (or restores) the level for a notification: the DAC's own volume on Direct USB, else the stream's. */
+    private fun duck(on: Boolean): Boolean = if (direct.holding) direct.duck(on) else output.duck(on)
     private fun onFocusChange(change: Int) {
+        // Notification sounds (focus loss that allows ducking) follow the user's choice.
+        if (change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK && _ui.value.state == PlayState.PLAYING) {
+            when (notificationBehaviour()) {
+                NotificationBehaviour.KEEP_PLAYING -> return
+                NotificationBehaviour.LOWER_VOLUME -> if (duck(true)) { duckedByFocus = true; return }
+                NotificationBehaviour.PAUSE -> {}
+            }
+        }
+        if (change == AudioManager.AUDIOFOCUS_GAIN && duckedByFocus) { duckedByFocus = false; duck(false); return }
         val event = when (change) {
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT, AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> com.fidelis.audio.api.pipeline.PlaybackPolicy.Event.FOCUS_LOST_TRANSIENT
             AudioManager.AUDIOFOCUS_LOSS -> com.fidelis.audio.api.pipeline.PlaybackPolicy.Event.FOCUS_LOST
@@ -665,11 +717,12 @@ class PlayerService : Service() {
             com.fidelis.audio.api.pipeline.PlaybackPolicy.Action.PAUSE_TRANSIENT ->
                 if (_ui.value.state == PlayState.PLAYING) { pausedByFocus = true; engine.pause() }
             com.fidelis.audio.api.pipeline.PlaybackPolicy.Action.RESUME_IF_PAUSED_BY_POLICY ->
-                if (pausedByFocus) { pausedByFocus = false; engine.play() }
+                // During a call the call decides: resume happens when the call ends.
+                if (pausedByFocus && !inCall(am.mode)) { pausedByFocus = false; engine.play() }
             else -> {
                 // Another player took over: pause and hand the DAC back to Android at once
                 // (Direct USB would otherwise keep it, and the other app would play silence).
-                pausedByFocus = false; engine.pause(); engine.releaseOutput()
+                pausedByFocus = false; handBackOutput()
             }
         }
     }

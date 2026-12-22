@@ -105,13 +105,16 @@ class DirectUsbSession private constructor(
     }
 
     /** Hands the DAC back to Android: stream stopped, alt 0, original volume, interfaces released. */
-    @Synchronized fun release(deviceGone: Boolean = false) {
+    @Synchronized fun release(deviceGone: Boolean = false, reset: Boolean = false) {
         val cap = capability
         stopStream()
         if (!deviceGone) {
             cap?.let { UsbNative.setInterface(conn.fileDescriptor, it.interfaceNumber, 0) }
             runCatching { volume?.restore() }
             claimed.forEach { runCatching { conn.releaseInterface(it) } }
+            // Another app or a call needs the DAC now: re-enumerate it (like a replug) so Android's
+            // audio stack picks it up again and routes their audio to it straight away.
+            if (reset) runCatching { UsbNative.resetDevice(conn.fileDescriptor) }
         }
         conn.close()
     }

@@ -455,3 +455,17 @@ installer, Start menu, shortcut and exe; `fidelis-icon.png` for the window, task
   the background used to crash); if Android still refuses, Fidelis pauses instead of crashing.
   While sharing on Soulseek, at most 20 network searches a second are answered, with the matching
   done on a pre-normalised index (it used to cost enough CPU for Android to stop the app).
+
+## Other apps, calls and notification sounds (Android)
+
+- **Another player starts** (Spotify, YouTube): Fidelis pauses, releases the DAC and resets it
+  (a software replug, `USBDEVFS_RESET`), so Android finds it again and routes the other app's
+  audio to your earphones at once. The next play in Fidelis takes the DAC back.
+- **Calls** (incoming and outgoing): while the phone rings or is in a call, Fidelis pauses and
+  hands the DAC back the same way, so the call can use your earphones. When the call ends it
+  resumes if it was playing, 1.5 s later.
+- **Notification sounds** (Settings → Playback → *When a notification sounds*): pause (default),
+  lower the volume, or keep playing. Lower the volume is about 12 dB quieter until the sound ends:
+  on Direct USB it turns the DAC itself down (samples untouched, still bit-perfect), on Android's
+  mixer path the stream plays at a quarter level; where neither is possible it pauses. Calls and
+  alarms always pause.

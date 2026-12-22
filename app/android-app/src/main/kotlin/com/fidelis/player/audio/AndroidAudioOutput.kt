@@ -40,6 +40,9 @@ class AndroidAudioOutput(private val ctx: Context, private val dsp: () -> com.fi
     private val digest = com.fidelis.playback.pipeline.SubmittedDigest()
     private val am = ctx.getSystemService(AudioManager::class.java)
     private var track: AudioTrack? = null
+
+    /** Plays at a quarter of the level (about -12 dB) while a notification sounds ([on]); false without a stream. */
+    fun duck(on: Boolean): Boolean { val t = track ?: return false; return runCatching { t.setVolume(if (on) 0.25f else 1f) }.isSuccess }
     private var format: FormatSpec? = null
     private var bpf = 1
     private var written = 0L

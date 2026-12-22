@@ -80,6 +80,8 @@ class DirectUsbOutput(
     private var base = 0L
     private val fingerprints = mutableMapOf<String, String>()
     @Volatile private var gone = false
+    /** The next release hands the DAC to another app or a call: reset it so Android takes it over at once. */
+    @Volatile var resetOnRelease = false
     @Volatile private var unhealthy: String? = null
     private var restarts = 0
 
@@ -274,7 +276,8 @@ class DirectUsbOutput(
         val s = session ?: return
         session = null
         transitionAt = SystemClock.elapsedRealtime()
-        runCatching { s.release(deviceGone) }
+        val reset = resetOnRelease; resetOnRelease = false
+        runCatching { s.release(deviceGone, reset) }
         onChange()
         if (waitForAndroid && !deviceGone) {
             // Never open an AudioTrack before Android has the DAC back: it would play on the speaker.
@@ -476,6 +479,24 @@ class DirectUsbOutput(
         val s = session
         val now = if (s?.softwareVolume == true) su.copy(volumeDb = null, softwareVolumeDb = s.currentDb) else su.copy(volumeDb = s?.currentDb ?: su.volumeDb)
         return DirectUsbAssessor.assess(plan, now, st)
+    }
+
+    @Volatile private var duckedFrom: Double? = null
+
+    /**
+     * Lowers the DAC's own volume by [byDb] for a notification sound ([on]), or restores it. Only with
+     * hardware volume (the samples stay untouched, still bit-perfect); false when that is not possible.
+     * The saved volume is not changed.
+     */
+    fun duck(on: Boolean, byDb: Double = 12.0): Boolean {
+        val s = session ?: return false
+        if (s.softwareVolume) return false
+        return if (on) {
+            if (duckedFrom == null) { val now = s.currentDb ?: return false; duckedFrom = now; s.setVolume(now - byDb) ?: return false.also { duckedFrom = null } }
+            true
+        } else {
+            duckedFrom?.let { s.setVolume(it) }; duckedFrom = null; true
+        }
     }
 
     fun setVolumeDb(db: Double): Double? {
