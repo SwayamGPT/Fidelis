@@ -51,6 +51,8 @@ class WasapiNegotiator(
         if (prober.sharedFallback && prober.tryOpenShared(ladder.first()))
             return OutputPlan(OutputMode.SHARED, source, ladder.first(), MixerSelection.None("exclusive refused"),
                 "WASAPI shared (allowed in settings): the device refused exclusive mode for this format, so Windows mixes and converts")
+        if (com.fidelis.desktop.DeviceResolver.isStale(prober.lastMessage())) throw FormatRefusedException(
+            "The output device is not available (unplugged, asleep, or reconnected to another USB port). Plug it in, or choose it again in the device menu.")
         throw FormatRefusedException(
             "The device refused ${source.sourceBits}-bit/${source.sampleRate} Hz/${source.channels}ch in exclusive mode " +
                 "(tried ${tried.joinToString()}). Fidelis does not resample: ${prober.lastMessage()}",

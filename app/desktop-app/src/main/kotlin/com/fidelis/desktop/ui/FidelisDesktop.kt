@@ -172,7 +172,8 @@ internal fun Rail(page: Page, active: Int, onSelect: (Page) -> Unit) {
     val floating = fx.effects.floatingNavigation
     val outer = if (floating) Modifier.padding(10.dp).fxCard(Fx.shape(18), high = true) else Modifier.background(if (fx.effects.translucent) Fx.c.surface else Fx.c.background)
     Column(Modifier.width(if (floating) 116.dp else 100.dp).fillMaxHeight().then(outer).padding(vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Text("Fidelis", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Black, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(bottom = 10.dp))
+        Image(androidx.compose.ui.res.painterResource("fidelis-icon.png"), "Fidelis", Modifier.size(40.dp))
+        Text("Fidelis", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Black, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 2.dp, bottom = 8.dp))
         RAIL_GROUPS.forEachIndexed { gi, (group, pages) ->
             if (gi > 0) Box(Modifier.padding(vertical = 6.dp).width(36.dp).height(1.dp).background(Fx.c.divider))
             Text(group.uppercase(), style = MaterialTheme.typography.labelSmall, color = Fx.c.textTertiary, modifier = Modifier.padding(vertical = 4.dp))

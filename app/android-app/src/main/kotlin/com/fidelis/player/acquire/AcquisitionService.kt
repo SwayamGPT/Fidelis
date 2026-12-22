@@ -45,7 +45,7 @@ class AcquisitionService : Service() {
         val open = PendingIntent.getActivity(this, 1, Intent(this, MainActivity::class.java).putExtra("tab", "downloads"), PendingIntent.FLAG_IMMUTABLE)
         val pct = if (total > 0) (done * 100 / total).toInt() else 0
         return Notification.Builder(this, CHANNEL)
-            .setSmallIcon(R.drawable.ic_note)
+            .setSmallIcon(R.drawable.ic_stat_fidelis)
             .setContentTitle("Downloading $n ${if (n == 1) "track" else "tracks"}")
             .setContentText(if (total > 0) "%.1f of %.1f MB · checked before it reaches your library".format(done / 1e6, total / 1e6) else "Waiting for senders…")
             .setProgress(100, pct, total == 0L)

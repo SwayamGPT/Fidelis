@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/assets/fidelis-icon.png" width="128" alt="Fidelis icon"></p>
+
 # Fidelis
 
 [![App](https://github.com/SwayamGPT/Fidelis/actions/workflows/app.yml/badge.svg)](https://github.com/SwayamGPT/Fidelis/actions/workflows/app.yml)

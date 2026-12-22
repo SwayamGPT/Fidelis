@@ -267,8 +267,13 @@ pane on Windows) shows the full report and the spectrum.
   ("loudness normalisation: bypassed").
 - **Lyrics:** taken from embedded tags (LYRICS, SYNCEDLYRICS, UNSYNCEDLYRICS), then a `.lrc` file
   next to the audio file, then LRCLIB (optional, off by default, cached). The LRC parser supports
-  several time tags per line, `[offset:]` and enhanced word timing. Now Playing shows the synced
-  lines.
+  several time tags per line, `[offset:]` and enhanced word timing.
+- **Synced lyrics view** (both apps): loaded automatically; a card under the player shows the
+  previous, current and next line, and a tap opens the full view. The current line sits in the upper
+  third, lit and larger; sung lines dim; words light up one by one when the file has word timings;
+  dots fill during instrumental breaks; tap a line to jump there (scrolling by hand pauses
+  following for 3 s). A frame clock between position reports keeps the highlight on time. With
+  no lyrics found and online lookup off, the card offers "Find lyrics online (LRCLIB)".
 
 ## Network sources (P9)
 
@@ -398,3 +403,31 @@ playback service or the engine, never restarts anything, and never interrupts US
 accents; `DesktopThemeTest` renders the 16 Windows combinations to
 `desktop-app/build/theme-shots/` and checks them; CI records the 16 Android combinations with
 Paparazzi (`-Pscreenshots`, uploaded as the `android-theme-shots-*` artifact).
+
+## Reliability on busy phones and PCs
+
+- **Dropouts under load:** the engine and decode threads get urgent-audio priority from the
+  start, and an Android performance hint session (ADPF) lets the system raise CPU speed before
+  decoding runs late. Direct USB keeps up to 16 transfers (128 ms) in flight for buffers of
+  200 ms and more, and decoding stays 16 blocks ahead. Buffers of 400 and 500 ms are available.
+  The playback report shows underruns, the decode speed and whether the CPU hint is on.
+- **Memory:** cover images are cached by size (at most an eighth of the heap, 48 MB), and every
+  image cache is released when Android asks for memory, so playback is the last thing it takes.
+- **Silent closes:** on the next start Fidelis reads Android's record of why it last stopped (low
+  memory, crash, native crash, not responding, stopped by the system or battery manager) and says
+  so. Details, memory at the time and traces: Settings → Advanced → Recent closes (Copy).
+  Settings → Playback → *Keep playing when the phone is busy* asks Android to exempt Fidelis from
+  battery restrictions.
+- **Other apps after Fidelis:** when another player takes audio focus (Spotify, YouTube), Fidelis
+  pauses and hands the USB DAC back to Android at once, and also after 15 s paused on Direct
+  USB, so the other app is never silent. The next play reclaims it at the same position.
+- **Windows device moved or replugged:** Windows gives a DAC a new endpoint id on another USB port
+  (error `0x88890004`, device invalidated). Fidelis finds the same DAC by name, switches to it and
+  says so; if it is not connected, the message says that instead of "refused this format".
+
+## App icon
+
+`docs/assets/fidelis-icon.png` (source artwork). Android: adaptive launcher icon
+(`mipmap-anydpi-v26`, foreground + background colour + monochrome layer for themed icons) and the
+notification icon `ic_stat_fidelis`. Windows: `desktop-app/icons/fidelis.ico` (16–256 px) for the
+installer, Start menu, shortcut and exe; `fidelis-icon.png` for the window, taskbar and the rail.

@@ -67,6 +67,8 @@ compose.desktop {
             modules("java.prefs", "jdk.unsupported", "java.net.http", "java.sql")
             windows {
                 menuGroup = "Fidelis"
+                // App icon: installer, Start menu entry, desktop shortcut and the exe.
+                iconFile.set(project.file("icons/fidelis.ico"))
                 perUserInstall = true
                 // Fixed so later versions upgrade in place.
                 upgradeUuid = "6f1f3f2e-4f6b-4d55-9a37-2b8b0f6c1d2a"

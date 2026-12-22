@@ -34,6 +34,7 @@ fun main(args: Array<String>) {
         Window(
             onCloseRequest = { WindowMemory.save(state); app.close(); exitApplication() },
             title = "Fidelis",
+            icon = androidx.compose.ui.res.painterResource("fidelis-icon.png"), // title bar and taskbar
             state = state,
             onKeyEvent = { e -> Shortcuts.handle(e, app, nav) },
         ) {

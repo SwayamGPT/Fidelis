@@ -62,10 +62,18 @@ class WasapiSink(private val engine: NativeEngine, @Volatile override var device
 
     override fun tryOpen(format: FormatSpec): Boolean = tryOpen(format, shared = false)
 
+    /** Returns a new device id when the current endpoint went stale (set by the app); null if the device is not there. */
+    @Volatile var resolveStale: (() -> String?)? = null
+
     private fun tryOpen(format: FormatSpec, shared: Boolean): Boolean {
         if (this.format == format && this.shared == shared && alive()) return true
         closeDevice()
-        val rc = engine.open(deviceId, format.sampleRate, format.encoding.containerBits, format.sourceBits, format.channels, shared, bufferMs)
+        var rc = engine.open(deviceId, format.sampleRate, format.encoding.containerBits, format.sourceBits, format.channels, shared, bufferMs)
+        if (rc != FidelisAudioLib.OK && com.fidelis.desktop.DeviceResolver.isStale(engine.lastMessage())) {
+            // The endpoint is gone or was re-created: look it up again once, then retry.
+            val again = resolveStale?.invoke()
+            if (again != null) { deviceId = again; rc = engine.open(again, format.sampleRate, format.encoding.containerBits, format.sourceBits, format.channels, shared, bufferMs) }
+        }
         this.shared = shared && rc == FidelisAudioLib.OK
         if (rc != FidelisAudioLib.OK) return false
         engine.setPaused(true)

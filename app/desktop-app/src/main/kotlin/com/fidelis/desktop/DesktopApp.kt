@@ -38,6 +38,22 @@ import java.util.prefs.Preferences
 
 data class OutputDevice(val id: String, val name: String, val isDefault: Boolean, val backend: String)
 
+/**
+ * Finds the saved output device. Windows gives a DAC a new endpoint id when it moves to another
+ * USB port (or its driver is reinstalled), so a missing id is matched by name before falling
+ * back to the Windows default.
+ */
+object DeviceResolver {
+    fun pick(devices: List<OutputDevice>, id: String?, name: String?): OutputDevice? =
+        devices.firstOrNull { it.id == id }
+            ?: name?.let { n -> devices.firstOrNull { it.name == n && it.backend != "null" } }
+            ?: devices.firstOrNull { it.isDefault } ?: devices.firstOrNull { it.backend != "null" } ?: devices.firstOrNull()
+
+    /** An open failed because the endpoint object is no longer valid (unplugged, moved, driver reset). */
+    fun isStale(message: String): Boolean = message.contains("0x88890004", true) || message.contains("0x80070490", true) ||
+        message.contains("DEVICE_INVALIDATED", true) || message.contains("get device", true)
+}
+
 data class AppState(
     val albums: List<DesktopAlbum> = emptyList(),
     val source: String = "No library",
@@ -107,10 +123,18 @@ class DesktopApp(private val options: Options) : AutoCloseable {
         if (native == null) _state.value = _state.value.copy(engineError = "Audio engine (fidelis_audio) not found or wrong version: playback is disabled.")
         val devices = if (native != null) parseDevices(NativeEngine.listDevicesJson()) else emptyList()
         val wanted = options.device ?: prefs.get("device", null)
-        val device = devices.firstOrNull { it.id == wanted } ?: devices.firstOrNull { it.isDefault } ?: devices.firstOrNull { it.backend != "null" } ?: devices.firstOrNull()
+        val device = DeviceResolver.pick(devices, wanted, if (options.device == null) prefs.get("device_name", null) else null)
         _state.value = _state.value.copy(devices = devices)
         player = native?.let { DesktopPlayer(it, device?.id, device?.name, PlaybackReporter { d, m, v, f -> io.execute { hubCall { c -> c.reportPlayback(d, m, v, f) } } },
             dspStore = dspStore) }
+        // The open endpoint went stale (DAC replugged or moved to another port): find it again by name.
+        player?.sink?.resolveStale = {
+            val now = runCatching { parseDevices(NativeEngine.listDevicesJson()) }.getOrDefault(emptyList())
+            _state.value = _state.value.copy(devices = now)
+            val cur = player?.ui?.value
+            val found = now.firstOrNull { it.id != cur?.deviceId && it.name == cur?.deviceName && it.backend != "null" }
+            if (found != null) { selectDevice(found); update { it.copy(message = "${found.name} reappeared as a new Windows audio endpoint (another USB port?). Switched to it.") }; found.id } else null
+        }
         player?.onTrackStarted = { t, mode -> Thread({ collections.trackOf(t)?.let { runCatching { collections.collections.recordPlay(it, "windows", 0, mode) } } }, "fidelis-history").apply { isDaemon = true; start() } }
     }
 
@@ -283,7 +307,7 @@ class DesktopApp(private val options: Options) : AutoCloseable {
     fun cancelDownload(downloadId: String) = downloadAction { it.cancelDownload(downloadId) }
 
     fun selectDevice(d: OutputDevice) {
-        prefs.put("device", d.id)
+        prefs.put("device", d.id); prefs.put("device_name", d.name)
         player?.setDevice(d.id, d.name)
     }
 

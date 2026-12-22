@@ -759,7 +759,7 @@ class PlayerService : Service() {
         val item = s.queue.getOrNull(s.index)
         val playing = s.state == PlayState.PLAYING
         val n = Notification.Builder(this, CHANNEL)
-            .setSmallIcon(R.drawable.ic_note)
+            .setSmallIcon(R.drawable.ic_stat_fidelis)
             .setContentTitle(item?.title ?: "Fidelis")
             .setContentText(listOfNotNull(item?.artist, s.plan?.source?.toString()).joinToString(" · "))
             .setContentIntent(session.controller.sessionActivity)
