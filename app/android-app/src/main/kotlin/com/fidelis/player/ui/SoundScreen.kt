@@ -307,6 +307,9 @@ private fun DspStagesSection(svc: PlayerService, s: com.fidelis.dsp.DspSettings)
     choice("Channels", s.channelMap, com.fidelis.dsp.ChannelMap.entries.toList(), { it.label }) { svc.setDsp(s.copy(channelMap = it, enabled = s.enabled || it != com.fidelis.dsp.ChannelMap.NONE)) }
     choice("Bass mono below", s.bassMonoHz, listOf(null, 80.0, 120.0, 200.0), { it?.let { hz -> "${hz.toInt()} Hz" } ?: "off" }) { svc.setDsp(s.copy(bassMonoHz = it, enabled = s.enabled || it != null)) }
     val ui by svc.ui.collectAsState()
+    choice("Loudness normalisation", s.normalize, com.fidelis.dsp.NormalizeMode.entries.toList(), { it.label }) { svc.setDsp(s.copy(normalize = it)) }
+    if (s.normalize != com.fidelis.dsp.NormalizeMode.OFF && !s.active)
+        Text("Normalisation applies only while processing is on; bit-perfect playback is never changed.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     choice("Crossfade", ui.crossfadeMs.takeIf { it > 0 } ?: svc.crossfadeMs(), listOf(0, 2000, 4000, 6000, 10000), { if (it == 0) "off (gapless)" else "${it / 1000} s" }) { svc.setCrossfade(it) }
     choice("Speed (tempo and pitch)", s.speed, listOf(0.9, 0.95, 1.0, 1.05, 1.1), { if (it == 1.0) "normal" else "×$it" }) { svc.setDsp(s.copy(speed = it, enabled = s.enabled || it != 1.0)) }
 }

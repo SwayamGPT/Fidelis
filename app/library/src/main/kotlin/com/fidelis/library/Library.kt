@@ -253,6 +253,50 @@ class Library(val driver: SqlDriver, private val clock: () -> Long = System::cur
         return result
     }
 
+    // ---- loudness (EBU R128) ----------------------------------------------------------------------
+
+    /** Measures up to [limit] files without a current loudness measurement; returns how many. */
+    fun scanLoudness(limit: Long, open: (Audio_files) -> ByteSource): Int {
+        val todo = db.loudnessQueries.filesWithoutLoudness(limit).executeAsList()
+        for (f in todo) {
+            val r = runCatching {
+                open(f).use { src ->
+                    if (com.fidelis.codec.flac.Decoders.sniff(src) != com.fidelis.codec.flac.Decoders.Kind.FLAC) return@use null
+                    FlacDecoder(src).use { d ->
+                        val sc = com.fidelis.dsp.LoudnessScanner(d.info.sampleRate, d.info.channels, d.info.bitsPerSample)
+                        while (true) { val fr = d.decodeFrame() ?: break; sc.add(fr.samples, fr.blockSize) }
+                        sc.result()
+                    }
+                }
+            }.getOrNull()
+            // DSD and unreadable files get a marker row so they are not retried forever.
+            db.loudnessQueries.upsert(f.id, r?.integratedLufs?.takeIf { it.isFinite() } ?: -1000.0, r?.lraLu ?: 0.0,
+                r?.truePeakDb ?: 0.0, r?.samplePeakDb ?: 0.0, clock())
+        }
+        return todo.size
+    }
+
+    /**
+     * Normalisation gain for the file at [path] (dB): track or album loudness to -18 LUFS, never
+     * above -1 dBTP. Null when not measured yet (or silent).
+     */
+    fun loudnessGain(path: String, album: Boolean): Double? {
+        val q = db.loudnessQueries
+        val t = q.forPath(path).executeAsOneOrNull()?.takeIf { it.integrated_lufs > -999 } ?: return null
+        if (album) {
+            val rel: Long? = q.releaseOfPath(path).executeAsOneOrNull()
+            val all = rel?.let { q.albumLoudness(it).executeAsList().filter { r -> r.integrated_lufs > -999 } }.orEmpty()
+            if (all.size > 1) {
+                // Energy-weighted mean of the tracks' integrated loudness (an approximation of album gating).
+                val e = all.map { Math.pow(10.0, (it.integrated_lufs + 0.691) / 10) }.average()
+                val albumLufs = -0.691 + 10 * kotlin.math.log10(e)
+                val peak = all.maxOf { it.true_peak }
+                return minOf(com.fidelis.dsp.LoudnessResult.TARGET_LUFS - albumLufs, -1.0 - peak)
+            }
+        }
+        return minOf(com.fidelis.dsp.LoudnessResult.TARGET_LUFS - t.integrated_lufs, -1.0 - t.true_peak)
+    }
+
     /** Verifies files never checked or last checked before [olderThan]; returns what it did. */
     fun verifyPending(olderThan: Long, limit: Long, open: (Audio_files) -> ByteSource): List<VerificationResult> =
         files.filesNeedingVerification(olderThan, limit).executeAsList().map { verify(it.id, open) }

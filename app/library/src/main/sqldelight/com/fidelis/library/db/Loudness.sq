@@ -1,0 +1,28 @@
+-- EBU R128 measurements per file (v3). Applied only on processed playback paths.
+CREATE TABLE loudness (
+    file_id INTEGER PRIMARY KEY REFERENCES audio_files(id) ON DELETE CASCADE,
+    integrated_lufs REAL NOT NULL,   -- -1000 for digital silence
+    lra REAL NOT NULL,
+    true_peak REAL NOT NULL,         -- dBTP
+    sample_peak REAL NOT NULL,       -- dBFS
+    analysed_at INTEGER NOT NULL
+);
+
+upsert:
+INSERT OR REPLACE INTO loudness(file_id, integrated_lufs, lra, true_peak, sample_peak, analysed_at) VALUES (?, ?, ?, ?, ?, ?);
+
+forFile:
+SELECT * FROM loudness WHERE file_id = ?;
+
+forPath:
+SELECT l.* FROM loudness l JOIN audio_files f ON f.id = l.file_id WHERE f.path = ?;
+
+filesWithoutLoudness:
+SELECT f.* FROM audio_files f LEFT JOIN loudness l ON l.file_id = f.id
+WHERE f.scan_state = 'OK' AND (l.file_id IS NULL OR l.analysed_at < f.modified_at) ORDER BY f.id LIMIT ?;
+
+releaseOfPath:
+SELECT rt.release_id FROM audio_files f JOIN release_tracks rt ON rt.id = f.release_track_id WHERE f.path = ?;
+
+albumLoudness:
+SELECT l.* FROM loudness l JOIN audio_files f ON f.id = l.file_id JOIN release_tracks rt ON rt.id = f.release_track_id WHERE rt.release_id = ?;

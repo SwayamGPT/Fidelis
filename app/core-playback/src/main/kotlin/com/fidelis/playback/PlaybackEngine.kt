@@ -60,6 +60,13 @@ class PlaybackEngine(
     private val raisePriority: () -> Boolean = { false },
     /** Platform facts for the report (thermal state, battery, wake lock). */
     private val environment: () -> Map<String, String> = { emptyMap() },
+    /**
+     * Loudness normalisation for a track when the user enabled it: (gain dB, "track"/"album"), or
+     * null when off or not measured yet. Applied only on processed (DSP) paths.
+     */
+    private val loudness: (QueueItem) -> Pair<Double, String>? = { null },
+    /** The user enabled normalisation (to report that a bit-perfect path bypasses it). */
+    private val normalizeRequested: () -> Boolean = { false },
 ) : AutoCloseable {
     private sealed interface Cmd {
         data class SetQueue(val items: List<QueueItem>, val start: Int, val play: Boolean) : Cmd
@@ -195,6 +202,18 @@ class PlaybackEngine(
         return runCatching { f.get(timeoutMs, TimeUnit.MILLISECONDS) }.getOrNull()
     }
 
+    private fun loudnessNote(): Map<String, String> {
+        if (!normalizeRequested()) return emptyMap()
+        val item = queue.getOrNull(audibleIndex) ?: return emptyMap()
+        val l = loudness(item)
+        val text = when {
+            renderer !is DspRenderer || plan?.mode != com.fidelis.audio.api.OutputMode.DSP -> "bypassed: this path is bit-perfect (turn on processing to normalise)"
+            l == null -> "not measured yet (scanning in the background)"
+            else -> "%+.1f dB (%s gain to -18 LUFS, capped at -1 dBTP)".format(java.util.Locale.ROOT, l.first, l.second)
+        }
+        return mapOf("loudness normalisation" to text)
+    }
+
     /** At a track end: the crossfade keeps its tail for the next track, or releases it to be written. */
     private fun releaseCrossfade(nextSameFormat: Boolean) {
         val cf = crossfade ?: return
@@ -283,7 +302,7 @@ class PlaybackEngine(
                 (if (watchdog.actions.isNotEmpty()) " · applied: ${watchdog.actions.joinToString()}" else "") +
                 (priorityRaised?.let { if (it) " · priority raised" else " · priority raise refused" } ?: "") +
                 (if (qualityLowered) " · DSP quality lowered (allowed in settings)" else "")),
-        ) + environment()
+        ) + environment() + loudnessNote()
         return com.fidelis.audio.api.pipeline.PlaybackReport(m.title, src, processing, m.plan.mode.label, grant, m.negotiated.targetLayout, transport, checks,
             com.fidelis.audio.api.pipeline.PlaybackReport.assess(processing, checks, grant?.backend))
     }
@@ -433,7 +452,8 @@ class PlaybackEngine(
             val key = Triple(p, dec.info.bitsPerSample, dec.info.sampleRate)
             if (key != rendererKey || renderer == null) {
                 renderer = when {
-                    p.mode == com.fidelis.audio.api.OutputMode.DSP -> (dsp ?: error("DSP planned but no DSP renderer configured")).create(p, dec.info)
+                    p.mode == com.fidelis.audio.api.OutputMode.DSP -> (dsp ?: error("DSP planned but no DSP renderer configured"))
+                        .create(p, dec.info, loudness(queue[index])?.first)
                     // The output refuses the source rate (e.g. direct USB): resample only, nothing else.
                     p.trackFormat.sampleRate != dec.info.sampleRate -> DspRenderer(com.fidelis.dsp.DspChain(
                         com.fidelis.dsp.DspSettings(enabled = true, outputRate = p.trackFormat.sampleRate,

@@ -97,6 +97,8 @@ class MainActivity : ComponentActivity() {
             while (runCatching { LocalLibrary.verifySome(applicationContext) }.getOrDefault(0) > 0) {
                 library.value = LocalLibrary.snapshot(applicationContext, library.value?.report)
             }
+            // Loudness (EBU R128) for normalisation, measured once per file.
+            while (runCatching { LocalLibrary.scanLoudness(applicationContext) }.getOrDefault(0) > 0) { /* next batch */ }
         }
     }
 

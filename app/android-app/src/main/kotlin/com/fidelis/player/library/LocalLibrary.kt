@@ -64,6 +64,8 @@ object LocalLibrary {
     fun verifySome(ctx: Context, limit: Long = 8): Int =
         get(ctx).verifyPending(System.currentTimeMillis() - 180L * 24 * 3600 * 1000, limit) { f -> openSource(ctx, Uri.parse(f.path)) }.size
 
+    fun scanLoudness(ctx: Context, limit: Long = 8): Int = get(ctx).scanLoudness(limit) { f -> openSource(ctx, Uri.parse(f.path)) }
+
     /** The library entry for one MediaStore item (after an import), or null if it is gone. */
     fun entryFor(ctx: Context, uri: Uri): LibraryEntry? {
         val proj = arrayOf(MediaStore.Audio.Media.SIZE, MediaStore.Audio.Media.DATE_MODIFIED, MediaStore.Audio.Media.DISPLAY_NAME)

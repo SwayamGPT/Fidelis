@@ -71,11 +71,15 @@ data class DspSettings(
     val bassMonoHz: Double? = null,
     /** Varispeed (tape-style: tempo and pitch together); 1.0 = off. */
     val speed: Double = 1.0,
-    /** Loudness normalisation gain (dB), filled from ReplayGain/R128 when enabled; null = off. */
+    /** Loudness normalisation gain (dB), filled per track from the R128 scan; null = off. */
     val loudnessDb: Double? = null,
+    /** Normalisation the user asked for. Applied only while processing is on; bit-perfect paths bypass it. */
+    val normalize: NormalizeMode = NormalizeMode.OFF,
 ) {
     val active: Boolean get() = enabled && (preset?.filters?.any { it.enabled } == true || (preset?.preampDb ?: 0.0) != 0.0 || outputRate != null ||
         channelMap != ChannelMap.NONE || bassMonoHz != null || speed != 1.0 || (loudnessDb ?: 0.0) != 0.0)
 }
+
+enum class NormalizeMode(val label: String) { OFF("off"), TRACK("track"), ALBUM("album") }
 
 enum class ChannelMap(val label: String) { NONE("as recorded"), SWAP("left ↔ right"), MONO("mono (L+R)/2") }

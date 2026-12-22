@@ -148,7 +148,7 @@ class CorePipelineTest {
         repeat(3) {
             val sink = FakeSink(speed = 100.0, capacityFrames = 512 + rnd.nextInt(8192))
             val states = java.util.Collections.synchronizedList(mutableListOf<PlayState>())
-            val positions = java.util.Collections.synchronizedList(mutableListOf<Long>())
+            val positions = java.util.concurrent.CopyOnWriteArrayList<Long>()
             PlaybackEngine(sink, Fixed(PcmEncoding.PCM_24_PACKED), object : PlaybackListener {
                 override fun onState(state: PlayState) { states += state }
                 override fun onPosition(index: Int, positionMs: Long, durationMs: Long) { positions += positionMs }

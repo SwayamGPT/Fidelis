@@ -47,6 +47,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.Checkbox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -207,6 +208,7 @@ private fun NowPlayingPage(app: DesktopApp, ui: PlayerUi, cover: Cover?, onBrows
                 Transport(app, ui, big = true)
                 Spacer(Modifier.height(28.dp))
                 HiFiReadout(ui)
+                app.player?.let { p -> LyricsPanel(p, t, ui.positionMs) }
             }
         }
     }
@@ -407,4 +409,36 @@ private fun reportColor(r: com.fidelis.audio.api.pipeline.PlaybackReport) = when
     com.fidelis.audio.api.pipeline.EvidenceState.VERIFIED -> Fx.Good
     com.fidelis.audio.api.pipeline.EvidenceState.FAILED -> Fx.Bad
     else -> Fx.Warn
+}
+
+@Composable
+private fun LyricsPanel(p: com.fidelis.desktop.player.DesktopPlayer, t: com.fidelis.desktop.library.DesktopTrack, positionMs: Long) {
+    var shown by remember { mutableStateOf(false) }
+    var lyrics by remember(t.key) { mutableStateOf<com.fidelis.library.lyrics.Lyrics?>(null) }
+    var loaded by remember(t.key) { mutableStateOf(false) }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        TextButton(onClick = { shown = !shown }) { Text(if (shown) "Hide lyrics" else "Lyrics") }
+        if (shown) {
+            var online by remember { mutableStateOf(p.lyricsOnline) }
+            Checkbox(online, { online = it; p.lyricsOnline = it; loaded = false })
+            Text("Look up online (LRCLIB)", style = MaterialTheme.typography.labelSmall, color = Fx.TextDim)
+        }
+    }
+    if (!shown) return
+    LaunchedEffect(t.key, loaded) {
+        if (!loaded) { lyrics = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { p.loadLyrics(t) }.getOrNull() }; loaded = true }
+    }
+    val l = lyrics
+    when {
+        !loaded -> Text("Looking for lyrics…", color = Fx.TextDim)
+        l == null || l.lines.isEmpty() -> Text("No lyrics found (embedded tags, a .lrc next to the file" + (if (p.lyricsOnline) ", LRCLIB)" else ")"), color = Fx.TextDim)
+        !l.synced -> Text(l.lines.joinToString("\n") { it.text })
+        else -> {
+            val cur = l.lineAt(positionMs)
+            for (i in (cur - 2).coerceAtLeast(0)..minOf(l.lines.size - 1, cur + 4))
+                Text(l.lines[i].text.ifBlank { "♪" }, style = if (i == cur) MaterialTheme.typography.titleLarge else MaterialTheme.typography.bodyLarge,
+                    color = if (i == cur) Fx.Text else Fx.TextFaint)
+            Text("Source: ${l.source}", style = MaterialTheme.typography.labelSmall, color = Fx.TextFaint)
+        }
+    }
 }

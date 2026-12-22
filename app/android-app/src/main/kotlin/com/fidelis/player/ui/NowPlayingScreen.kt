@@ -144,6 +144,7 @@ private fun Player(svc: PlayerService, ui: PlayerUiState, title: String, artist:
         Spacer(Modifier.height(20.dp))
         HiFiReadout(ui) { details = !details }
         if (details) OutputDetails(ui, svc)
+        ui.queue.getOrNull(ui.index)?.let { LyricsView(svc, it, ui.positionMs) }
         ui.error?.let { Text(it, color = Fx.Bad, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp)) }
         Spacer(Modifier.height(24.dp))
     }
@@ -305,4 +306,40 @@ private fun Spectrum(points: List<Pair<Double, Double>>) {
         drawPath(path, line, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2f))
     }
     Text("Average spectrum, 0 to ${"%.1f".format(java.util.Locale.ROOT, points.last().first / 1000)} kHz", style = MaterialTheme.typography.labelSmall, color = Fx.TextFaint)
+}
+
+/** Lyrics, following the playback position when they are synced. Hidden until asked for. */
+@Composable
+private fun LyricsView(svc: PlayerService, item: com.fidelis.playback.QueueItem, positionMs: Long) {
+    var shown by remember { mutableStateOf(false) }
+    var lyrics by remember(item.id) { mutableStateOf<com.fidelis.library.lyrics.Lyrics?>(null) }
+    var loaded by remember(item.id) { mutableStateOf(false) }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        TextButton(onClick = { shown = !shown }) { Text(if (shown) "Hide lyrics" else "Lyrics") }
+        if (shown) {
+            var online by remember { mutableStateOf(svc.lyricsOnline()) }
+            androidx.compose.material3.Checkbox(online, { online = it; svc.setLyricsOnline(it); loaded = false })
+            Text("Look up online (LRCLIB)", style = MaterialTheme.typography.labelSmall, color = Fx.TextDim)
+        }
+    }
+    if (!shown) return
+    LaunchedEffect(item.id, loaded) {
+        if (!loaded) { lyrics = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { svc.loadLyrics(item) }.getOrNull() }; loaded = true }
+    }
+    val l = lyrics
+    when {
+        !loaded -> Text("Looking for lyrics…", color = Fx.TextDim, style = MaterialTheme.typography.bodySmall)
+        l == null || l.lines.isEmpty() -> Text("No lyrics found (embedded tags, a .lrc next to the file" + (if (svc.lyricsOnline()) ", LRCLIB)" else ")"), color = Fx.TextDim, style = MaterialTheme.typography.bodySmall)
+        !l.synced -> Text(l.lines.joinToString("\n") { it.text }, style = MaterialTheme.typography.bodyMedium, color = Fx.Text)
+        else -> {
+            val cur = l.lineAt(positionMs)
+            Column {
+                for (i in (cur - 2).coerceAtLeast(0)..minOf(l.lines.size - 1, cur + 3)) {
+                    Text(l.lines[i].text.ifBlank { "♪" }, style = if (i == cur) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyMedium,
+                        color = if (i == cur) Fx.Text else Fx.TextFaint, fontWeight = if (i == cur) FontWeight.SemiBold else FontWeight.Normal)
+                }
+                Text("Source: ${l.source}", style = MaterialTheme.typography.labelSmall, color = Fx.TextFaint)
+            }
+        }
+    }
 }

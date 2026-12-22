@@ -135,6 +135,12 @@ fun DspPane(app: DesktopApp, ui: PlayerUi, modifier: Modifier) {
                 OutlinedButton(onClick = { qm = true }) { Text("${s.quality.label} (${s.quality.stopbandDb.toInt()} dB)") }
                 DropdownMenu(qm, { qm = false }) { com.fidelis.dsp.ResampleQuality.entries.forEach { q -> DropdownMenuItem(text = { Text(q.label) }, onClick = { qm = false; set(s.copy(quality = q)) }) } }
             }
+            var nm by remember { mutableStateOf(false) }
+            Text("Normalise")
+            Box {
+                OutlinedButton(onClick = { nm = true }) { Text(s.normalize.label) }
+                DropdownMenu(nm, { nm = false }) { com.fidelis.dsp.NormalizeMode.entries.forEach { m -> DropdownMenuItem(text = { Text(m.label) }, onClick = { nm = false; set(s.copy(normalize = m)) }) } }
+            }
             var cm by remember { mutableStateOf(false) }
             Text("Channels")
             Box {

@@ -249,3 +249,19 @@ AAC, so real-world detection rates are not claimed.
 Strong upscaled, or both) are in `EngineConfig.inspectPolicy`. Downloads and library rows show
 the result as a label. Now Playing → ⋮ → Inspect this file (or "Inspect this file" in the DSP
 pane on Windows) shows the full report and the spectrum.
+
+## Loudness and lyrics (P7)
+
+- **EBU R128 / BS.1770-4** (`dsp/Loudness.kt`): K-weighting designed for any sample rate,
+  gating, integrated loudness, loudness range (Tech 3342), true peak (4× oversampled) and sample
+  peak. Checked in CI against the EBU Tech 3341 cases 1–5, the Tech 3342 LRA cases, and an
+  inter-sample-peak signal.
+- Measured once per file in the background. On Android the results are stored in the library
+  catalogue (schema v3); on Windows they go in `~/.fidelis/loudness.tsv`.
+- **Normalisation:** off, track or album, to -18 LUFS and never above -1 dBTP. It is applied
+  only while processing is on. A bit-perfect path bypasses it, and the playback report says so
+  ("loudness normalisation: bypassed").
+- **Lyrics:** taken from embedded tags (LYRICS, SYNCEDLYRICS, UNSYNCEDLYRICS), then a `.lrc` file
+  next to the audio file, then LRCLIB (optional, off by default, cached). The LRC parser supports
+  several time tags per line, `[offset:]` and enhanced word timing. Now Playing shows the synced
+  lines.

@@ -102,8 +102,48 @@ class DesktopPlayer(
 
     @Volatile var crossfadeMs: Int = java.util.prefs.Preferences.userRoot().node("fidelis/playback").getInt("crossfade_ms", 0)
         set(v) { field = v; java.util.prefs.Preferences.userRoot().node("fidelis/playback").putInt("crossfade_ms", v) }
+    private val loudnessCache = com.fidelis.library.LoudnessCache(java.io.File(System.getProperty("user.home"), ".fidelis/loudness.tsv"))
+    private fun cacheKey(t: DesktopTrack): Triple<String, Long, Long> =
+        if (t.key.startsWith("path:")) java.io.File(t.key.removePrefix("path:")).let { Triple(it.path, it.length(), it.lastModified()) } else Triple(t.key, 0L, 0L)
+
+    /** R128 gain for [item] when normalisation is on and its (album's) tracks are measured. */
+    private fun loudnessFor(item: com.fidelis.playback.QueueItem): Pair<Double, String>? {
+        val mode = dspSettings().normalize
+        if (mode == com.fidelis.dsp.NormalizeMode.OFF) return null
+        val q = _ui.value.queue
+        val t = q.firstOrNull { it.key == item.id } ?: return null
+        val tracks = if (mode == com.fidelis.dsp.NormalizeMode.ALBUM) q.filter { it.album == t.album && it.album.isNotEmpty() }.ifEmpty { listOf(t) } else listOf(t)
+        val entries = tracks.map { tr -> cacheKey(tr).let { (p, s, m) -> loudnessCache.get(p, s, m) } ?: return null }
+        return com.fidelis.library.LoudnessCache.gain(entries)?.let { it to mode.label }
+    }
+
+    /** Measures the queue's loudness in the background (once per file) when normalisation is on. */
+    private fun measureQueue() {
+        if (dspSettings().normalize == com.fidelis.dsp.NormalizeMode.OFF) return
+        val tracks = _ui.value.queue
+        Thread({ for (t in tracks) cacheKey(t).let { (p, s, m) -> runCatching { loudnessCache.measure(p, s, m, t.open) } } }, "fidelis-loudness").apply { isDaemon = true; start() }
+    }
+
     private val playback = PlaybackEngine(sink, negotiator, listener, dsp = DspRenderer.factory { dspSettings() }, resampleQuality = { dspSettings().quality },
-        crossfadeMs = { crossfadeMs })
+        crossfadeMs = { crossfadeMs }, loudness = { loudnessFor(it) }, normalizeRequested = { dspSettings().normalize != com.fidelis.dsp.NormalizeMode.OFF })
+
+    private val lyricsPrefs = java.util.prefs.Preferences.userRoot().node("fidelis/lyrics")
+    var lyricsOnline: Boolean
+        get() = lyricsPrefs.getBoolean("online", false)
+        set(v) { lyricsPrefs.putBoolean("online", v) }
+    private val lyricsFinder = com.fidelis.library.lyrics.LyricsFinder(java.io.File(System.getProperty("user.home"), ".fidelis/lyrics")) { lyricsOnline }
+
+    /** Lyrics for [t]: embedded tags, a .lrc next to the file, then LRCLIB if enabled. Blocking. */
+    fun loadLyrics(t: DesktopTrack): com.fidelis.library.lyrics.Lyrics? {
+        val tags = runCatching { com.fidelis.codec.flac.Decoders.open(t.open()).use { it.comments?.tags } }.getOrNull()
+        tags?.let { lyricsFinder.embedded(it) }?.let { return it }
+        if (t.key.startsWith("path:")) {
+            val f = java.io.File(t.key.removePrefix("path:"))
+            val lrc = java.io.File(f.parentFile, f.nameWithoutExtension + ".lrc")
+            if (lrc.isFile) lyricsFinder.sidecar(lrc.readText())?.let { return it }
+        }
+        return lyricsFinder.lrclib(t.artist, t.title, t.album, t.durationMs / 1000)
+    }
 
     /** Inspects the current file (full decode and measurements): the report, or null when nothing plays. */
     fun inspectCurrent(): com.fidelis.library.inspect.InspectionReport? {
@@ -124,6 +164,7 @@ class DesktopPlayer(
         val id = sink.deviceId ?: return
         dspStore?.setSettings(id, s)
         _ui.update { it.copy(dsp = s) }
+        measureQueue()
         if (_ui.value.index >= 0) playback.reconfigure()
     }
 
@@ -132,6 +173,7 @@ class DesktopPlayer(
     fun playQueue(tracks: List<DesktopTrack>, start: Int) {
         _ui.update { it.copy(queue = tracks, index = start, positionMs = 0, durationMs = tracks.getOrNull(start)?.durationMs ?: 0, error = null) }
         playback.setQueue(tracks.map { it.toQueueItem() }, start, play = true)
+        measureQueue()
     }
 
     fun toggle() {

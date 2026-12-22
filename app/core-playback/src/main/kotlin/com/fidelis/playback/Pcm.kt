@@ -145,5 +145,6 @@ class PackingRenderer(sourceBits: Int, target: FormatSpec) : FrameRenderer {
 
 /** Creates the DSP renderer for a plan whose mode is DSP. */
 fun interface DspRendererFactory {
-    fun create(plan: com.fidelis.audio.api.OutputPlan, info: StreamInfo): FrameRenderer
+    /** [gainDb]: loudness normalisation for this track (null = none). */
+    fun create(plan: com.fidelis.audio.api.OutputPlan, info: StreamInfo, gainDb: Double?): FrameRenderer
 }

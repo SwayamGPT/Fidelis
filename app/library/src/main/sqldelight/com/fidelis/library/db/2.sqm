@@ -1,0 +1,9 @@
+-- v2 -> v3: EBU R128 loudness per file.
+CREATE TABLE loudness (
+    file_id INTEGER PRIMARY KEY REFERENCES audio_files(id) ON DELETE CASCADE,
+    integrated_lufs REAL NOT NULL,
+    lra REAL NOT NULL,
+    true_peak REAL NOT NULL,
+    sample_peak REAL NOT NULL,
+    analysed_at INTEGER NOT NULL
+);

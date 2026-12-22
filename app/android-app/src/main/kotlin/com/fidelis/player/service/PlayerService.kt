@@ -160,7 +160,13 @@ class PlayerService : Service() {
             crossfadeMs = { crossfadeMs() },
             adaptiveQuality = { getSharedPreferences("playback", MODE_PRIVATE).getBoolean("adaptive_quality", false) },
             raisePriority = { runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_AUDIO); true }.getOrDefault(false) },
-            environment = { powerFacts() })
+            environment = { powerFacts() },
+            loudness = { item ->
+                val mode = dspSettings().normalize
+                if (mode == com.fidelis.dsp.NormalizeMode.OFF) null
+                else runCatching { com.fidelis.player.library.LocalLibrary.get(this).loudnessGain(item.id, mode == com.fidelis.dsp.NormalizeMode.ALBUM) }.getOrNull()?.let { it to mode.label }
+            },
+            normalizeRequested = { dspSettings().normalize != com.fidelis.dsp.NormalizeMode.OFF })
         refreshDirect()
         refreshDsp()
         session = MediaSession(this, "Fidelis").apply {
@@ -272,6 +278,33 @@ class PlayerService : Service() {
 
     /** "This DAC decodes DoP": per device identity, off by default. */
     fun directDopEnabled(): Boolean? = direct.currentFingerprint()?.let { direct.prefs.dopEnabled(it) }
+    // ---- lyrics -------------------------------------------------------------------------------
+    private val lyricsFinder by lazy { com.fidelis.library.lyrics.LyricsFinder(java.io.File(cacheDir, "lyrics")) { lyricsOnline() } }
+    fun lyricsOnline(): Boolean = getSharedPreferences("playback", MODE_PRIVATE).getBoolean("lyrics_online", false)
+    fun setLyricsOnline(on: Boolean) { getSharedPreferences("playback", MODE_PRIVATE).edit().putBoolean("lyrics_online", on).apply() }
+
+    /** Lyrics for [item]: embedded tags, a sidecar .lrc in the same folder, then LRCLIB if enabled. Blocking. */
+    fun loadLyrics(item: QueueItem): com.fidelis.library.lyrics.Lyrics? {
+        val tags = runCatching { com.fidelis.codec.flac.Decoders.open(item.open()).use { it.comments?.tags } }.getOrNull()
+        tags?.let { lyricsFinder.embedded(it) }?.let { return it }
+        lyricsFinder.sidecar(sidecarLrc(item.id))?.let { return it }
+        return lyricsFinder.lrclib(item.artist, item.title, item.album, ui.value.durationMs.takeIf { it > 0 }?.div(1000))
+    }
+
+    /** A .lrc with the same name in the same folder (MediaStore; only files this app can see). */
+    private fun sidecarLrc(uri: String): String? = runCatching {
+        val u = android.net.Uri.parse(uri)
+        val proj = arrayOf(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, android.provider.MediaStore.MediaColumns.DISPLAY_NAME)
+        val (dir, name) = contentResolver.query(u, proj, null, null, null)?.use { c -> if (c.moveToFirst()) (c.getString(0) to c.getString(1)) else null } ?: return null
+        val files = android.provider.MediaStore.Files.getContentUri(android.provider.MediaStore.VOLUME_EXTERNAL)
+        val lrc = name.substringBeforeLast('.') + ".lrc"
+        contentResolver.query(files, arrayOf(android.provider.MediaStore.MediaColumns._ID),
+            "${android.provider.MediaStore.MediaColumns.RELATIVE_PATH} = ? AND ${android.provider.MediaStore.MediaColumns.DISPLAY_NAME} = ?", arrayOf(dir, lrc), null)?.use { c ->
+            if (!c.moveToFirst()) null
+            else contentResolver.openInputStream(android.content.ContentUris.withAppendedId(files, c.getLong(0)))?.use { it.readBytes().toString(Charsets.UTF_8) }
+        }
+    }.getOrNull()
+
     fun crossfadeMs(): Int = getSharedPreferences("playback", MODE_PRIVATE).getInt("crossfade_ms", 0)
     fun setCrossfade(ms: Int) {
         getSharedPreferences("playback", MODE_PRIVATE).edit().putInt("crossfade_ms", ms).apply()

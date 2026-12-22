@@ -69,10 +69,10 @@ class DspRenderer(private val chain: DspChain, private val target: FormatSpec) :
 
     companion object {
         /** A factory reading the current settings each time a renderer is built (track start / plan change). */
-        fun factory(settings: () -> DspSettings): DspRendererFactory = DspRendererFactory { plan: OutputPlan, info: StreamInfo ->
+        fun factory(settings: () -> DspSettings): DspRendererFactory = DspRendererFactory { plan: OutputPlan, info: StreamInfo, gainDb: Double? ->
             // The plan decides the output rate (the negotiator may pick one the device accepts).
             val out = plan.trackFormat.sampleRate
-            val s = settings().copy(outputRate = out.takeIf { it != info.sampleRate })
+            val s = settings().copy(outputRate = out.takeIf { it != info.sampleRate }, loudnessDb = gainDb ?: settings().loudnessDb)
             DspRenderer(DspChain(s, info.sampleRate, info.channels, info.bitsPerSample), plan.trackFormat)
         }
     }
