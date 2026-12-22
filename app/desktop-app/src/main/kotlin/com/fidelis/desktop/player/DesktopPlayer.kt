@@ -86,6 +86,7 @@ class DesktopPlayer(
     private val listener = object : PlaybackListener {
         override fun onState(state: PlayState) = _ui.update { it.copy(state = state) }
         override fun onTrackChanged(index: Int, item: QueueItem, plan: OutputPlan) {
+            _ui.value.queue.firstOrNull { it.key == item.id }?.let { onTrackStarted?.invoke(it, plan.mode.name) }
             if (_ui.value.sleepAtTrackEnd && index != _ui.value.index) sleepAtTrackEnd()
             _ui.update { it.copy(index = index, plan = plan, error = null) }
         }
@@ -212,6 +213,9 @@ class DesktopPlayer(
     }
 
     fun pause() = playback.pause()
+
+    /** Called when a track becomes audible (for the listening history). */
+    @Volatile var onTrackStarted: ((DesktopTrack, String) -> Unit)? = null
 
     private var originalQueue: List<DesktopTrack> = emptyList()
     private fun apply(order: List<DesktopTrack>) = playback.replaceQueue(order.map { it.toQueueItem() })

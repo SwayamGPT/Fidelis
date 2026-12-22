@@ -51,6 +51,10 @@ fun SettingsScreen(svc: PlayerService, onBack: () -> Unit) {
             Text("Settings", style = MaterialTheme.typography.titleLarge)
         }
 
+        Section("Appearance")
+        var black by remember { mutableStateOf(svc.blackTheme()) }
+        Toggle("Pure black (AMOLED)", "Black backgrounds: easier on OLED screens and battery.", black) { black = it; svc.setBlackTheme(it) }
+
         Section("Playback")
         Choice("Crossfade", ui.crossfadeMs.takeIf { it > 0 } ?: svc.crossfadeMs(), listOf(0, 2000, 4000, 6000, 10000), { if (it == 0) "off (gapless)" else "${it / 1000} s" }) { svc.setCrossfade(it) }
         var lyricsOnline by remember { mutableStateOf(svc.lyricsOnline()) }

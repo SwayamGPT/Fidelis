@@ -154,6 +154,9 @@ fun DspPane(app: DesktopApp, ui: PlayerUi, modifier: Modifier) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             androidx.compose.material3.Switch(UiSettings.advanced, { UiSettings.showAdvanced(it) })
             Text("Show technical details (signal path, checks, reports)")
+            androidx.compose.foundation.layout.Spacer(Modifier.width(16.dp))
+            androidx.compose.material3.Switch(Fx.black, { UiSettings.useBlack(it) })
+            Text("Pure black (AMOLED)")
         }
         // The playback report: every transformation and check, with what each proves.
         var reportNote by remember { mutableStateOf<String?>(null) }

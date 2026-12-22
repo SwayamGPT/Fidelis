@@ -111,6 +111,7 @@ class DesktopApp(private val options: Options) : AutoCloseable {
         _state.value = _state.value.copy(devices = devices)
         player = native?.let { DesktopPlayer(it, device?.id, device?.name, PlaybackReporter { d, m, v, f -> io.execute { hubCall { c -> c.reportPlayback(d, m, v, f) } } },
             dspStore = dspStore) }
+        player?.onTrackStarted = { t, mode -> Thread({ collections.trackOf(t)?.let { runCatching { collections.collections.recordPlay(it, "windows", 0, mode) } } }, "fidelis-history").apply { isDaemon = true; start() } }
     }
 
     // ---- sessions: local bit-perfect playback vs Spotify (never both) --------------------------------
@@ -230,8 +231,12 @@ class DesktopApp(private val options: Options) : AutoCloseable {
         }
     }
 
+    /** Playlists, Favourites and listening history (Windows). */
+    val collections = com.fidelis.desktop.library.DesktopCollections(File(com.fidelis.desktop.spotify.userConfigDir(), "collections.db"))
+
     private fun load(src: LibrarySource) {
         currentFolder = (src as? FolderLibrarySource)?.root
+        currentFolder?.let { dir -> Thread({ collections.index(dir) }, "fidelis-collections").apply { isDaemon = true; start() } }
         update { it.copy(loading = true, source = src.label) }
         val albums = runCatching { src.load() }
         if (options.play) albums.getOrNull()?.firstOrNull()?.let { playLocal(it.tracks, 0) }

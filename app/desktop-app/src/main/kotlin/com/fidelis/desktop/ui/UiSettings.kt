@@ -10,4 +10,6 @@ object UiSettings {
     var advanced by mutableStateOf(prefs.getBoolean("advanced", false))
         private set
     fun showAdvanced(on: Boolean) { prefs.putBoolean("advanced", on); advanced = on }
+    init { Fx.black = prefs.getBoolean("black", false) }
+    fun useBlack(on: Boolean) { prefs.putBoolean("black", on); Fx.black = on }
 }

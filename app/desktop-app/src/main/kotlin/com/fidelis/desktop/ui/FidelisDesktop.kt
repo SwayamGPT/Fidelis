@@ -72,6 +72,7 @@ import com.fidelis.codec.flac.Md5Status
 import com.fidelis.desktop.AppState
 import com.fidelis.desktop.DesktopApp
 import com.fidelis.desktop.library.DesktopAlbum
+import com.fidelis.desktop.library.DesktopTrack
 import com.fidelis.desktop.player.PlayerUi
 import com.fidelis.playback.PlayState
 import com.fidelis.playback.RepeatMode
@@ -88,7 +89,7 @@ fun formatMs(ms: Long): String { val s = ms / 1000; return "%d:%02d".format(s / 
 fun khz(rate: Int): String = if (rate % 1000 == 0) "${rate / 1000}" else "%.1f".format(java.util.Locale.ROOT, rate / 1000.0)
 fun mb(bytes: Long): String = if (bytes >= 1_000_000_000) "%.2f GB".format(bytes / 1e9) else "%.0f MB".format(bytes / 1e6)
 
-enum class Page(val label: String) { NOW("Now Playing"), LIBRARY("Library"), SEARCH("Search"), DOWNLOADS("Downloads"), SOUND("Sound"), NETWORK("Network"), SPOTIFY("Spotify") }
+enum class Page(val label: String) { NOW("Now Playing"), LIBRARY("Library"), SEARCH("Search"), DOWNLOADS("Downloads"), PLAYLISTS("Playlists"), SOUND("Sound"), NETWORK("Network"), SPOTIFY("Spotify") }
 
 @Composable
 fun FidelisDesktop(app: DesktopApp) {
@@ -116,6 +117,7 @@ fun FidelisDesktop(app: DesktopApp) {
                             Page.DOWNLOADS -> DownloadsPage(app, acq, st)
                             Page.SOUND -> DspPane(app, ui, Modifier.fillMaxSize())
                             Page.NETWORK -> NetworkPage(app)
+                            Page.PLAYLISTS -> PlaylistsPage(app, st)
                             Page.SPOTIFY -> SpotifyPane(app, sp, Modifier.fillMaxSize())
                         }
                         acq.message?.let { Toast(it) { app.acquire.dismissMessage() } }
@@ -137,7 +139,7 @@ private fun Rail(page: Page, active: Int, onSelect: (Page) -> Unit) {
         Page.entries.forEach { p ->
             val icon: ImageVector = when (p) {
                 Page.NOW -> FIcons.NowPlaying; Page.LIBRARY -> FIcons.Library; Page.SEARCH -> Icons.Default.Search
-                Page.DOWNLOADS -> FIcons.Download; Page.SOUND -> FIcons.Tune; Page.SPOTIFY -> FIcons.Spotify; Page.NETWORK -> FIcons.Library
+                Page.DOWNLOADS -> FIcons.Download; Page.SOUND -> FIcons.Tune; Page.SPOTIFY -> FIcons.Spotify; Page.NETWORK -> FIcons.Library; Page.PLAYLISTS -> FIcons.Queue
             }
             NavigationRailItem(
                 selected = page == p, onClick = { onSelect(p) },
@@ -211,7 +213,10 @@ private fun NowPlayingPage(app: DesktopApp, ui: PlayerUi, cover: Cover?, onBrows
                 Spacer(Modifier.height(12.dp))
                 Transport(app, ui, big = true)
                 Spacer(Modifier.height(8.dp))
-                app.player?.let { QueueAndTimer(it, ui) }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    FavouriteButton(app, t)
+                    app.player?.let { QueueAndTimer(it, ui) }
+                }
                 Spacer(Modifier.height(20.dp))
                 HiFiReadout(ui)
                 app.player?.let { p -> LyricsPanel(p, t, ui.positionMs) }
@@ -431,6 +436,8 @@ private fun LibraryActions(app: DesktopApp, st: AppState, ui: PlayerUi) {
 @Composable
 private fun AlbumPage(app: DesktopApp, album: DesktopAlbum, ui: PlayerUi, onBack: () -> Unit) {
     val accent = MaterialTheme.colorScheme.primary
+    var addOne by remember { mutableStateOf<DesktopTrack?>(null) }
+    addOne?.let { t -> AddToPlaylistDialog(app, listOf(t)) { addOne = null } }
     Column(Modifier.fillMaxSize()) {
         IconButton(onClick = onBack, Modifier.padding(12.dp)) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Fx.Text) }
         Row(Modifier.padding(horizontal = 28.dp), verticalAlignment = Alignment.Bottom) {
@@ -455,6 +462,9 @@ private fun AlbumPage(app: DesktopApp, album: DesktopAlbum, ui: PlayerUi, onBack
                     OutlinedButton(onClick = { app.player?.shufflePlay(album.tracks) }, shape = RoundedCornerShape(50)) { Icon(FIcons.Shuffle, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Shuffle") }
                     TextButton(onClick = { app.player?.playNext(album.tracks) }) { Text("Play next") }
                     TextButton(onClick = { app.player?.addToQueue(album.tracks) }) { Text("Add to queue") }
+                    var toPlaylist by remember { mutableStateOf(false) }
+                    TextButton(onClick = { toPlaylist = true }) { Text("Add to playlist…") }
+                    if (toPlaylist) AddToPlaylistDialog(app, album.tracks) { toPlaylist = false }
                     TextButton(onClick = { confirm = true }) { Icon(FIcons.Delete, null, tint = Fx.Bad, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(4.dp)); Text("Delete album", color = Fx.Bad) }
                 }
                 note?.let { Text(it, color = Fx.TextDim, style = MaterialTheme.typography.bodySmall) }
@@ -484,6 +494,7 @@ private fun AlbumPage(app: DesktopApp, album: DesktopAlbum, ui: PlayerUi, onBack
                         DropdownMenu(menu, { menu = false }, containerColor = Fx.SurfaceHigh) {
                             DropdownMenuItem(text = { Text("Play next") }, onClick = { menu = false; app.player?.playNext(listOf(t)) })
                             DropdownMenuItem(text = { Text("Add to queue") }, onClick = { menu = false; app.player?.addToQueue(listOf(t)) })
+                            DropdownMenuItem(text = { Text("Add to playlist…") }, onClick = { menu = false; addOne = t })
                             DropdownMenuItem(text = { Text("Delete file", color = Fx.Bad) }, onClick = { menu = false; app.deleteTracks(listOf(t)) })
                         }
                     }

@@ -7,6 +7,7 @@ import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -14,9 +15,11 @@ import androidx.compose.ui.unit.sp
 
 /** Fidelis: near-black, album-art accent. */
 object Fx {
-    val Bg = Color(0xFF0B0B0D)
-    val Surface = Color(0xFF16161A)
-    val SurfaceHigh = Color(0xFF202026)
+    /** AMOLED: pure black backgrounds (a setting). Read in composition, so switching recomposes. */
+    var black by androidx.compose.runtime.mutableStateOf(false)
+    val Bg get() = if (black) Color.Black else Color(0xFF0B0B0D)
+    val Surface get() = if (black) Color(0xFF0C0C0E) else Color(0xFF16161A)
+    val SurfaceHigh get() = if (black) Color(0xFF17171B) else Color(0xFF202026)
     val Line = Color(0xFF2A2A31)
     val Text = Color(0xFFF2F2F4)
     val TextDim = Color(0xFFA0A0AA)
