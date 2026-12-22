@@ -327,5 +327,5 @@ device becomes the playback engine.
   audit.
 - **Release gate:** `docs/release-checklist.md`. The Release workflow writes the gate results
   for the commit it tags to the run summary.
-- **Licences:** `docs/licenses.md` and `scripts/licence-audit.sh`. Fidelis contains no Mornye
-  code, and every dependency and its licence is listed.
+- **Licences:** `docs/licenses.md` and `scripts/licence-audit.sh`: every dependency and its
+  licence is listed.

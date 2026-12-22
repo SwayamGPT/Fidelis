@@ -1,10 +1,5 @@
 # Licence audit
 
-Fidelis contains **no code from Mornye** (GPL-3.0). Mornye was read for ideas only. Checked
-2026-12-22 by comparing every source line of 60 or more characters in this repository against
-the Mornye sources: the only identical lines are Android platform boilerplate (manifest
-permission entries and standard Android API override signatures), not copied code.
-
 Every third-party dependency that is built or shipped is listed below. `scripts/licence-audit.sh`
 fails CI if a build file adds a dependency missing from this list, or if a GPL licence header
 appears in the sources.
