@@ -253,6 +253,10 @@ class PlayerService : Service() {
     fun setDirectInitialDb(db: Float) { direct.prefs.initialDb = db; refreshDirect() }
     fun setDirectVolume(db: Double) { direct.setVolumeDb(db); refreshDirect(); volumeProvider?.let { it.currentVolume = volumeStep() } }
 
+    /** "This DAC decodes DoP": per device identity, off by default. */
+    fun directDopEnabled(): Boolean? = direct.currentFingerprint()?.let { direct.prefs.dopEnabled(it) }
+    fun setDirectDop(on: Boolean) { direct.currentFingerprint()?.let { direct.prefs.setDopEnabled(it, on); reopenKeepingState() } }
+
     /** The playback report of the segment playing now (text or JSON), or null. */
     fun playbackReport(json: Boolean): String? = engine.report()?.let { if (json) it.toJson() else it.toText() }
 

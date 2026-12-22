@@ -137,7 +137,11 @@ class DesktopAcquisition(private val configDir: File, private val musicDir: () -
 
     fun download(hit: AlbumHit, tracks: List<FileInfo>? = null) {
         val a = acquirer ?: return
-        a.downloadAlbum(hit, tracks) { n -> update { it.copy(message = "Queued $n ${if (n == 1) "track" else "tracks"} from ${hit.album}") }; refresh() }
+        a.downloadAlbumGuarded(hit, tracks) { n, skipped ->
+            val skip = skipped.entries.joinToString("; ") { (why, k) -> "$k $why" }
+            update { it.copy(message = (if (n == 0 && skipped.isNotEmpty()) "Nothing new to download" else "Queued $n ${if (n == 1) "track" else "tracks"} from ${hit.album}") + (if (skip.isNotEmpty()) " · skipped: $skip" else "")) }
+            refresh()
+        }
     }
 
     fun cancel(id: String) = bg.execute { acquirer?.cancel(id); refresh() }

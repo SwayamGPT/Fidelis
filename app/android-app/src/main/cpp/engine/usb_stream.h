@@ -26,6 +26,10 @@ typedef struct {
     int fb_kind, fb_endpoint, fb_max_bytes, fb_interval;
     int fb_frame_bytes;     /* implicit: bytes per frame on the IN endpoint */
     int quirk1616;          /* profile quirk: 16.16 feedback at full speed */
+    /* DoP stream: silence is DSD idle (0x69) under alternating 05/FA markers, never PCM zeros.
+     * The marker phase lives in the stream and survives URBs, underruns, pause and recovery. */
+    int dop;
+    int channels;           /* needed for DoP framing (frame_bytes / channels = subslot) */
 } usb_stream_config;
 
 /* Counters (frames unless noted). Their meaning:
@@ -40,6 +44,7 @@ enum {
     ST_UNDERRUNS, ST_URB_ERRORS, ST_PACKET_ERRORS, ST_URBS_COMPLETED, ST_LAST_ERRNO, ST_PRIORITY,
     ST_INTERRUPTED, ST_SERVICE_US, ST_PACKETS_PER_URB,
     ST_RECOVERIES, ST_FB_KIND, ST_FB_LOST, ST_FB_RATE_MILLIHZ, ST_FB_ACCEPTED, ST_FB_REJECTED, ST_FB_REARMS,
+    ST_FB_MIN_MILLIHZ, ST_FB_MAX_MILLIHZ, ST_LOST_PACKETS, ST_DOP_MARKER_FIXES,
     ST_COUNT
 };
 

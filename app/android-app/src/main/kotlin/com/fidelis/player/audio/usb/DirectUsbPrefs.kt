@@ -15,11 +15,12 @@ class DirectUsbPrefs(ctx: Context) {
         set(v) { p.edit().putInt("buffer_ms", v).apply() }
     /** The level a DAC starts at the first time (dB). */
     var initialDb: Float
-        get() = p.getFloat("initial_db", -30f)
+        get() = p.getFloat("initial_db", -40f)
         set(v) { p.edit().putFloat("initial_db", v).apply() }
 
-    fun lastDb(fingerprint: String): Float? = p.getFloat("db_$fingerprint", Float.NaN).takeIf { !it.isNaN() }
-    fun setLastDb(fingerprint: String, db: Float) { p.edit().putFloat("db_$fingerprint", db).apply() }
+    /** The user says this DAC decodes DoP (descriptors never announce it). Per device identity. */
+    fun dopEnabled(fingerprint: String): Boolean = p.getBoolean("dop_$fingerprint", false)
+    fun setDopEnabled(fingerprint: String, on: Boolean) { p.edit().putBoolean("dop_$fingerprint", on).apply() }
 
     /** Clock id → rate ranges, as answered by GET RANGE ("9=8000-8000,44100-44100;…"). */
     fun clockRanges(fingerprint: String): Map<Int, List<IntRange>>? = p.getString("clk_$fingerprint", null)?.let { s ->

@@ -79,6 +79,31 @@ class UsbVolume private constructor(
         return back.values.average()
     }
 
+    /**
+     * Before the first audio: lowers each channel to at most [db], never raising one, so a DAC
+     * already quieter (or a knob turned down) stays as it is. Each channel is written and read
+     * back on its own; mute is checked separately (cleared only if set, then verified).
+     * Returns the resulting level (the loudest channel), or null if any read-back failed.
+     */
+    fun lowerTo(db: Double): Double? {
+        val res = if (resDb > 0) resDb else 1.0 / 256
+        val levels = mutableListOf<Double>()
+        for (ch in channels) {
+            val cur = get16(VOLUME, ch, getCur)?.let { it / 256.0 } ?: return null
+            val want = minOf(cur, db.coerceIn(floorDb, ceilingDb))
+            if (want < cur - res / 2) {
+                val snapped = minDb + ((want - minDb) / res).roundToInt() * res
+                val raw = (snapped.coerceIn(minDb, maxDb) * 256).roundToInt()
+                if (!set16(VOLUME, ch, raw)) return null
+                val back = get16(VOLUME, ch, getCur) ?: return null
+                if (abs(back - raw) > res * 256 + 1) return null
+                levels += back / 256.0
+            } else levels += cur
+        }
+        muteChannel?.let { if (getMute(it) == 1) { setMute(it, false); if (getMute(it) != 0) return null } }
+        return levels.maxOrNull()
+    }
+
     /** Puts back the levels and mute found by [saveOriginal]. */
     fun restore() {
         original?.forEach { (ch, v) -> set16(VOLUME, ch, v) }
@@ -114,7 +139,15 @@ class UsbVolume private constructor(
                 fun g(req: Int): Int? { val b = ByteArray(2); return if (ctl.transfer(0xA1, req, (VOLUME shl 8) or ch0, idx, b, 2) == 2) ((b[0].toInt() and 0xFF) or ((b[1].toInt() and 0xFF) shl 8)).toShort().toInt() else null }
                 Triple(g(0x82) ?: return null, g(0x83) ?: return null, g(0x84) ?: 256)
             }
-            if (mx <= mn) return null
+            // A sane range: MIN < MAX, RES > 0 and at least one step wide; otherwise unverified.
+            if (mx <= mn || rs <= 0 || mx - mn < rs) return null
+            // Per-channel controls must agree on the range (no channel left behind).
+            if (uac == 2 && chans.size > 1) for (ch in chans.drop(1)) {
+                val b = ByteArray(8)
+                if (ctl.transfer(0xA1, 0x02, (VOLUME shl 8) or ch, idx, b, 8) < 8) return null
+                fun s16(o: Int) = ((b[o].toInt() and 0xFF) or ((b[o + 1].toInt() and 0xFF) shl 8)).toShort().toInt()
+                if (s16(2) != mn || s16(4) != mx) return null
+            }
             val mute = if (fu.masterMuteWritable) 0 else null
             return UsbVolume(ctl, uac, fu.id, ac, chans, mn / 256.0, mx / 256.0, rs / 256.0, mute)
         }

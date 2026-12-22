@@ -40,6 +40,7 @@ class DirectUsbSession private constructor(
     var capability: UsbAudioCapability? = null; private set
     var rate = 0; private set
     var rateReadback: Int? = null; private set
+    var dop = false; private set
     var currentDb = volumeDb; private set
     val softwareVolume get() = volume == null
     val floorDb get() = volume?.floorDb ?: -80.0
@@ -48,7 +49,7 @@ class DirectUsbSession private constructor(
     var lastConfigureMs = 0L; private set
 
     /** Selects the alt setting and rate, reads the rate back, and starts a stream sending silence. */
-    @Synchronized fun configure(cap: UsbAudioCapability, rate: Int, bufferMs: Int): String? {
+    @Synchronized fun configure(cap: UsbAudioCapability, rate: Int, bufferMs: Int, dop: Boolean = false): String? {
         val t0 = android.os.SystemClock.elapsedRealtime()
         stopStream()
         val fd = conn.fileDescriptor
@@ -67,9 +68,9 @@ class DirectUsbSession private constructor(
         }
         val kind = when (cap.feedbackKind) { com.fidelis.audio.api.FeedbackKind.EXPLICIT -> 1; com.fidelis.audio.api.FeedbackKind.IMPLICIT -> 2; else -> 0 }
         val h = UsbNative.streamCreate(fd, cap.endpointAddress, cap.endpointMaxBytes, cap.endpointInterval, highSpeed, cap.frameBytes, rate, bufferMs,
-            kind, cap.feedbackEndpoint ?: 0, cap.feedbackMaxBytes ?: 0, cap.feedbackInterval ?: 1, cap.feedbackFrameBytes ?: 0, quirk1616)
+            kind, cap.feedbackEndpoint ?: 0, cap.feedbackMaxBytes ?: 0, cap.feedbackInterval ?: 1, cap.feedbackFrameBytes ?: 0, quirk1616, dop, cap.channels)
         if (UsbNative.isError(h)) return "could not start the stream (errno ${-h})"
-        handle = h; capability = cap; this.rate = rate
+        handle = h; capability = cap; this.rate = rate; this.dop = dop
         lastConfigureMs = android.os.SystemClock.elapsedRealtime() - t0
         return null
     }
@@ -98,8 +99,9 @@ class DirectUsbSession private constructor(
     @Synchronized fun restart(bufferMs: Int): String? {
         val cap = capability ?: return "not configured"
         val r = rate
+        val d = dop
         stopStream()
-        return configure(cap, r, bufferMs)
+        return configure(cap, r, bufferMs, d)
     }
 
     /** Hands the DAC back to Android: stream stopped, alt 0, original volume, interfaces released. */
@@ -157,7 +159,11 @@ class DirectUsbSession private constructor(
          * hardware volume and sets the starting level, verified by read-back. Every failure
          * releases what was taken and returns the reason.
          */
-        fun acquire(um: UsbManager, dev: UsbDevice, prefs: DirectUsbPrefs): Result<DirectUsbSession> {
+        /**
+         * [rememberedDb]: the user's level for this DAC while it stays attached (null = the
+         * start level). Either way the DAC is only ever lowered before the first audio.
+         */
+        fun acquire(um: UsbManager, dev: UsbDevice, prefs: DirectUsbPrefs, rememberedDb: Double? = null): Result<DirectUsbSession> {
             if (!um.hasPermission(dev)) return Result.failure(IllegalStateException("no USB permission for ${dev.productName}"))
             val conn = um.openDevice(dev) ?: return Result.failure(IllegalStateException("Android could not open ${dev.productName}"))
             val claimed = mutableListOf<UsbInterface>()
@@ -185,7 +191,7 @@ class DirectUsbSession private constructor(
             }
             val ctl = UsbControl { rt, req, v, idx, buf, len -> conn.controlTransfer(rt, req, v, idx, buf, len, 1000) }
             val streaming = desc.terminals.firstOrNull { it.input && it.isUsbStreaming }?.id
-            val start = (prefs.lastDb(fp) ?: prefs.initialDb).toDouble()
+            val start = rememberedDb ?: prefs.initialDb.toDouble()
             // Hardware volume when the DAC has one that reads back; otherwise software volume
             // (dithered digital attenuation) so the DAC never starts at full level.
             var vol = UsbVolume.discover(ctl, desc, streaming)
@@ -193,7 +199,7 @@ class DirectUsbSession private constructor(
             var level = start.coerceIn(-80.0, 0.0)
             vol?.let { v ->
                 v.saveOriginal()
-                val got = v.set(start)
+                val got = v.lowerTo(start)
                 if (got == null) { v.restore(); vol = null; swReason = "the DAC's volume did not read back after setting %.0f dB".format(java.util.Locale.ROOT, start) }
                 else level = got
             }

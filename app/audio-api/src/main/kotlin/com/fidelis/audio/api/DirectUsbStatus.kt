@@ -29,16 +29,27 @@ data class UsbStreamStats(
     val feedbackAccepted: Long = 0,
     val feedbackRejected: Long = 0,
     val feedbackRearms: Long = 0,
+    /** Lowest and highest DAC clock measured from feedback (0 = none). */
+    val feedbackMinHz: Double = 0.0,
+    val feedbackMaxHz: Double = 0.0,
+    /** Isolated packets the host controller skipped or failed (counted; playback continued). */
+    val lostPackets: Long = 0,
+    /** DoP frames whose marker was corrected to keep the alternation (marker byte only). */
+    val dopMarkerFixes: Long = 0,
 ) {
+    /** The DAC's clock vs nominal, in ppm (feedback only). */
+    fun driftPpm(nominalRate: Int): Double? = if (feedbackKind == 0 || feedbackRateHz <= 0) null else (feedbackRateHz - nominalRate) / nominalRate * 1e6
+    /** How much the measured clock moved during the session, in ppm. */
+    fun wanderPpm(nominalRate: Int): Double? = if (feedbackKind == 0 || feedbackMinHz <= 0) null else (feedbackMaxHz - feedbackMinHz) / nominalRate * 1e6
     val stateName get() = when (state) { 1 -> "prepared"; 2 -> "streaming"; 3 -> "paused"; 4 -> "stopping"; 5 -> "stopped"; 6 -> "disconnected"; 7 -> "failed"; 8 -> "recovering"; else -> "unknown" }
     val alive get() = state in 1..3 || state == 8
     val feedbackName get() = when (feedbackKind) { 1 -> "explicit feedback"; 2 -> "implicit feedback"; else -> "no feedback (the DAC follows the USB clock)" }
     val priorityName get() = when (priority) { 2 -> "SCHED_FIFO"; 1 -> "urgent audio (nice -19)"; else -> "normal (raising priority was refused)" }
 
     companion object {
-        const val SIZE = 23
+        const val SIZE = 27
         fun of(v: LongArray) = UsbStreamStats(v[0].toInt(), v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9], v[10], v[11].toInt(), v[12].toInt(), v[13] != 0L, v[14].toInt(), v[15].toInt(),
-            v[16], v[17].toInt(), v[18] != 0L, v[19] / 1000.0, v[20], v[21], v[22])
+            v[16], v[17].toInt(), v[18] != 0L, v[19] / 1000.0, v[20], v[21], v[22], v[23] / 1000.0, v[24] / 1000.0, v[25], v[26])
     }
 }
 

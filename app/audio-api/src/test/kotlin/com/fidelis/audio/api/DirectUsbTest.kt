@@ -95,6 +95,26 @@ class DirectUsbTest {
         assertEquals(0, ctl.volume[1]); assertEquals(1, ctl.mute)
     }
 
+    @Test fun nativeDsdNeedsAnExactIdentity() {
+        val table = listOf(NativeDsdIdentity(0x16d0, 0x071a, 2, 0x0199, NativeDsdEncoding.U32_LE))
+        assertNotNull(NativeDsdIdentity.match(table, 0x16d0, 0x071a, 2, 0x0199))
+        assertNull(NativeDsdIdentity.match(table, 0x16d0, 0x071a, 2, 0x0203))          // other firmware
+        assertNull(NativeDsdIdentity.match(table, 0x16d0, 0x071a, 1, 0x0199))          // other alt setting
+        assertNull(NativeDsdIdentity.match(NativeDsdIdentity.KNOWN, 0x06cb, 0x1595, 2, 1))   // the ddHiFi: no
+    }
+
+    @Test fun volumeIsOnlyEverLowered() {
+        val ctl = FakeFeatureUnit()
+        ctl.volume[1] = -50 * 256; ctl.volume[2] = -10 * 256          // left already quieter than the start level
+        val v = UsbVolume.discover(ctl, UsbAudioDescriptors.parse(DDHIFI), 1)!!
+        assertEquals(-40.0, v.lowerTo(-40.0)!!, 0.01)
+        assertEquals(-50 * 256, ctl.volume[1])                         // kept, never raised
+        assertEquals(-40 * 256, ctl.volume[2])                         // lowered
+        assertEquals(0, ctl.mute)                                       // unmuted and verified
+        ctl.volume[1] = -60 * 256; ctl.volume[2] = -60 * 256           // knob turned down between songs
+        assertEquals(-60.0, v.lowerTo(-30.0)!!, 0.01)                   // the lower level wins
+    }
+
     @Test fun volumeThatDoesNotReadBackIsRejected() {
         val v = UsbVolume.discover(FakeFeatureUnit(ignoreSets = true), UsbAudioDescriptors.parse(DDHIFI), 1)!!
         assertNull(v.set(-30.0))

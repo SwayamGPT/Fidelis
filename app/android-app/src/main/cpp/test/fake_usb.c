@@ -69,10 +69,19 @@ static int f_reap(void *ctx, struct usbdevfs_urb **out) {
         f->data_completions++;
         if (f->disconnect_at && f->data_completions >= f->disconnect_at) { f->gone = 1; pthread_mutex_unlock(&f->m); return -ENODEV; }
         for (int k = 0; k < f->stalls; k++) if (f->stall_at[k] == f->data_completions) { u->status = -EPIPE; *out = u; pthread_mutex_unlock(&f->m); return 0; }
+        if (atomic_load(&f->fail_all)) { u->status = -EPROTO; *out = u; pthread_mutex_unlock(&f->m); return 0; }
         size_t off = 0;
         for (int i = 0; i < u->number_of_packets; i++) {
             unsigned len = u->iso_frame_desc[i].length;
             if ((int)len > f->max_packet) f->oversize++;
+            f->packet_counter++;
+            if (f->packet_error_every && f->packet_counter % f->packet_error_every == 0) {
+                u->iso_frame_desc[i].actual_length = 0; u->iso_frame_desc[i].status = -EXDEV;
+                off += len; f->packets++; continue;
+            }
+            if (f->record_all) {
+                if (f->cap_len + len <= f->cap_size) { memcpy(f->cap + f->cap_len, (uint8_t *)u->buffer + off, len); f->cap_len += len; } else f->overflow = 1;
+            } else
             for (unsigned fo = 0; fo + (unsigned)f->frame_bytes <= len; fo += (unsigned)f->frame_bytes) {
                 const uint8_t *fr = (uint8_t *)u->buffer + off + fo; int silent = 1;
                 for (int bi = 0; bi < f->frame_bytes; bi++) if (fr[bi]) { silent = 0; break; }

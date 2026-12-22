@@ -64,7 +64,7 @@ static long verify(fake_usb *f, int fb, long n, int allow_gap) {
 }
 
 static usb_stream_config cfg(fake_usb *f, int rate, int fb, int max, int interval, int hs) {
-    usb_stream_config c = { fake_ops(f), 0x01, max, interval, hs, fb, rate, 200, 8, 8000, 0, 0, 0, 0, 0, 0 };
+    usb_stream_config c = { fake_ops(f), 0x01, max, interval, hs, fb, rate, 200, 8, 8000, 0, 0, 0, 0, 0, 0, 0, 2 };
     return c;
 }
 
@@ -283,6 +283,113 @@ static void test_controller(void) {
     for (int i = 0; i < 2000; i++) { int n = fb_next_frames(&c); if (n < 43 || n > 46) { CHECK(0, "unbounded packet %d", n); break; } }
 }
 
+
+/* DoP: markers alternate on the wire across start-up silence, underruns, pause/resume and URB
+ * boundaries; silence is the DSD idle pattern; the 16 DSD bits of every audio frame arrive intact. */
+static void test_dop_framing(void) {
+    fake_usb f; fake_init(&f, 0x01, 0, 6, 288);
+    f.record_all = 1; f.pace_us_per_packet = 125;     /* real time: silence is bounded */
+    usb_stream_config c = cfg(&f, 176400, 6, 288, 1, 1); c.dop = 1; c.channels = 2;
+    int err; usb_stream *s = usb_stream_create(&c, &err);
+    CHECK(s != NULL, "create %d", err);
+    usb_stream_play(s);                                   /* silence first: the decoder is late */
+    usleep(5000);
+    /* DoP audio as a decoder writes it: markers start at 05 regardless of the wire's phase. */
+    long n = 30000; uint8_t buf[6 * 1000]; long k = 0; int paused = 0;
+    while (k < n) {
+        int frames = 1000; if (frames > n - k) frames = (int)(n - k);
+        for (int i = 0; i < frames; i++) {
+            long g = k + i; uint8_t m = (g % 2 == 0) ? 0x05 : 0xFA;
+            for (int ch = 0; ch < 2; ch++) { uint8_t *p = buf + i * 6 + ch * 3; p[0] = (uint8_t)(g * 7 + ch); p[1] = (uint8_t)(g >> 3); p[2] = m; }
+        }
+        int off = 0;
+        while (off < frames * 6) { int w = usb_stream_write(s, buf + off, frames * 6 - off, 5); if (w < 0) break; off += w; }
+        k += frames;
+        if (k == 10000) usleep(4000);                     /* an underrun mid-stream */
+        if (k == 20000 && !paused) { usb_stream_pause(s); usleep(3000); usb_stream_play(s); paused = 1; }
+    }
+    usb_stream_end_of_stream(s);
+    int64_t v[ST_COUNT];
+    for (int i = 0; i < 3000; i++) { stats(s, v); if (v[ST_COMPLETED] >= n) break; usleep(1000); }
+    usleep(3000);
+    usb_stream_stop(s);
+    CHECK(!f.overflow, "capture overflow");
+    /* Every captured frame: markers alternate without a single break; payload is idle or the source. */
+    long frames = (long)(f.cap_len / 6), breaks = 0, idle = 0, audio = 0, wrong = 0;
+    uint8_t prev = 0; long next_audio = 0;
+    for (long i = 0; i < frames; i++) {
+        const uint8_t *p = f.cap + i * 6;
+        if (p[2] != 0x05 && p[2] != 0xFA) { breaks++; continue; }
+        if (p[5] != p[2]) breaks++;                       /* both channels carry the frame's marker */
+        if (i > 0 && p[2] == prev) breaks++;
+        prev = p[2];
+        if (p[0] == 0x69 && p[1] == 0x69 && p[3] == 0x69 && p[4] == 0x69) { idle++; continue; }
+        if (p[0] != (uint8_t)(next_audio * 7) || p[1] != (uint8_t)(next_audio >> 3) || p[3] != (uint8_t)(next_audio * 7 + 1)) wrong++;
+        next_audio++; audio++;
+    }
+    CHECK(breaks == 0, "%ld marker breaks in %ld frames", breaks, frames);
+    CHECK(audio == n, "%ld of %ld audio frames", audio, n);
+    CHECK(wrong == 0, "%ld audio frames with altered DSD bits", wrong);
+    CHECK(idle > 0, "no DSD idle silence was inserted");
+    usb_stream_destroy(s); fake_free(&f);
+}
+
+/* Isolated packet losses are counted and the stream goes on. */
+static void test_isolated_losses_continue(void) {
+    fake_usb f; fake_init(&f, 0x01, 0, 6, 288);
+    f.packet_error_every = 997;
+    usb_stream_config c = cfg(&f, 48000, 6, 288, 1, 1); int err;
+    usb_stream *s = usb_stream_create(&c, &err);
+    usb_stream_play(s);
+    usleep(150000);
+    int64_t v[ST_COUNT]; stats(s, v);
+    CHECK(v[ST_STATE] == US_STREAMING, "state %lld", (long long)v[ST_STATE]);
+    CHECK(v[ST_LOST_PACKETS] > 0, "no losses counted");
+    CHECK(v[ST_RECOVERIES] == 0, "isolated losses started a recovery");
+    usb_stream_destroy(s); fake_free(&f);
+}
+
+/* Nothing getting through for a second: one recovery, then failure (never silent forever). */
+static void test_nothing_through_fails(void) {
+    fake_usb f; fake_init(&f, 0x01, 0, 6, 288);
+    f.pace_us_per_packet = 125;
+    usb_stream_config c = cfg(&f, 48000, 6, 288, 1, 1); int err;
+    usb_stream *s = usb_stream_create(&c, &err);
+    usb_stream_play(s);
+    usleep(50000);
+    atomic_store(&f.fail_all, 1);
+    int64_t v[ST_COUNT];
+    for (int i = 0; i < 6000; i++) { stats(s, v); if (v[ST_STATE] == US_FAILED) break; usleep(1000); }
+    CHECK(v[ST_STATE] == US_FAILED, "state %lld after failing transfers", (long long)v[ST_STATE]);
+    CHECK(v[ST_RECOVERIES] <= 1, "recoveries %lld", (long long)v[ST_RECOVERIES]);
+    usb_stream_destroy(s); fake_free(&f);
+}
+
+/* A DAC clock ±500 ppm off nominal, followed for 30 virtual minutes: exactly the DAC's rate. */
+static void drift(double ppm, double minutes) {
+    fake_usb f; fake_init(&f, 0x01, 0x81, 6, 288);
+    f.fb_service_us = 1000;
+    double per_uf = 48000.0 * (1 + ppm * 1e-6) / 8000;
+    put32(f.fb_bytes, (uint32_t)(per_uf * 65536 + 0.5)); f.fb_len = 4; atomic_store(&f.fb_enabled, 1);
+    usb_stream_config c = cfg(&f, 48000, 6, 288, 1, 1);
+    c.fb_kind = FB_EXPLICIT; c.fb_endpoint = 0x81; c.fb_max_bytes = 4; c.fb_interval = 4;
+    int err; usb_stream *s = usb_stream_create(&c, &err);
+    usb_stream_play(s);
+    long long target = (long long)(minutes * 60 * 8000);
+    while (f.packets < target) usleep(2000);
+    int64_t v[ST_COUNT]; stats(s, v);
+    usb_stream_stop(s);
+    double want = (double)f.packets * per_uf / 65536.0 * 65536.0;
+    double exact = (uint32_t)(per_uf * 65536 + 0.5) / 65536.0 * (double)f.packets;
+    (void)want;
+    CHECK(fabs((double)f.frames - exact) < 64, "%+.0f ppm: %lld frames in %lld packets, want %.0f", ppm, f.frames, f.packets, exact);
+    CHECK(v[ST_FB_LOST] == 0, "feedback lost while following the drift");
+    double hz = v[ST_FB_RATE_MILLIHZ] / 1000.0;
+    CHECK(fabs((hz - 48000) / 48000 * 1e6 - ppm) < 2, "measured %.1f ppm", (hz - 48000) / 48000 * 1e6);
+    usb_stream_destroy(s); fake_free(&f);
+}
+static void test_clock_drift(void) { drift(+500, 30); drift(-500, 5); }
+
 #include <signal.h>
 static const char *current = "start";
 static void on_crash(int sig) {
@@ -306,6 +413,10 @@ int main(void) {
     RUN(test_disconnect);
     RUN(test_flush);
     RUN(test_position_paced);
+    RUN(test_dop_framing);
+    RUN(test_isolated_losses_continue);
+    RUN(test_nothing_through_fails);
+    RUN(test_clock_drift);
     printf(fails ? "%d failure(s)\n" : "stream: all passed\n", fails);
     return fails ? 1 : 0;
 }

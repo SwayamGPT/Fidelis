@@ -177,6 +177,43 @@ class AcquisitionEngine(
             source = sel?.let { "${it.user} · ${it.filename.split('\\', '/').last()}" })
     }
 
+    // ---- duplicate guard ------------------------------------------------------------------------
+    private fun norm(s: String?) = s?.let { com.fidelis.library.Keys.fold(it).replace(Regex("[^a-z0-9]"), "") }.orEmpty()
+    @Volatile private var libraryIndex: Pair<Long, Set<String>>? = null
+
+    /** "artist|title" (folded) of every track in the library; rebuilt at most every 10 s. */
+    private fun libraryKeys(): Set<String> {
+        val now = System.nanoTime() / 1_000_000
+        libraryIndex?.takeIf { now - it.first < 10_000 }?.let { return it.second }
+        val keys = library.db.catalogQueries.allTracks().executeAsList().map { norm(it.artist_name) + "|" + norm(it.title) }.toSet()
+        libraryIndex = now to keys
+        return keys
+    }
+
+    /**
+     * Why [p] would be a duplicate, or null: the same file from the same user already queued, or
+     * the same artist and title already downloading or already in the library.
+     */
+    @Synchronized fun duplicateOf(p: FilePick): String? {
+        val g = PathGuess.parse(p.path)
+        val artist = norm(p.artist ?: g.artist)
+        val title = norm(p.title ?: g.title)
+        for (d in q.allDownloads().executeAsList()) {
+            if (d.state in States.TERMINAL && d.state != States.AVAILABLE) continue
+            val w = runCatching { work(d) }.getOrNull()
+            if (w?.candidates?.any { it.user == p.user && it.filename == p.path } == true) return "already ${if (d.state == States.AVAILABLE) "downloaded" else "downloading"}"
+            if (title.isNotEmpty() && norm(d.title) == title && (artist.isEmpty() || norm(d.artist) == artist) && d.state != States.AVAILABLE) return "already downloading"
+        }
+        if (title.isNotEmpty() && artist.isNotEmpty() && "$artist|$title" in libraryKeys()) return "already in your library"
+        return null
+    }
+
+    /** [requestFile] unless the pick is a duplicate; returns the download or the reason it was skipped. */
+    @Synchronized fun requestFileIfNew(p: FilePick, deviceId: String): Pair<DownloadDto?, String?> {
+        duplicateOf(p)?.let { return null to it }
+        return requestFile(p, deviceId) to null
+    }
+
     /** A file picked on the search screen: straight to Downloading, then the same checks as any import. */
     @Synchronized fun requestFile(p: FilePick, deviceId: String): DownloadDto {
         val g = PathGuess.parse(p.path)
@@ -438,6 +475,7 @@ class AcquisitionEngine(
         if ("committed" !in steps) {
             val entry = sink.entry(key) ?: run { fail(d, "imported file vanished"); return }
             library.scan(sequenceOf(entry), markMissing = false)
+            libraryIndex = null
             library.db.filesQueries.fileByPath(entry.path).executeAsOneOrNull()?.let { library.db.filesQueries.setAuthenticity("CLAIMED_LOSSLESS", it.id) }
             journal(d.id, "committed", entry.path)
         }

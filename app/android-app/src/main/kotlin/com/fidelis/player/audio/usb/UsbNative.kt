@@ -22,7 +22,8 @@ object UsbNative {
 
     /** fbKind: 0 none, 1 explicit, 2 implicit; fbFrameBytes for implicit; quirk1616 from a DAC profile. */
     external fun streamCreate(fd: Int, ep: Int, maxPacket: Int, bInterval: Int, highSpeed: Boolean, frameBytes: Int, rate: Int, bufferMs: Int,
-                              fbKind: Int, fbEp: Int, fbMax: Int, fbInterval: Int, fbFrameBytes: Int, quirk1616: Boolean): Long
+                              fbKind: Int, fbEp: Int, fbMax: Int, fbInterval: Int, fbFrameBytes: Int, quirk1616: Boolean,
+                              dop: Boolean, channels: Int): Long
     /** Bytes accepted (whole frames), waiting at most [maxWaitMs]; negative = -errno (stream gone). */
     external fun streamWrite(h: Long, data: ByteArray, off: Int, len: Int, maxWaitMs: Int): Int
     external fun streamPlay(h: Long): Int

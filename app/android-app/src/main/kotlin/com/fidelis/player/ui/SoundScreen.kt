@@ -217,6 +217,18 @@ private fun DirectUsbSection(svc: PlayerService, ui: PlayerUiState) {
             var v by remember(d.initialDb) { mutableStateOf(d.initialDb) }
             Slider(v, { v = it }, valueRange = -60f..0f, onValueChangeFinished = { svc.setDirectInitialDb(Math.round(v).toFloat()) })
         }
+        // DoP: descriptors never say whether a DAC decodes it; sending it to one that does not is loud noise.
+        var dop by remember(d.device) { mutableStateOf(svc.directDopEnabled()) }
+        dop?.let { on ->
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Switch(on, { svc.setDirectDop(it); dop = it })
+                Column {
+                    Text("This DAC decodes DoP", style = MaterialTheme.typography.bodyMedium)
+                    Text("Only if its manual says so. Otherwise DSD is converted to PCM (shown as processed).",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
         d.stats?.let { st ->
             Text("Stream: ${st.stateName} · ${st.urbsCompleted} URBs · ${st.underruns} underruns · ${st.urbErrors + st.packetErrors} errors · " +
                 "${st.recoveries} recoveries · buffer ${st.ringFrames * 1000 / maxOf(1, ui.plan?.trackFormat?.sampleRate ?: 1)} ms · ${st.priorityName} · ${st.feedbackName}" +

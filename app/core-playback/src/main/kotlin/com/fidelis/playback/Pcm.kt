@@ -84,6 +84,9 @@ class PcmPacker(val sourceBits: Int, val target: PcmEncoding) {
  * Platform audio output. Implementations: Android AudioTrack (with bit-perfect mixer
  * attributes), the Windows Rust WASAPI engine via JNA, and a test sink.
  */
+/** The output cannot play right now (device gone, refused). The engine pauses; it never reroutes. */
+class OutputUnavailableException(message: String) : IllegalStateException(message)
+
 interface PcmSink {
     /** Opens or reconfigures for [format]. Throws on failure. Starts paused. */
     fun open(format: FormatSpec)

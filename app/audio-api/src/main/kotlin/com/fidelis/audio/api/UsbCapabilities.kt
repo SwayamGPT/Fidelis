@@ -212,6 +212,8 @@ data class DacProfile(
     val notes: String = "",
     /** Direct USB confirmed working on real hardware (eligible for default-on). */
     val confirmed: Boolean = false,
+    /** DoP playback was verified on this identity (descriptors never announce DoP). */
+    val dop: Boolean = false,
 ) {
     companion object {
         const val SCHEMA = 1
@@ -229,5 +231,21 @@ data class DacProfile(
             val fp = fingerprint(raw)
             return profiles.firstOrNull { it.schemaVersion <= SCHEMA && it.vendorId == vid && it.productId == pid && it.fingerprint == fp }
         }
+    }
+}
+
+
+enum class NativeDsdEncoding { U32_LE, U32_BE }
+
+/**
+ * Native DSD only for exact identities (VID:PID + alt setting + firmware), never inferred from
+ * PCM support or product names. Entries come from certified hardware results; the table starts
+ * empty. A DAC not in it gets DoP (if enabled for it) or PCM conversion.
+ */
+data class NativeDsdIdentity(val vendorId: Int, val productId: Int, val alternate: Int, val bcdDevice: Int?, val encoding: NativeDsdEncoding) {
+    companion object {
+        val KNOWN: List<NativeDsdIdentity> = emptyList()
+        fun match(table: List<NativeDsdIdentity>, vid: Int, pid: Int, alt: Int, bcd: Int?): NativeDsdIdentity? =
+            table.firstOrNull { it.vendorId == vid && it.productId == pid && it.alternate == alt && (it.bcdDevice == null || it.bcdDevice == bcd) }
     }
 }

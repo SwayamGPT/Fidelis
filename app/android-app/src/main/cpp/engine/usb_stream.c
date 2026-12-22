@@ -60,7 +60,12 @@ struct usb_stream {
     /* recovery (stream thread only) */
     int recovering, resume_state;
     int64_t last_recovery_ns;
-    int err_ring[64]; int err_idx, err_sum;
+    int64_t last_success_ns;            /* last URB the host controller completed */
+    _Atomic int64_t lost_packets;       /* isolated packet losses: counted, playback goes on */
+    _Atomic int64_t fb_min_millihz, fb_max_millihz;
+    /* DoP: the marker the next frame must carry (0x05 or 0xFA); persistent stream state. */
+    uint8_t dop_next;
+    _Atomic int64_t dop_marker_errors;  /* audio frames whose marker broke the alternation */
     int rearms_without_value; int64_t accepted_at_rearm;
 };
 
@@ -71,6 +76,39 @@ static void set_priority(usb_stream *s) {
     if (sched_setscheduler(0, SCHED_FIFO, &p) == 0) { atomic_store(&s->priority, 2); return; }
     if (setpriority(PRIO_PROCESS, 0, -19) == 0) { atomic_store(&s->priority, 1); return; }
     atomic_store(&s->priority, 0);
+}
+
+/* DoP framing: 24-bit words (subslot 3) or 24 bits MSB-aligned in 32 (subslot 4); the marker is
+ * the top byte of every sample, the same for every channel of a frame, alternating per frame. */
+static inline uint8_t dop_other(uint8_t m) { return m == 0x05 ? 0xFA : 0x05; }
+
+static void dop_silence(usb_stream *s, uint8_t *p, int frames) {
+    int ch = s->cfg.channels, sub = s->cfg.frame_bytes / s->cfg.channels;
+    for (int f = 0; f < frames; f++) {
+        uint8_t m = s->dop_next;
+        for (int c = 0; c < ch; c++) {
+            uint8_t *q = p + (f * ch + c) * sub;
+            if (sub == 4) { q[0] = 0; q[1] = 0x69; q[2] = 0x69; q[3] = m; }
+            else { q[0] = 0x69; q[1] = 0x69; q[2] = m; }
+        }
+        s->dop_next = dop_other(m);
+    }
+}
+
+/* Keeps the wire's marker alternation unbroken across silence/audio boundaries: an audio frame
+ * whose marker would repeat the previous one is re-marked (marker byte only; the 16 DSD bits
+ * are never touched). Each correction is counted. */
+static void dop_track(usb_stream *s, uint8_t *p, int frames) {
+    int ch = s->cfg.channels, sub = s->cfg.frame_bytes / s->cfg.channels;
+    for (int f = 0; f < frames; f++) {
+        uint8_t want = s->dop_next;
+        uint8_t *first = p + f * ch * sub;
+        if (first[sub - 1] != want) {
+            atomic_fetch_add(&s->dop_marker_errors, 1);
+            for (int c = 0; c < ch; c++) first[c * sub + sub - 1] = want;
+        }
+        s->dop_next = dop_other(want);
+    }
 }
 
 static int packet_frames(usb_stream *s) {
@@ -84,6 +122,7 @@ static void fill(usb_stream *s, urb_slot *sl) {
         ring_drop_all(&s->ring);
         s->generation = req;
         s->starving = 0;
+        s->dop_next = 0x05;
         atomic_store_explicit(&s->flush_done, req, memory_order_release);
     }
     int fb = s->cfg.frame_bytes;
@@ -99,7 +138,11 @@ static void fill(usb_stream *s, urb_slot *sl) {
             got = (int)ring_read(&s->ring, sl->buf + off, (size_t)bytes) / fb * fb;
             if (got < bytes) short_fill = 1;
         }
-        if (got < bytes) memset(sl->buf + off + got, 0, (size_t)(bytes - got));
+        if (s->cfg.dop) {
+            /* Follow the markers the decoder wrote, and continue them through inserted silence. */
+            dop_track(s, sl->buf + off, got / fb);
+            if (got < bytes) dop_silence(s, sl->buf + off + got, (bytes - got) / fb);
+        } else if (got < bytes) memset(sl->buf + off + got, 0, (size_t)(bytes - got));
         audio += got / fb;
         sl->urb->iso_frame_desc[i].length = (unsigned)bytes;
         sl->urb->iso_frame_desc[i].actual_length = 0;
@@ -162,11 +205,8 @@ static void begin_recovery(usb_stream *s, int e) {
     for (int k = 0; k < s->fb_count; k++) if (s->fb_slots[k].in_flight) s->cfg.ops.discard(s->cfg.ops.ctx, s->fb_slots[k].urb);
 }
 
-static void note_error(usb_stream *s, int is_error) {
-    s->err_sum += is_error - s->err_ring[s->err_idx];
-    s->err_ring[s->err_idx] = is_error;
-    s->err_idx = (s->err_idx + 1) % 64;
-}
+/* With nothing getting through for this long, the output is treated as broken (recovery, then failure). */
+#define NOTHING_THROUGH_NS 1000000000LL
 
 static void update_head(usb_stream *s) {
     uint64_t best = UINT64_MAX; int64_t audio = 0;
@@ -225,7 +265,12 @@ static void handle_feedback(usb_stream *s, urb_slot *sl) {
     }
     atomic_store(&s->fb_accepted, s->fb.accepted);
     atomic_store(&s->fb_rejected, s->fb.rejected_range + s->fb.rejected_outlier + s->fb.rejected_length);
-    atomic_store(&s->fb_rate_millihz, (int64_t)(fb_rate(&s->fb) * 1e6 / s->service_us * 1000.0));
+    int64_t mhz = (int64_t)(fb_rate(&s->fb) * 1e6 / s->service_us * 1000.0);
+    atomic_store(&s->fb_rate_millihz, mhz);
+    if (s->fb.have) {
+        if (atomic_load(&s->fb_min_millihz) == 0 || mhz < atomic_load(&s->fb_min_millihz)) atomic_store(&s->fb_min_millihz, mhz);
+        if (mhz > atomic_load(&s->fb_max_millihz)) atomic_store(&s->fb_max_millihz, mhz);
+    }
     atomic_store(&s->fb_lost, s->fb.lost);
 }
 
@@ -241,7 +286,7 @@ static void *run(void *arg) {
                 s->cfg.ops.clear_halt(s->cfg.ops.ctx, (unsigned)s->cfg.endpoint);
                 if (s->cfg.fb_kind != FB_NONE) s->cfg.ops.clear_halt(s->cfg.ops.ctx, (unsigned)s->cfg.fb_endpoint);
                 s->recovering = 0;
-                memset(s->err_ring, 0, sizeof s->err_ring); s->err_sum = 0;
+                s->last_success_ns = now_ns();
                 atomic_fetch_add(&s->recoveries, 1);
                 atomic_store(&s->state, atomic_load(&s->playing) ? US_STREAMING : US_PAUSED);
                 inflight = submit_all(s);
@@ -279,11 +324,13 @@ static void *run(void *arg) {
         if (st == 0) {
             int bad = 0;
             for (int i = 0; i < u->number_of_packets; i++) if (u->iso_frame_desc[i].status) bad++;
-            if (bad) { atomic_fetch_add(&s->packet_errors, bad); atomic_store(&s->interrupted, 1); }
+            /* An isolated lost packet is a moment of silence, as in the kernel driver: counted, never the end. */
+            if (bad) { atomic_fetch_add(&s->packet_errors, bad); atomic_fetch_add(&s->lost_packets, bad); atomic_store(&s->interrupted, 1); }
             if (sl->generation == s->generation) atomic_fetch_add(&s->completed, sl->audio_frames);
             atomic_fetch_add(&s->urbs_completed, 1);
-            atomic_store(&s->last_complete_ns, now_ns());
-            note_error(s, bad > u->number_of_packets / 2);
+            int64_t t = now_ns();
+            atomic_store(&s->last_complete_ns, t);
+            if (bad < u->number_of_packets) s->last_success_ns = t;
         } else if (st == -ENOENT || st == -ECONNRESET) {
             /* discarded: by a recovery (replayed afterwards) or by stop */
             if (s->recovering && sl->generation == s->generation) sl->replay = 1;
@@ -293,10 +340,10 @@ static void *run(void *arg) {
         } else {
             atomic_fetch_add(&s->urb_errors, 1);
             atomic_store(&s->interrupted, 1);
-            note_error(s, 1);
-            if (st == -EPIPE || s->err_sum >= 8) begin_recovery(s, -st);
+            /* A stall is cleared at once; other errors only after a second with nothing through. */
+            if (st == -EPIPE) begin_recovery(s, EPIPE);
         }
-        if (!stopping && !s->recovering && s->err_sum >= 8) begin_recovery(s, EIO);
+        if (!stopping && !s->recovering && s->last_success_ns && now_ns() - s->last_success_ns > NOTHING_THROUGH_NS) begin_recovery(s, EIO);
 
         /* Feedback supervision: time is counted in data packets. */
         if (s->cfg.fb_kind != FB_NONE && !stopping && !s->recovering) {
@@ -386,6 +433,11 @@ usb_stream *usb_stream_create(const usb_stream_config *cfg, int *err) {
         }
     }
     atomic_store(&s->fb_rate_millihz, (int64_t)cfg->rate * 1000);
+    if (cfg->dop && (cfg->channels <= 0 || cfg->frame_bytes % cfg->channels || (cfg->frame_bytes / cfg->channels != 3 && cfg->frame_bytes / cfg->channels != 4))) {
+        *err = EINVAL; usb_stream_destroy(s); return NULL;
+    }
+    s->dop_next = 0x05;
+    s->last_success_ns = now_ns();
     atomic_store(&s->state, US_PREPARED);
     if (pthread_create(&s->thread, NULL, run, s) != 0) { *err = EAGAIN; usb_stream_destroy(s); return NULL; }
     s->thread_started = 1;
@@ -484,6 +536,10 @@ void usb_stream_stats(usb_stream *s, int64_t out[ST_COUNT]) {
     out[ST_FB_ACCEPTED] = atomic_load(&s->fb_accepted);
     out[ST_FB_REJECTED] = atomic_load(&s->fb_rejected);
     out[ST_FB_REARMS] = atomic_load(&s->fb_rearms);
+    out[ST_FB_MIN_MILLIHZ] = atomic_load(&s->fb_min_millihz);
+    out[ST_FB_MAX_MILLIHZ] = atomic_load(&s->fb_max_millihz);
+    out[ST_LOST_PACKETS] = atomic_load(&s->lost_packets);
+    out[ST_DOP_MARKER_FIXES] = atomic_load(&s->dop_marker_errors);
 }
 
 void usb_stream_stop(usb_stream *s) {

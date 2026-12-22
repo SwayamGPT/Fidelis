@@ -84,6 +84,8 @@ class PlaybackEngine(
         val dsp: String?,
     ) { var md5: Md5Status? = null }
     private val meta = HashMap<Int, TrackMeta>()
+    /** The output failed; it is reopened before playing again. */
+    private var outputFault = false
     private fun sinkFlush() { sink.flush(); tap.reset() }
     private val thread = Thread(::loop, "fidelis-playback").apply { isDaemon = true; priority = Thread.MAX_PRIORITY }
 
@@ -215,9 +217,18 @@ class PlaybackEngine(
             while (true) {
                 val wait = if (state == PlayState.PLAYING) 0L else positionIntervalMs
                 val c = if (wait == 0L) cmds.poll() else cmds.poll(wait, TimeUnit.MILLISECONDS)
-                if (c != null) { if (!handle(c)) break; continue }
-                if (state == PlayState.PLAYING) pump()
-                reportPosition()
+                try {
+                    if (c != null) { if (!handle(c)) break; continue }
+                    if (state == PlayState.PLAYING) pump()
+                    reportPosition()
+                } catch (t: Throwable) {
+                    // An output fault pauses playback (never reroutes); the next play reopens the
+                    // output at the same position. The engine thread keeps running.
+                    listener.onError(audibleIndex.takeIf { it in queue.indices } ?: decIndex, queue.getOrNull(decIndex), t)
+                    runCatching { sink.pause() }
+                    outputFault = true
+                    setState(PlayState.PAUSED)
+                }
             }
         } finally {
             closeDecoder()
@@ -232,7 +243,11 @@ class PlaybackEngine(
             is Cmd.SetQueue -> { queue = c.items; startTrack(c.start.coerceIn(0, (queue.size - 1).coerceAtLeast(0)), c.play) }
             is Cmd.Jump -> if (c.index in queue.indices) startTrack(c.index, true)
             Cmd.Play -> when (state) {
-                PlayState.PAUSED -> { sink.play(); setState(PlayState.PLAYING) }
+                PlayState.PAUSED -> if (outputFault) {
+                    outputFault = false
+                    handle(Cmd.Reopen)
+                    sink.play(); setState(PlayState.PLAYING)
+                } else { sink.play(); setState(PlayState.PLAYING) }
                 PlayState.ENDED, PlayState.IDLE -> if (queue.isNotEmpty()) startTrack(if (audibleIndex in queue.indices) audibleIndex else 0, true)
                 else -> {}
             }
@@ -354,6 +369,8 @@ class PlaybackEngine(
             boundaries.addLast(Boundary(if (boundaries.isEmpty()) 0 else sinkFrameAtStart, index, 0, dec.info.sampleRate, dec.info.totalSamples, p))
             true
         } catch (t: Throwable) {
+            // The output, not the file, failed: pause (the loop handles it), never skip or reroute.
+            if (t is OutputUnavailableException) throw t
             listener.onError(index, item, t)
             // Skip unplayable files rather than stopping the whole queue.
             val n = if (index + 1 < queue.size) index + 1 else null

@@ -109,6 +109,36 @@ class NativeEngineTest {
         }
     }
 
+    @Test fun duplicatesAreNotDownloadedTwice() {
+        val tagged = flac("t.flac", 2, mapOf("ARTIST" to listOf("Band"), "ALBUM" to listOf("Record"), "TITLE" to listOf("Tune")))
+        val folder = "@@f\\Band\\Record"
+        val other = "@@g\\Mirror\\Band - Record"
+        val s = sharer(mapOf("$folder\\01. Tune.flac" to tagged, "$other\\01 - Tune.flac" to tagged))
+        val me = client("me"); waitFor("logins") { s.isLoggedIn && me.isLoggedIn }
+        val e = engine(me, null)
+        val pick = FilePick("sharer", "$folder\\01. Tune.flac", tagged.length(), artist = "Band", album = "Record")
+        val (first, why0) = e.requestFileIfNew(pick, "phone")
+        assertEquals(null, why0)
+        // The same file again while it downloads: skipped.
+        assertEquals("already downloading", e.requestFileIfNew(pick, "phone").second)
+        assertEquals(States.AVAILABLE, e.finish(first!!.id).state)
+        // After import: the same file, and the same song from another sharer, are skipped.
+        assertEquals("already downloaded", e.requestFileIfNew(pick, "phone").second)
+        val mirror = FilePick("sharer", "$other\\01 - Tune.flac", tagged.length(), artist = "Band", album = "Record")
+        assertEquals("already in your library", e.requestFileIfNew(mirror, "phone").second)
+        // A different song is not a duplicate.
+        assertEquals(null, e.duplicateOf(FilePick("sharer", "$folder\\02. Other Song.flac", 1, artist = "Band")))
+    }
+
+    @Test fun searchResultsAreBestQualityFirst() {
+        fun hit(user: String, lossless: Boolean, bits: Int?, rate: Int?, score: Int) = AlbumHit(user, "f", "A", "B", null,
+            listOf(FileInfo("f\\1.${if (lossless) "flac" else "mp3"}", 1, buildMap { bits?.let { put(com.fidelis.soulseek.Attr.BIT_DEPTH, it) }; rate?.let { put(com.fidelis.soulseek.Attr.SAMPLE_RATE, it) } })),
+            null, true, 0, 0, lossless, score)
+        val hits = listOf(hit("mp3fast", false, null, null, 99), hit("cd", true, 16, 44100, 90), hit("hires-slow", true, 24, 96000, 20),
+            hit("hires-fast", true, 24, 96000, 80), hit("hires192", true, 24, 192000, 10))
+        assertEquals(listOf("hires192", "hires-fast", "hires-slow", "cd", "mp3fast"), hits.sortedWith(QUALITY_ORDER).map { it.user })
+    }
+
     @Test fun coverThatArrivesAfterTheTrackIsStillEmbedded() {
         val path = "@@f\\Band\\Record\\01 Band - Tune.flac"
         val s = sharer(mapOf(path to flac("t.flac", 4)))

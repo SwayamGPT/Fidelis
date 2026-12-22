@@ -83,7 +83,7 @@ fun SearchPage(app: DesktopApp, acq: AcquireState) {
             else -> "${s.responses} users answered with ${s.files} files, but none as a lossless album. Turn off “Lossless only” to see them."
         })
         Row(Modifier.fillMaxSize()) {
-            LazyColumn(Modifier.weight(1f).fillMaxSize(), contentPadding = PaddingValues(28.dp, 0.dp, 12.dp, 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            LazyColumn(Modifier.weight(1f).fillMaxSize(), state = pinnedToTop(shown.firstOrNull()?.key), contentPadding = PaddingValues(28.dp, 0.dp, 12.dp, 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 items(shown, key = { it.key }) { hit -> HitCard(app, hit, hit.key == selected?.key) { selected = hit } }
             }
             selected?.takeIf { sel -> shown.any { it.key == sel.key } }?.let { HitDetail(app, it, Modifier.weight(1f).fillMaxSize()) }
@@ -263,4 +263,23 @@ private fun DownloadRow(app: DesktopApp, d: DownloadDto, onCancel: () -> Unit, o
             }
         }
     }
+}
+
+
+/**
+ * Search results arrive over ~45 s and are kept best-first; a better result lands above the
+ * others. Until the user scrolls, the list stays at the top so the best result is always seen.
+ */
+@androidx.compose.runtime.Composable
+private fun pinnedToTop(topKey: Any?): androidx.compose.foundation.lazy.LazyListState {
+    val state = androidx.compose.foundation.lazy.rememberLazyListState()
+    var userScrolled by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(state) {
+        androidx.compose.runtime.snapshotFlow { state.isScrollInProgress }.collect { if (it) userScrolled = true }
+    }
+    androidx.compose.runtime.LaunchedEffect(topKey) {
+        if (!userScrolled || state.firstVisibleItemIndex <= 1) state.scrollToItem(0)
+        if (state.firstVisibleItemIndex == 0) userScrolled = false
+    }
+    return state
 }

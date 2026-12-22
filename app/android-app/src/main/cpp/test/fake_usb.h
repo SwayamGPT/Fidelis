@@ -5,6 +5,7 @@
 #ifndef FAKE_USB_H
 #define FAKE_USB_H
 #include <pthread.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stddef.h>
 #include "usb_ops.h"
@@ -18,7 +19,9 @@ typedef struct {
     int data_ep, fb_ep;
     int pace_us_per_packet;     /* 0 = complete immediately */
     long long next_due_ns;
-    /* recording: only non-silent frames are kept (silence before play() can be endless) */
+    /* recording: only non-silent frames are kept (silence before play() can be endless);
+     * record_all keeps every byte (DoP silence is not zero), bounded by cap_size */
+    int record_all;
     uint8_t *cap; size_t cap_len, cap_size;
     long long packets, frames; int frame_bytes, max_packet;
     int oversize;               /* packets larger than max_packet */
@@ -34,6 +37,9 @@ typedef struct {
     /* injections (data completion numbers, 1-based) */
     int stall_at[4]; int stalls;
     int disconnect_at; int gone;
+    int packet_error_every;     /* every Nth data packet fails (isolated loss), 0 = never */
+    _Atomic int fail_all;       /* every data URB completes with an error (nothing gets through) */
+    long long packet_counter;
 } fake_usb;
 
 void fake_init(fake_usb *f, int data_ep, int fb_ep, int frame_bytes, int max_packet);

@@ -187,7 +187,11 @@ object AcquireController {
 
     private fun start(hit: AlbumHit, tracks: List<FileInfo>?) {
         val a = acquirer ?: return
-        a.downloadAlbum(hit, tracks) { n -> _ui.update { it.copy(message = "Queued $n ${if (n == 1) "track" else "tracks"} from ${hit.album}") }; refreshDownloads() }
+        a.downloadAlbumGuarded(hit, tracks) { n, skipped ->
+            val skip = skipped.entries.joinToString("; ") { (why, k) -> "$k $why" }
+            _ui.update { it.copy(message = (if (n == 0 && skipped.isNotEmpty()) "Nothing new to download" else "Queued $n ${if (n == 1) "track" else "tracks"} from ${hit.album}") + (if (skip.isNotEmpty()) " · skipped: $skip" else "")) }
+            refreshDownloads()
+        }
         AcquisitionService.ensureRunning(app)
     }
 

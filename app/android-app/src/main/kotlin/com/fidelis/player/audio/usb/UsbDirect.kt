@@ -179,7 +179,7 @@ class UsbDirect(private val ctx: Context) {
                 val kind = when (cap.feedbackKind) { com.fidelis.audio.api.FeedbackKind.EXPLICIT -> 1; com.fidelis.audio.api.FeedbackKind.IMPLICIT -> 2; else -> 0 }
                 val hs = UsbNative.speed(c.fileDescriptor) >= 3
                 val h = UsbNative.streamCreate(c.fileDescriptor, cap.endpointAddress, cap.endpointMaxBytes, cap.endpointInterval, hs, cap.frameBytes, rate, 200,
-                    kind, cap.feedbackEndpoint ?: 0, cap.feedbackMaxBytes ?: 0, cap.feedbackInterval ?: 1, cap.feedbackFrameBytes ?: 0, false)
+                    kind, cap.feedbackEndpoint ?: 0, cap.feedbackMaxBytes ?: 0, cap.feedbackInterval ?: 1, cap.feedbackFrameBytes ?: 0, false, false, cap.channels)
                 if (UsbNative.isError(h)) st += ProbeStage("stream engine", false, "streamCreate failed", errno = (-h).toInt(), micros = us(t))
                 else {
                     val silence = ByteArray(cap.frameBytes * rate / 10)

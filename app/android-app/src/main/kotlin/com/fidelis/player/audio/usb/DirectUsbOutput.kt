@@ -128,11 +128,26 @@ class DirectUsbOutput(
         val c = UsbFormatChooser.choose(caps, source.sampleRate, source.sourceBits, source.channels)
         val cap = c.capability ?: return null to (c.explanation.lastOrNull() ?: "no matching setting")
         val enc = cap.encoding ?: return null to "unsupported subslot"
-        // DoP must arrive bit-exactly: never with software volume (it would become loud noise), never duplicated.
-        if (source.dop && (c.duplicateMono || !hasHardwareVolume(dev))) return null to "DoP needs a DAC with its own volume control"
+        // DoP must arrive bit-exactly: never with software volume (it would become loud noise), never duplicated,
+        // and only to a DAC the user (or a certified profile) says decodes DoP: descriptors never announce it.
+        if (source.dop) {
+            val fp = fingerprint(dev)
+            val profileDop = DacProfile.match(DacProfile.BUILT_IN, dev.vendorId, dev.productId, rawOf(dev) ?: ByteArray(0))?.dop == true
+            if (fp == null || !(prefs.dopEnabled(fp) || profileDop)) return null to "DoP is not enabled for this DAC (Sound → \"This DAC decodes DoP\")"
+            if (c.duplicateMono || !hasHardwareVolume(dev)) return null to "DoP needs a DAC with its own volume control"
+        }
         // The engine packs the source's channels; a duplicated mono stream is widened here.
         return Target(cap, c, FormatSpec(source.sampleRate, enc, source.channels, source.sourceBits, source.dop), dev) to c.explanation.last()
     }
+
+    private fun rawOf(dev: UsbDevice): ByteArray? {
+        session?.takeIf { it.device.deviceName == dev.deviceName }?.let { return it.raw }
+        val c = um.openDevice(dev) ?: return null
+        return try { c.rawDescriptors } finally { c.close() }
+    }
+
+    /** The current DAC's descriptor fingerprint (for per-DAC settings), or null. */
+    fun currentFingerprint(): String? = audioDevice()?.let { fingerprint(it) }
 
     private fun hasHardwareVolume(dev: UsbDevice): Boolean {
         session?.takeIf { it.device.deviceName == dev.deviceName }?.let { return !it.softwareVolume }
@@ -184,7 +199,7 @@ class DirectUsbOutput(
 
     private fun configure(s: DirectUsbSession, t: Target): Boolean {
         if (s.capability == t.cap && s.rate == t.format.sampleRate && s.handle != 0L) return true
-        val err = s.configure(t.cap, t.format.sampleRate, prefs.bufferMs)
+        val err = s.configure(t.cap, t.format.sampleRate, prefs.bufferMs, t.format.dop)
         dupBytes = if (t.choice.duplicateMono) t.cap.subslotBytes else 0
         soft = if (s.softwareVolume && !t.format.dop) t.cap.encoding?.let { SoftwareVolume(t.format.sourceBits.coerceAtLeast(8), it) }?.also { it.gainDb = s.currentDb } else null
         setup = DirectUsbSetup(t.device.productName ?: "USB DAC", t.cap, t.choice, t.format.sampleRate, s.rateReadback,
@@ -200,12 +215,16 @@ class DirectUsbOutput(
         val t = target ?: return false
         val s = session ?: run {
             transitionAt = SystemClock.elapsedRealtime()
-            DirectUsbSession.acquire(um, t.device, prefs).fold({ it }, { fallBack(it.message ?: "could not take the DAC"); return false })
+            DirectUsbSession.acquire(um, t.device, prefs, remembered[t.device.deviceName]).fold({ it }, { fallBack(it.message ?: "could not take the DAC"); return false })
         }.also { session = it; onChange() }
         return configure(s, t)
     }
 
-    /** Direct USB failed: hand the DAC back and continue through Android's mixer, keeping the position. */
+    /**
+     * Direct USB failed: hand the DAC back and continue through Android's mixer, keeping the
+     * position, but only once Android has the DAC again. Otherwise playback pauses: it never
+     * moves to the phone speaker.
+     */
     private fun fallBack(why: String) {
         Log.w(TAG, "Direct USB: $why")
         lastFailure = why
@@ -214,6 +233,10 @@ class DirectUsbOutput(
         base += carriedFrames()
         releaseSession(waitForAndroid = true)
         direct = false
+        if (android.findUsbOutput() == null) {
+            onFellBack()
+            throw com.fidelis.playback.OutputUnavailableException("Direct USB failed ($why) and Android has not got the DAC back: paused instead of playing on the phone speaker")
+        }
         activePlan?.let { android.plan(it.source) }
         activePlan?.trackFormat?.let { android.open(it); android.play() }
         onFellBack()
@@ -252,7 +275,7 @@ class DirectUsbOutput(
             base += carriedFrames()
             releaseSession(waitForAndroid = false, deviceGone = true)
             gone = false
-            throw IllegalStateException("The USB DAC was disconnected")
+            throw com.fidelis.playback.OutputUnavailableException("The USB DAC was disconnected: paused")
         }
         val s = session
         if (s != null && restarts == 0 && um.hasPermission(dev!!)) {
@@ -330,7 +353,10 @@ class DirectUsbOutput(
     }
 
     /** The DAC was unplugged (any thread): acted on by the engine thread. */
-    fun deviceDetached() { fingerprints.clear(); failed.clear(); if (holding) gone = true }
+    fun deviceDetached() { fingerprints.clear(); failed.clear(); remembered.clear(); if (holding) gone = true }
+
+    /** The user's DAC level per attached device (forgotten on detach); the DAC is only lowered towards it. */
+    private val remembered = java.util.concurrent.ConcurrentHashMap<String, Double>()
 
     /**
      * Called periodically (any thread). Flags a held DAC whose USB permission was revoked, that
@@ -422,7 +448,7 @@ class DirectUsbOutput(
         val s = session ?: return null
         val v = s.setVolume(db) ?: return null
         soft?.gainDb = s.currentDb
-        prefs.setLastDb(s.fingerprint, v.toFloat())
+        remembered[s.device.deviceName] = v
         onChange()
         return v
     }
@@ -436,6 +462,24 @@ class DirectUsbOutput(
         val st = stats()
         val rate = s.rate.takeIf { it > 0 }
         val live = buildList {
+            // USB Audio Diagnostics, in a fixed order.
+            val cap0 = s.capability
+            add("Connection: ${s.desc.uacVersion?.let { "USB Audio Class $it" } ?: "?"}, ${if (s.highSpeed) "high" else "full"} speed")
+            add("Transport: isochronous, playback" + (cap0?.let { ", ${it.syncType.name.lowercase()} endpoint 0x%02x".format(it.endpointAddress) } ?: ""))
+            if (cap0 != null) add("Format: ${s.rate} Hz, ${cap0.bitResolution}-bit in ${cap0.subslotBytes * 8}, ${cap0.channels} ch" + if (s.dop) " (DoP)" else "")
+            val stx = stats()
+            if (stx != null) {
+                add("Feedback: ${if (stx.feedbackKind == 0) "not needed (synchronous/adaptive)" else stx.feedbackName}")
+                add("Packet losses: ${stx.lostPackets} · Underruns: ${stx.underruns} · Recoveries: ${stx.recoveries}")
+                val drift = stx.driftPpm(s.rate); val wander = stx.wanderPpm(s.rate)
+                add("Clock stability: " + when {
+                    stx.feedbackKind == 0 -> "follows the USB clock (no drift by construction)"
+                    drift == null -> "no feedback yet"
+                    else -> "%+.1f ppm vs nominal, %.1f ppm wander%s".format(Locale.ROOT, drift, wander ?: 0.0, if (stx.feedbackLost) ", FEEDBACK LOST" else if ((wander ?: 0.0) < 50) ", stable" else ", unstable")
+                })
+                if (s.dop) add("DoP markers corrected: ${stx.dopMarkerFixes} (marker byte only)")
+            }
+            add("Hardware volume: " + if (s.softwareVolume) "not available (${s.softwareVolumeReason}); software volume" else "verified (%.1f dB, read back)".format(Locale.ROOT, s.currentDb))
             add("Setting: " + (s.capability?.let { "${it.label} at ${s.rate} Hz, DAC reads back ${s.rateReadback ?: "nothing"} Hz" } ?: "not configured"))
             add(if (s.softwareVolume) "Volume: software %.0f dB (%s)".format(Locale.ROOT, s.currentDb, s.softwareVolumeReason) else "Volume: DAC hardware %.1f dB (read back)".format(Locale.ROOT, s.currentDb))
             add("Buffer setting: ${prefs.bufferMs} ms; ${lastNote ?: ""}".trimEnd(' ', ';'))

@@ -79,6 +79,10 @@ data class AlbumHit(
     }
 }
 
+val QUALITY_ORDER: Comparator<AlbumHit> = compareByDescending<AlbumHit> { it.lossless }
+    .thenByDescending { it.bitDepth ?: 0 }.thenByDescending { it.sampleRate ?: 0 }.thenByDescending { it.score }
+    .thenBy { it.key }
+
 /** A running search, as album cards ordered best first. [onChange] fires as results arrive. */
 class LiveSearch internal constructor(private val handle: SearchHandle, val blocked: String? = null) : Closeable {
     /** How many users answered, and with how many files (all formats, before grouping). */
@@ -89,7 +93,8 @@ class LiveSearch internal constructor(private val handle: SearchHandle, val bloc
     val query get() = handle.query
     val startedAt get() = handle.startedAt
     init { handle.onResult { r -> hits.addAll(AlbumHit.from(r)); val snap = albums; listeners.forEach { runCatching { it(snap) } } } }
-    val albums: List<AlbumHit> get() = hits.sortedWith(compareByDescending<AlbumHit> { it.lossless }.thenByDescending { it.score })
+    /** Best first: lossless, then bit depth, then sample rate, then the source's score (speed, slot, queue). */
+    val albums: List<AlbumHit> get() = hits.sortedWith(QUALITY_ORDER)
     fun onChange(l: (List<AlbumHit>) -> Unit) { listeners += l; l(albums) }
     override fun close() = handle.close()
 }
@@ -141,7 +146,15 @@ class Acquirer(
      * it is first in the sharer's queue, but nothing waits for it: each track's metadata step
      * waits a few minutes for it, then falls back to the Cover Art Archive.
      */
-    fun downloadAlbum(hit: AlbumHit, tracks: List<FileInfo>? = null, onQueued: (Int) -> Unit = {}) = bg.execute {
+    fun downloadAlbum(hit: AlbumHit, tracks: List<FileInfo>? = null, onQueued: (Int) -> Unit = {}) =
+        downloadAlbumGuarded(hit, tracks, allowDuplicates = false) { n, _ -> onQueued(n) }
+
+    /**
+     * Like [downloadAlbum], but reports what the duplicate guard skipped ("3 already in your
+     * library"). [allowDuplicates] downloads them anyway.
+     */
+    fun downloadAlbumGuarded(hit: AlbumHit, tracks: List<FileInfo>? = null, allowDuplicates: Boolean = false,
+                             onQueued: (Int, Map<String, Int>) -> Unit = { _, _ -> }) = bg.execute {
         var files = tracks ?: hit.tracks
         var cover = hit.cover
         runCatching { client.folderContents(hit.user, hit.folder, timeoutMs = 20_000) }.getOrNull()?.let { listing ->
@@ -157,11 +170,14 @@ class Acquirer(
             if (dest.isFile && dest.length() == img.size) null to dest else client.download(hit.user, img.path, img.size, dest) to dest
         }
         val ready = coverDownload?.takeIf { it.first == null }?.second
-        val ids = flacs.map { f ->
-            engine.requestFile(FilePick(hit.user, f.path, f.size, f.bitDepth, f.sampleRate, f.durationSec,
-                artist = hit.artist, album = hit.album, cover = ready, coverPending = coverDownload != null && ready == null), deviceId).id
+        val skipped = linkedMapOf<String, Int>()
+        val ids = flacs.mapNotNull { f ->
+            val pick = FilePick(hit.user, f.path, f.size, f.bitDepth, f.sampleRate, f.durationSec,
+                artist = hit.artist, album = hit.album, cover = ready, coverPending = coverDownload != null && ready == null)
+            if (allowDuplicates) engine.requestFile(pick, deviceId).id
+            else engine.requestFileIfNew(pick, deviceId).let { (d, why) -> if (why != null) skipped.merge(why, 1, Int::plus); d?.id }
         }
-        onQueued(flacs.size)
+        onQueued(ids.size, skipped)
         val d = coverDownload?.first ?: return@execute
         // Attach the cover when it lands; give up after 30 min (the import has fallen back by then).
         val end = System.currentTimeMillis() + 30 * 60_000
