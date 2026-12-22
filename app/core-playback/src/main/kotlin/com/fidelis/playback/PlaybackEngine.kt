@@ -7,6 +7,8 @@ import com.fidelis.codec.flac.Decoders
 import com.fidelis.codec.flac.TrackDecoder
 import com.fidelis.codec.flac.Md5Status
 import java.util.concurrent.LinkedBlockingQueue
+import com.fidelis.audio.api.pipeline.EvidenceState as E
+import com.fidelis.audio.api.pipeline.VerificationScope as S
 import java.util.concurrent.TimeUnit
 
 /** A playable local file. [open] is called on the engine thread. */
@@ -62,9 +64,27 @@ class PlaybackEngine(
         data object Reopen : Cmd
         data object Reconfigure : Cmd
         data object Quit : Cmd
+        class Report(val result: java.util.concurrent.CompletableFuture<com.fidelis.audio.api.pipeline.PlaybackReport?>) : Cmd
     }
 
     private val cmds = LinkedBlockingQueue<Cmd>()
+
+    // ---- verification (observes the pipeline, never changes it) ----------------------------
+    private val tap = com.fidelis.playback.pipeline.PipelineTap()
+    /** The formatter's output layout while the formatter alone renders (lossless path), else null. */
+    private var tapLayout: com.fidelis.audio.api.pipeline.PcmLayout? = null
+    private class TrackMeta(
+        val title: String,
+        val caps: com.fidelis.codec.flac.DecoderCapabilities,
+        val info: com.fidelis.codec.flac.StreamInfo,
+        val label: String,
+        val plan: OutputPlan,
+        val negotiated: com.fidelis.audio.api.pipeline.Negotiated,
+        val decoderTransforms: List<com.fidelis.audio.api.pipeline.Transformation>,
+        val dsp: String?,
+    ) { var md5: Md5Status? = null }
+    private val meta = HashMap<Int, TrackMeta>()
+    private fun sinkFlush() { sink.flush(); tap.reset() }
     private val thread = Thread(::loop, "fidelis-playback").apply { isDaemon = true; priority = Thread.MAX_PRIORITY }
 
     // Engine-thread state.
@@ -132,6 +152,63 @@ class PlaybackEngine(
     fun dspReport(): com.fidelis.dsp.DspReport? = (renderer as? DspRenderer)?.report()
     override fun close() { cmds.put(Cmd.Quit); thread.join(3000) }
 
+    /**
+     * The playback report for the segment playing now (built on the engine thread, so every
+     * counter is consistent), or null when nothing is open or the engine did not answer.
+     */
+    fun report(timeoutMs: Long = 2000): com.fidelis.audio.api.pipeline.PlaybackReport? {
+        val f = java.util.concurrent.CompletableFuture<com.fidelis.audio.api.pipeline.PlaybackReport?>()
+        cmds.put(Cmd.Report(f))
+        return runCatching { f.get(timeoutMs, TimeUnit.MILLISECONDS) }.getOrNull()
+    }
+
+    private fun buildReport(): com.fidelis.audio.api.pipeline.PlaybackReport? {
+        val idx = audibleIndex.takeIf { it in meta } ?: decIndex
+        val m = meta[idx] ?: return null
+        val tt = sink as? com.fidelis.playback.pipeline.TransportTap
+        val grant = tt?.grant()
+        val checks = mutableListOf<com.fidelis.audio.api.pipeline.Check>()
+        fun check(s: com.fidelis.audio.api.pipeline.VerificationScope, e: com.fidelis.audio.api.pipeline.EvidenceState, d: String) { checks += com.fidelis.audio.api.pipeline.Check(s, e, d) }
+        val isFlac = m.caps.integrity == com.fidelis.codec.flac.IntegrityCapability.MD5_AND_FRAME_CRC
+        when {
+            !isFlac -> check(S.FILE_INTEGRITY, E.UNKNOWN, "${m.caps.codec} has no checksum: ${m.caps.integrity.label}")
+            m.md5 == Md5Status.VERIFIED -> check(S.FILE_INTEGRITY, E.VERIFIED, "MD5 of the decoded audio matches the file")
+            m.md5 == Md5Status.MISMATCH -> check(S.FILE_INTEGRITY, E.FAILED, "MD5 of the decoded audio does not match the file")
+            m.md5 == Md5Status.NOT_PRESENT -> check(S.FILE_INTEGRITY, E.UNKNOWN, "the file carries no MD5; every frame CRC passed")
+            else -> check(S.FILE_INTEGRITY, E.ASSUMED, "every frame CRC so far passed; the MD5 is compared after a complete, unseeked decode")
+        }
+        if (isFlac) check(S.DECODED_PCM, E.VERIFIED, "every decoded frame passed its CRC; decoder ${m.caps.decoder} ${m.caps.version} is deterministic")
+        else check(S.DECODED_PCM, E.UNKNOWN, "no checksum to compare the decode with (${m.caps.sampleFormat})")
+        when {
+            tap.decodedSamples == 0L && tap.measured -> check(S.BACKEND_INPUT, E.UNKNOWN, "nothing rendered in this segment yet")
+            !tap.measured -> check(S.BACKEND_INPUT, E.UNKNOWN, "processed segment: sample equivalence does not apply")
+            tap.equivalent() -> check(S.BACKEND_INPUT, E.VERIFIED, "%d decoded samples equal the samples recovered from the bytes handed to the output (CRC32C %08x, layout %s)".format(
+                tap.decodedSamples, tap.decodedCrc(), m.negotiated.targetLayout.label))
+            else -> check(S.BACKEND_INPUT, E.FAILED, "decoded and delivered samples differ (CRC32C %08x vs %08x, %d vs %d samples)".format(
+                tap.decodedCrc(), tap.formattedCrc(), tap.decodedSamples, tap.formattedSamples))
+        }
+        val handed = tap.handedDigest()
+        val sub = tt?.submitted()
+        when {
+            tt == null -> check(S.HOST_SUBMISSION, E.UNKNOWN, "this output does not report what it submits")
+            sub == null -> check(S.HOST_SUBMISSION, E.UNKNOWN, "this output changes the samples before submitting them (see processing)")
+            sub == handed -> check(S.HOST_SUBMISSION, E.VERIFIED, "the %d bytes submitted equal the bytes handed over (CRC32C %08x)".format(sub.bytes, sub.crc))
+            else -> check(S.HOST_SUBMISSION, E.FAILED, "submitted %d bytes (CRC32C %08x), handed %d bytes (CRC32C %08x)".format(sub.bytes, sub.crc, handed.bytes, handed.crc))
+        }
+        val tc = tt?.transportChecks().orEmpty()
+        checks += tc
+        if (tc.none { it.scope == S.TRANSFER_COMPLETION }) check(S.TRANSFER_COMPLETION, E.UNKNOWN, "this output does not report transfer completion")
+        check(S.DAC_RECEPTION, E.UNKNOWN, "not verifiable in software without the DAC's acknowledgement or a measurement")
+        val processing = m.decoderTransforms + m.negotiated.transformations.filter { !it.lossless || it is com.fidelis.audio.api.pipeline.Transformation.Repack } +
+            listOfNotNull(m.dsp?.let { com.fidelis.audio.api.pipeline.Transformation.Other(it, lossless = false) }).filter { m.negotiated.transformations.none { t -> t is com.fidelis.audio.api.pipeline.Transformation.Other } } +
+            tt?.transformations().orEmpty()
+        val src = com.fidelis.audio.api.pipeline.SourceReport(m.caps.codec, m.info.sampleRate, m.info.bitsPerSample, m.info.channels,
+            "${m.caps.decoder} ${m.caps.version}", m.caps.deterministic, m.caps.crossPlatformDeterministic, m.caps.integrity.label, m.caps.seek.name.lowercase().replace('_', '-'), m.label)
+        val transport = linkedMapOf("handed" to "${handed.bytes} B") + tt?.transportStats().orEmpty()
+        return com.fidelis.audio.api.pipeline.PlaybackReport(m.title, src, processing, m.plan.mode.label, grant, m.negotiated.targetLayout, transport, checks,
+            com.fidelis.audio.api.pipeline.PlaybackReport.assess(processing, checks, grant?.backend))
+    }
+
     // ---- engine thread ---------------------------------------------------------------------
     private fun loop() {
         try {
@@ -167,7 +244,8 @@ class PlaybackEngine(
                 if (currentPositionMs() > 3000 || audibleIndex <= 0) seek(0) else startTrack(audibleIndex - 1, true)
             }
             is Cmd.Repeat -> repeat = c.mode
-            Cmd.Stop -> { generation++; sink.pause(); sink.flush(); closeDecoder(); boundaries.clear(); pendingNext = null; draining = false; eosSignalled = false; setState(PlayState.IDLE) }
+            is Cmd.Report -> c.result.complete(runCatching { buildReport() }.getOrNull())
+            Cmd.Stop -> { generation++; sink.pause(); sinkFlush(); closeDecoder(); boundaries.clear(); pendingNext = null; draining = false; eosSignalled = false; setState(PlayState.IDLE) }
             Cmd.Reopen -> {
                 val idx = audibleIndex.takeIf { it in queue.indices } ?: decIndex
                 if (idx in queue.indices) {
@@ -207,7 +285,7 @@ class PlaybackEngine(
     /** Hard start: flush everything, open [index] from the beginning. */
     private fun startTrack(index: Int, play: Boolean) {
         generation++
-        sink.pause(); sink.flush()
+        sink.pause(); sinkFlush()
         boundaries.clear(); writtenFrames = 0; outLen = 0; outOff = 0; draining = false; pendingNext = null; eosSignalled = false
         if (!openDecoder(index, 0)) return
         audibleIndex = -1
@@ -220,7 +298,7 @@ class PlaybackEngine(
         if (index !in queue.indices) return
         generation++
         val wasPlaying = state == PlayState.PLAYING
-        sink.pause(); sink.flush()
+        sink.pause(); sinkFlush()
         boundaries.clear(); writtenFrames = 0; outLen = 0; outOff = 0; draining = false; pendingNext = null; eosSignalled = false
         // The audible track may differ from the decoding one (gapless lookahead): reopen if so.
         if (d == null || decIndex != index) { if (!openDecoder(index, 0)) return }
@@ -248,6 +326,7 @@ class PlaybackEngine(
                 else "FLAC ${dec.info.bitsPerSample}-bit / ${"%.1f".format(java.util.Locale.ROOT, dec.info.sampleRate / 1000.0).removeSuffix(".0")} kHz"
             if (p.trackFormat != sinkFormat) {
                 sink.open(p.trackFormat)
+                tap.reset()
                 sinkFormat = p.trackFormat
                 if (state == PlayState.PLAYING) sink.play()
                 writtenFrames = 0
@@ -262,6 +341,15 @@ class PlaybackEngine(
             }
             // The decoder's own processing (DSD conversion or DoP) comes first in the signal path.
             dspDescription = listOfNotNull(dec.description, renderer!!.description).joinToString(" · ").ifEmpty { null }
+            val neg = com.fidelis.audio.api.pipeline.FormatNegotiator.negotiate(dec.info.bitsPerSample, dec.info.channels, dec.info.sampleRate, p)
+            tapLayout = if (renderer is PackingRenderer && neg.formatterOnly) neg.targetLayout else null
+            val decT = (dec as? com.fidelis.codec.dsd.DsdDecoder)?.let { d ->
+                listOf(if (d.mode == com.fidelis.codec.dsd.DsdDecoder.Mode.Dop) com.fidelis.audio.api.pipeline.Transformation.DopEncapsulation(d.description)
+                    else com.fidelis.audio.api.pipeline.Transformation.DsdToPcm(d.description))
+            }.orEmpty()
+            meta[index] = TrackMeta(item.title, dec.capabilities, dec.info, sourceLabels[item.id] ?: dec.capabilities.codec, p, neg, decT,
+                (renderer as? DspRenderer)?.description)
+            if (meta.size > 64) meta.keys.filter { it != index && it != audibleIndex }.take(meta.size - 64).forEach { meta.remove(it) }
             skipFrames = 0
             boundaries.addLast(Boundary(if (boundaries.isEmpty()) 0 else sinkFrameAtStart, index, 0, dec.info.sampleRate, dec.info.totalSamples, p))
             true
@@ -279,6 +367,7 @@ class PlaybackEngine(
     private fun pump() {
         if (outOff < outLen) {
             val n = sink.write(out, outOff, outLen - outOff)
+            tap.onHanded(out, outOff, n)
             outOff += n
             writtenFrames += n / renderer!!.bytesPerFrame
             if (n == 0) Thread.sleep(2)
@@ -307,6 +396,7 @@ class PlaybackEngine(
         if (count == 0) return
         val r = renderer!!
         val n = r.render(f, from, count)
+        tap.onRendered(f, from, count, r.buffer(), n, tapLayout)
         if (out.size < n) out = ByteArray(n)
         System.arraycopy(r.buffer(), 0, out, 0, n)
         outLen = n; outOff = 0
@@ -314,7 +404,7 @@ class PlaybackEngine(
 
     private fun finishTrack(dec: TrackDecoder, error: Boolean) {
         val idx = decIndex
-        if (!error) listener.onTrackDecoded(idx, queue[idx], dec.md5Status)
+        if (!error) { listener.onTrackDecoded(idx, queue[idx], dec.md5Status); meta[idx]?.md5 = dec.md5Status }
         closeDecoder()
         val n = nextIndex(userInitiated = false)
         if (n == null) { draining = true; return }

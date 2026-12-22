@@ -22,7 +22,12 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /** "Plays" at [speed]x real time into a recording; holds at most [capacityFrames] unplayed. */
-class FakeSink(private val speed: Double = 50.0, private val capacityFrames: Int = 8192) : PcmSink {
+open class FakeSink(private val speed: Double = 50.0, private val capacityFrames: Int = 8192) : PcmSink, com.fidelis.playback.pipeline.TransportTap {
+    protected val digest = com.fidelis.playback.pipeline.SubmittedDigest()
+    override fun grant() = fmt?.let { com.fidelis.audio.api.pipeline.OutputGrant(com.fidelis.audio.api.pipeline.OutputBackend.TEST, "fake", sampleRate = it.sampleRate, layout = com.fidelis.audio.api.pipeline.PcmLayout.of(it)) }
+    override fun submitted() = digest.digest()
+    /** What the sink passes on; a test can override to simulate a transport that alters bytes. */
+    protected open fun pass(data: ByteArray, off: Int, n: Int) = digest.update(data, off, n)
     val opens = Collections.synchronizedList(mutableListOf<FormatSpec>())
     /** One recording per open(). */
     val played = Collections.synchronizedList(mutableListOf<ByteArrayOutputStream>())
@@ -50,7 +55,7 @@ class FakeSink(private val speed: Double = 50.0, private val capacityFrames: Int
 
     @Synchronized override fun open(format: FormatSpec) {
         fmt = format; bpf = format.channels * format.encoding.containerBits / 8
-        buf.clear(); playedFrames = 0; playing = false; opens += format; played += ByteArrayOutputStream()
+        buf.clear(); playedFrames = 0; playing = false; opens += format; played += ByteArrayOutputStream(); digest.reset()
     }
     override fun write(data: ByteArray, off: Int, len: Int): Int {
         advance()
@@ -58,12 +63,13 @@ class FakeSink(private val speed: Double = 50.0, private val capacityFrames: Int
             val room = (capacityFrames - buf.size / bpf) * bpf
             val n = minOf(room, len) / bpf * bpf
             for (i in off until off + n) buf.addLast(data[i])
+            pass(data, off, n)
             return n
         }
     }
     @Synchronized override fun play() { advance(); playing = true }
     @Synchronized override fun pause() { advance(); playing = false }
-    @Synchronized override fun flush() { buf.clear(); playedFrames = 0 }
+    @Synchronized override fun flush() { buf.clear(); playedFrames = 0; digest.reset() }
     override fun playedFrames(): Long { advance(); return synchronized(this) { playedFrames } }
     override fun pendingFrames(): Long { advance(); return synchronized(this) { (buf.size / bpf).toLong() } }
     override fun close() {}

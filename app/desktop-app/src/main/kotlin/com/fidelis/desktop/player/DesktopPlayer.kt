@@ -88,6 +88,9 @@ class DesktopPlayer(
 
     private val playback = PlaybackEngine(sink, negotiator, listener, dsp = DspRenderer.factory { dspSettings() })
 
+    /** The playback report of the segment playing now (text or JSON), or null. */
+    fun playbackReport(json: Boolean): String? = playback.report()?.let { if (json) it.toJson() else it.toText() }
+
     init { _ui.update { it.copy(dsp = dspSettings()) } }
 
     /** Saves DSP settings for the current device and re-plans the stream at the same position. */

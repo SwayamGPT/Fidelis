@@ -115,6 +115,27 @@ speed, synchronous endpoint, 16/24/32-bit at 44.1–384 kHz (no 88.2/176.4).
 code is in `android-app/src/main/cpp`, and its host tests run with
 `cmake -S android-app/src/main/cpp/test -B build/usb && cmake --build build/usb && ctest --test-dir build/usb`.
 
+## Playback report and verification (Core Pipeline v1)
+
+Every playback segment produces a report (Sound → *Copy playback report*, text or JSON, on the
+phone and on Windows): the source and what its decoder guarantees, every transformation, what
+the output actually granted, the transport counters, and checks at separate scopes:
+
+1. file integrity (FLAC MD5 after a complete decode; DSD has no checksum),
+2. decoded PCM (frame CRCs; deterministic decoder),
+3. PCM entering the output backend: the decoded samples equal the samples recovered by
+   reversing the formatter's packing (CRC32C over sample values), so lossless repacking such as
+   24-in-32 passes and any real change fails,
+4a. bytes the output submitted equal the bytes handed to it (CRC32C),
+4b. transfer completion (direct USB: every URB and isochronous packet completed),
+4c. DAC reception: never verifiable in software, always stated.
+
+One rule turns checks into the claim: bit-perfect needs no lossy transformation and a verified
+scope 3; the scope reached is stated ("verified to USB transfer completion" for direct USB;
+"exclusive · unverified beyond the backend" for WASAPI exclusive; the Android mixer is always
+"processed"). Evidence states are Verified / Supported / Assumed / Unsupported / Unknown / Failed.
+Golden SHA-256 fixtures pin the decoder output in CI.
+
 ## DSP / AutoEQ (Phase 8)
 - **Where:** the **Sound** tab on Windows, **Sound** on Android. Settings belong to the output device: a USB DAC by product name on Android, the WASAPI endpoint on Windows. Any device without settings plays bit-perfect.
 - **Presets:** import AutoEQ's `ParametricEQ.txt` (Equalizer APO syntax). Lines the parser does not understand are reported, not skipped silently. Each filter can be switched off, and the preamp can be adjusted. The pane warns when the filters' largest boost exceeds the preamp's cut.

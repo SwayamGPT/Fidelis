@@ -17,6 +17,13 @@ import kotlin.math.roundToInt
  * The default is PCM at 88.2 kHz.
  */
 class DsdDecoder(private val src: ByteSource) : TrackDecoder {
+    override val capabilities get() = com.fidelis.codec.flac.DecoderCapabilities(
+        codec = dsd.kind, decoder = "Fidelis DSD (${if (mode == Mode.Dop) "DoP" else "DSD→PCM two-stage FIR"})", version = "1.0",
+        seek = com.fidelis.codec.flac.SeekCapability.SAMPLE_EXACT, integrity = com.fidelis.codec.flac.IntegrityCapability.CONTAINER_ONLY,
+        // DoP is a pure repacking; the PCM conversion uses seeded dither, identical on every run.
+        deterministic = true,
+        sampleFormat = if (mode == Mode.Dop) "DoP words (24-bit: marker + 16 DSD bits)" else "signed 24-bit PCM (converted)",
+    )
     sealed interface Mode {
         data object Dop : Mode
         data class Pcm(val rate: Int) : Mode
@@ -44,7 +51,7 @@ class DsdDecoder(private val src: ByteSource) : TrackDecoder {
     private var pos = 0L          // bytes per channel
     private var sample = 0L       // output samples
     private var dopPhaseA = true
-    private var seed = 0x2545F4914F6CDD1DL
+    private var seed = SEED
 
     init { configure(Mode.Pcm(pcmRates.firstOrNull { it == 88200 } ?: pcmRates.last())) }
 
@@ -56,7 +63,7 @@ class DsdDecoder(private val src: ByteSource) : TrackDecoder {
         info = StreamInfo(block, block, 0, 0, rate, dsd.channels, 24, dsd.totalBits / 8 / bytesPerSample, ByteArray(16))
         bytes = Array(dsd.channels) { ByteArray(block * bytesPerSample) }
         conv = if (m is Mode.Pcm) Array(dsd.channels) { Dsd2Pcm(dsd.dsdRate, m.rate) } else emptyArray()
-        pos = 0; sample = 0; dopPhaseA = true
+        pos = 0; sample = 0; dopPhaseA = true; seed = SEED
     }
 
     override val description: String get() = when (val m = mode) {
@@ -107,8 +114,11 @@ class DsdDecoder(private val src: ByteSource) : TrackDecoder {
         val bps = when (m) { Mode.Dop -> 2; is Mode.Pcm -> conv[0].decimation2 }
         conv.forEach { it.reset() }
         pos = start * bps; sample = start; dopPhaseA = true
+        seed = SEED xor (start * 0x9E3779B97F4A7C15uL.toLong()).let { if (it == 0L) SEED else it }
         return start
     }
 
     override fun close() = src.close()
+
+    private companion object { const val SEED = 0x2545F4914F6CDD1DL }
 }

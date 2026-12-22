@@ -29,6 +29,8 @@ import com.fidelis.player.audio.AndroidAudioOutput
 import com.fidelis.playback.OutputNegotiator
 import com.fidelis.playback.PcmSink
 import java.util.Locale
+import com.fidelis.audio.api.pipeline.EvidenceState as E
+import com.fidelis.audio.api.pipeline.VerificationScope as S
 
 /**
  * The output the playback engine sees: Android's output (bit-perfect mixer or shared mixer), or,
@@ -53,7 +55,10 @@ class DirectUsbOutput(
     private val onChange: () -> Unit,
     /** Called (engine thread) after falling back to the mixer: the service reopens playback once Android has the DAC again. */
     private val onFellBack: () -> Unit = {},
-) : PcmSink, OutputNegotiator {
+) : PcmSink, OutputNegotiator, com.fidelis.playback.pipeline.TransportTap {
+    private val digest = com.fidelis.playback.pipeline.SubmittedDigest()
+    /** The stream restarted or fell back in this segment: the byte record no longer covers it. */
+    @Volatile private var digestBroken = false
     /** DACs (by descriptor fingerprint) where direct USB failed: not retried until re-enabled or re-plugged. */
     private val failed = java.util.concurrent.ConcurrentHashMap<String, String>()
     fun clearFailures() { failed.clear(); lastFailure = null }
@@ -85,6 +90,13 @@ class DirectUsbOutput(
     private var scratch2 = ByteArray(0)
 
     val holding get() = session != null
+
+    /** The DAC Direct USB would use but has no permission for yet (null = nothing to ask). */
+    fun needsPermission(): UsbDevice? {
+        if (!prefs.enabled || dspActive() || holding) return null
+        val dev = audioDevice() ?: return null
+        return dev.takeIf { !um.hasPermission(it) }
+    }
     val heldSession get() = session
     fun ownsAudioDeviceEvents() = holding || SystemClock.elapsedRealtime() - transitionAt < 5000
 
@@ -155,6 +167,7 @@ class DirectUsbOutput(
         target = t
         base = 0
         restarts = 0
+        digest.reset(); digestBroken = false
         if (p?.mode == OutputMode.DIRECT_USB && t != null && t.format == format) {
             android.close()
             direct = true
@@ -196,6 +209,7 @@ class DirectUsbOutput(
     private fun fallBack(why: String) {
         Log.w(TAG, "Direct USB: $why")
         lastFailure = why
+        digestBroken = true
         (session?.fingerprint ?: target?.device?.let { fingerprint(it) })?.let { failed[it] = why }
         base += carriedFrames()
         releaseSession(waitForAndroid = true)
@@ -246,6 +260,7 @@ class DirectUsbOutput(
             val carried = carriedFrames()
             val err = s.restart(prefs.bufferMs)
             if (err == null) {
+                digestBroken = true
                 base += carried
                 lastNote = "stream restarted after: $why"
                 h?.let { UsbNative.streamPlay(it) }
@@ -276,6 +291,7 @@ class DirectUsbOutput(
         }
         val n = UsbNative.streamWrite(handle, src, so, sl, 5)
         if (n < 0) { recover("stream stopped (errno ${-n})"); return 0 }
+        digest.update(src, so, n)
         return n / factor
     }
 
@@ -289,6 +305,7 @@ class DirectUsbOutput(
 
     override fun flush() {
         base = 0
+        digest.reset(); digestBroken = false
         if (!direct) return android.flush()
         h?.let { UsbNative.streamFlush(it) }
     }
@@ -329,6 +346,62 @@ class DirectUsbOutput(
             else -> s.stats()?.takeIf { !it.alive }?.let { "stream ${it.stateName} (errno ${it.lastErrno})" }
         }
         if (why != null) unhealthy = why
+    }
+
+    // ---- verification (TransportTap) ----------------------------------------------------------
+    private fun transforming() = dupBytes > 0 || soft?.unity == false
+
+    override fun grant(): com.fidelis.audio.api.pipeline.OutputGrant? {
+        if (!direct) return android.grant()
+        val s = session ?: return null
+        val cap = s.capability ?: return null
+        val d = s.device
+        return com.fidelis.audio.api.pipeline.OutputGrant(
+            backend = com.fidelis.audio.api.pipeline.OutputBackend.DIRECT_USB,
+            device = d.productName ?: "USB DAC",
+            route = "USB (Fidelis driver, ${if (s.highSpeed) "high" else "full"} speed)",
+            sharing = "exclusive: interfaces claimed from Android",
+            sampleRate = s.rateReadback ?: s.rate,
+            layout = com.fidelis.audio.api.pipeline.PcmLayout(com.fidelis.audio.api.pipeline.SampleType.INT, cap.subslotBytes * 8, cap.bitResolution, cap.channels),
+            identity = com.fidelis.audio.api.pipeline.DeviceIdentity.usb(d.vendorId, d.productId, null, s.raw),
+            capabilities = mapOf(
+                "rate read back from the DAC" to if (s.rateReadback == s.rate) E.VERIFIED else E.FAILED,
+                "hardware volume" to if (s.softwareVolume) E.UNSUPPORTED else E.VERIFIED,
+                "clock" to if (cap.feedbackKind == com.fidelis.audio.api.FeedbackKind.NONE) E.VERIFIED else E.SUPPORTED,
+            ),
+            notes = listOf(if (cap.feedbackKind == com.fidelis.audio.api.FeedbackKind.NONE) "The DAC follows the USB clock (${cap.syncType.name.lowercase()})." else "The DAC's clock is followed through ${cap.feedbackKind.name.lowercase()} feedback."),
+        )
+    }
+
+    override fun submitted(): com.fidelis.playback.pipeline.TransportDigest? =
+        if (!direct) android.submitted() else if (transforming() || digestBroken) null else digest.digest()
+
+    override fun transformations(): List<com.fidelis.audio.api.pipeline.Transformation> {
+        if (!direct) return android.transformations()
+        val s = session
+        return listOfNotNull(
+            if (dupBytes > 0) com.fidelis.audio.api.pipeline.Transformation.ChannelMap("mono sent on both channels", lossless = true) else null,
+            if (soft?.unity == false) com.fidelis.audio.api.pipeline.Transformation.Gain(s?.currentDb ?: 0.0, "software volume (TPDF dither)") else null,
+        )
+    }
+
+    override fun transportChecks(): List<com.fidelis.audio.api.pipeline.Check> {
+        if (!direct) return emptyList()
+        val st = stats() ?: return emptyList()
+        val state = when {
+            !st.alive -> E.FAILED
+            st.urbsCompleted == 0L -> E.UNKNOWN
+            st.urbErrors == 0L && st.packetErrors == 0L -> E.VERIFIED
+            else -> E.FAILED
+        }
+        return listOf(com.fidelis.audio.api.pipeline.Check(S.TRANSFER_COMPLETION, state,
+            "${st.urbsCompleted} URBs completed by the host controller, ${st.urbErrors} URB errors, ${st.packetErrors} packet errors (session)"))
+    }
+
+    override fun transportStats(): Map<String, String> {
+        val st = stats() ?: return if (!direct) android.transportStats() else emptyMap()
+        return linkedMapOf("underruns" to "${st.underruns}", "recoveries" to "${st.recoveries}", "buffer" to "${st.ringFrames}/${st.ringCapacityFrames} frames",
+            "priority" to st.priorityName, "clock" to st.feedbackName)
     }
 
     // ---- status, volume, report --------------------------------------------------------------

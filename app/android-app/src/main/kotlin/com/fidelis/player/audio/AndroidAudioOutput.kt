@@ -18,6 +18,8 @@ import com.fidelis.audio.api.OutputPlanner
 import com.fidelis.audio.api.PcmEncoding
 import com.fidelis.playback.OutputNegotiator
 import com.fidelis.playback.PcmSink
+import com.fidelis.audio.api.pipeline.EvidenceState as E
+import com.fidelis.audio.api.pipeline.VerificationScope as S
 
 val MEDIA_ATTRS: AudioAttributes = AudioAttributes.Builder()
     .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -33,7 +35,9 @@ val BLUETOOTH_TYPES = setOf(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo
  * exactly that format. Without a DAC (or without a matching config) it plays through Android's
  * mixer and says so.
  */
-class AndroidAudioOutput(private val ctx: Context, private val dsp: () -> com.fidelis.dsp.DspSettings = { com.fidelis.dsp.DspSettings() }) : PcmSink, OutputNegotiator {
+class AndroidAudioOutput(private val ctx: Context, private val dsp: () -> com.fidelis.dsp.DspSettings = { com.fidelis.dsp.DspSettings() }) : PcmSink, OutputNegotiator,
+    com.fidelis.playback.pipeline.TransportTap {
+    private val digest = com.fidelis.playback.pipeline.SubmittedDigest()
     private val am = ctx.getSystemService(AudioManager::class.java)
     private var track: AudioTrack? = null
     private var format: FormatSpec? = null
@@ -114,12 +118,14 @@ class AndroidAudioOutput(private val ctx: Context, private val dsp: () -> com.fi
         track = t
         this.format = format
         written = 0; headBase = 0; lastHead = 0; headWraps = 0
+        digest.reset()
     }
 
     override fun write(data: ByteArray, off: Int, len: Int): Int {
         val t = track ?: return 0
         val n = t.write(data, off, len / bpf * bpf, AudioTrack.WRITE_NON_BLOCKING)
         if (n < 0) throw IllegalStateException("AudioTrack.write error $n")
+        digest.update(data, off, n)
         written += n / bpf
         return n
     }
@@ -130,6 +136,7 @@ class AndroidAudioOutput(private val ctx: Context, private val dsp: () -> com.fi
     override fun flush() {
         val t = track ?: return
         t.flush()
+        digest.reset()
         written = 0
         // Some platforms reset the head on flush: re-sync without counting it as a 32-bit wrap.
         lastHead = t.playbackHeadPosition.toLong() and 0xFFFFFFFFL
@@ -153,6 +160,34 @@ class AndroidAudioOutput(private val ctx: Context, private val dsp: () -> com.fi
     }
 
     val currentTrack: AudioTrack? get() = track
+
+    // ---- verification ------------------------------------------------------------------------
+    private fun bitPerfectPlanned() = lastPlan?.mode == OutputMode.BIT_PERFECT || lastPlan?.mode == OutputMode.BIT_PERFECT_PADDED
+
+    override fun grant(): com.fidelis.audio.api.pipeline.OutputGrant? {
+        val t = track ?: return null
+        val f = format ?: return null
+        val routed = t.routedDevice
+        return com.fidelis.audio.api.pipeline.OutputGrant(
+            backend = if (bitPerfectPlanned()) com.fidelis.audio.api.pipeline.OutputBackend.ANDROID_BIT_PERFECT_MIXER else com.fidelis.audio.api.pipeline.OutputBackend.ANDROID_MIXER,
+            device = usbDevice?.productName?.toString() ?: "Phone",
+            route = routed?.let { "${it.productName} (type ${it.type})" },
+            sharing = if (bitPerfectPlanned()) "bit-perfect mixer" else "shared mixer",
+            sampleRate = t.sampleRate,
+            layout = com.fidelis.audio.api.pipeline.PcmLayout.of(f),
+            capabilities = mapOf(
+                "bit-perfect mixer requested" to when (preferredSetAccepted) { true -> E.SUPPORTED; false -> E.FAILED; null -> E.UNSUPPORTED },
+                "routed to the USB DAC" to if (usbDevice == null) E.UNSUPPORTED else if (routed?.id == usbDevice?.id) E.VERIFIED else E.UNKNOWN,
+            ),
+            notes = listOf("What Android's mixer finally sends is read from audio_flinger (see the output status)."),
+        )
+    }
+
+    override fun submitted() = digest.digest()
+
+    override fun transformations(): List<com.fidelis.audio.api.pipeline.Transformation> =
+        if (bitPerfectPlanned()) emptyList()
+        else listOf(com.fidelis.audio.api.pipeline.Transformation.SystemMixer("Android may resample, mix and apply volume"))
 
     companion object { private const val TAG = "FidelisAudio" }
 }

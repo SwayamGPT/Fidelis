@@ -112,6 +112,19 @@ fun DspPane(app: DesktopApp, ui: PlayerUi, modifier: Modifier) {
             }
             Checkbox(s.dither, { set(s.copy(dither = it)) }); Text("TPDF dither")
         }
+        // The playback report: every transformation and check, with what each proves.
+        var reportNote by remember { mutableStateOf<String?>(null) }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            fun copy(json: Boolean) {
+                val r = app.player?.playbackReport(json)
+                if (r == null) { reportNote = "Nothing is playing."; return }
+                java.awt.Toolkit.getDefaultToolkit().systemClipboard.setContents(java.awt.datatransfer.StringSelection(r), null)
+                reportNote = (r.lineSequence().firstOrNull { it.startsWith("Assessment:") } ?: "Report") + " · copied"
+            }
+            OutlinedButton(onClick = { copy(false) }) { Text("Copy playback report") }
+            TextButton(onClick = { copy(true) }) { Text("as JSON") }
+        }
+        reportNote?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
     }
 }
 

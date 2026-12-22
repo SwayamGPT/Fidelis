@@ -160,6 +160,8 @@ class PlayerService : Service() {
         am.registerAudioDeviceCallback(deviceCallback, main)
         registerReceiver(noisyReceiver, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY), RECEIVER_NOT_EXPORTED)
         registerReceiver(usbDetachReceiver, IntentFilter(android.hardware.usb.UsbManager.ACTION_USB_DEVICE_DETACHED), RECEIVER_NOT_EXPORTED)
+        registerReceiver(usbAttachReceiver, IntentFilter(android.hardware.usb.UsbManager.ACTION_USB_DEVICE_ATTACHED), RECEIVER_NOT_EXPORTED)
+        registerReceiver(usbPermissionReceiver, IntentFilter(USB_PERMISSION), RECEIVER_NOT_EXPORTED)
         getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel(CHANNEL, "Playback", NotificationManager.IMPORTANCE_LOW))
         _ui.update { it.copy(dumpGranted = verifier.dumpGranted()) }
@@ -176,6 +178,8 @@ class PlayerService : Service() {
         am.unregisterAudioDeviceCallback(deviceCallback)
         unregisterReceiver(noisyReceiver)
         unregisterReceiver(usbDetachReceiver)
+        unregisterReceiver(usbAttachReceiver)
+        unregisterReceiver(usbPermissionReceiver)
         abandonFocus()
         verifyThread.quitSafely()
         super.onDestroy()
@@ -183,12 +187,14 @@ class PlayerService : Service() {
 
     // ---- commands from the UI ----------------------------------------------------------------
     fun playQueue(items: List<QueueItem>, start: Int) = startLocal {
+        requestDirectPermission()
         if (!requestFocus()) return@startLocal
         _ui.update { it.copy(queue = items, index = start, error = null, md5 = null, output = null) }
         engine.setQueue(items, start, play = true)
     }
     fun toggle() {
-        if (_ui.value.state == PlayState.PLAYING) engine.pause() else startLocal { if (requestFocus()) engine.play() }
+        pausedByFocus = false
+        if (_ui.value.state == PlayState.PLAYING) engine.pause() else startLocal { requestDirectPermission(); if (requestFocus()) engine.play() }
     }
 
     /** Starts local audio only after Spotify confirmed it stopped (frozen decision 8). */
@@ -196,7 +202,7 @@ class PlayerService : Service() {
         spotify.beforeLocal({ why -> _ui.update { it.copy(error = why) } }) { main.post(block) }
 
     fun handleSpotifyRedirect(uri: android.net.Uri) = spotify.completeLogin(uri)
-    fun pause() = engine.pause()
+    fun pause() { pausedByFocus = false; engine.pause() }
     fun next() = engine.next()
     fun previous() = engine.previous()
     fun seekTo(ms: Long) = engine.seekTo(ms)
@@ -218,10 +224,37 @@ class PlayerService : Service() {
         _ui.update { it.copy(output = null) }
     }
 
-    fun setDirectEnabled(on: Boolean) { direct.prefs.enabled = on; direct.clearFailures(); refreshDirect(); reopenKeepingState() }
+    fun setDirectEnabled(on: Boolean) { direct.prefs.enabled = on; direct.clearFailures(); refreshDirect(); reopenKeepingState(); requestDirectPermission() }
+
+    /**
+     * Direct USB needs Android's USB permission. Asked when playback starts, when a DAC is
+     * plugged in and when Direct USB is switched on; once granted, the current track moves to
+     * Direct USB at the same position (it was planned through the mixer meanwhile).
+     */
+    private var permissionAsked = false
+    private fun requestDirectPermission() {
+        val dev = direct.needsPermission() ?: return
+        if (permissionAsked) return
+        permissionAsked = true
+        val pi = PendingIntent.getBroadcast(this, 11, Intent(USB_PERMISSION).setPackage(packageName), PendingIntent.FLAG_MUTABLE)
+        getSystemService(android.hardware.usb.UsbManager::class.java).requestPermission(dev, pi)
+    }
+    private val usbPermissionReceiver = object : BroadcastReceiver() {
+        override fun onReceive(c: Context, i: Intent) {
+            permissionAsked = false
+            if (i.getBooleanExtra(android.hardware.usb.UsbManager.EXTRA_PERMISSION_GRANTED, false)) { direct.clearFailures(); reopenKeepingState() }
+            refreshDirect()
+        }
+    }
+    private val usbAttachReceiver = object : BroadcastReceiver() {
+        override fun onReceive(c: Context, i: Intent) { permissionAsked = false; main.postDelayed({ requestDirectPermission() }, 500) }
+    }
     fun setDirectBuffer(ms: Int) { direct.prefs.bufferMs = ms; refreshDirect(); if (direct.holding) reopenKeepingState() }
     fun setDirectInitialDb(db: Float) { direct.prefs.initialDb = db; refreshDirect() }
     fun setDirectVolume(db: Double) { direct.setVolumeDb(db); refreshDirect(); volumeProvider?.let { it.currentVolume = volumeStep() } }
+
+    /** The playback report of the segment playing now (text or JSON), or null. */
+    fun playbackReport(json: Boolean): String? = engine.report()?.let { if (json) it.toJson() else it.toText() }
 
     /** The USB DAC report with live playback stats while Fidelis holds the DAC, else null. */
     fun directReport(redact: Boolean): String? = direct.liveReport(redact)
@@ -323,15 +356,33 @@ class PlayerService : Service() {
     private fun requestFocus(): Boolean {
         val req = focusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
             .setAudioAttributes(MEDIA_ATTRS)
-            .setOnAudioFocusChangeListener { change ->
-                // Never duck: lowering volume would alter the samples. Pause instead.
-                if (change == AudioManager.AUDIOFOCUS_LOSS || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT ||
-                    change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) engine.pause()
-            }
+            .setOnAudioFocusChangeListener { change -> onFocusChange(change) }
             .setWillPauseWhenDucked(true)
             .build().also { focusRequest = it }
         return am.requestAudioFocus(req) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
     }
+    /**
+     * Focus follows the shared playback policy: a short interruption (notification sound,
+     * navigation prompt, call) pauses and resumes afterwards if Fidelis was playing; a permanent
+     * loss (another player) only pauses. Never ducks: lowering the level would alter the samples.
+     */
+    @Volatile private var pausedByFocus = false
+    private fun onFocusChange(change: Int) {
+        val event = when (change) {
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT, AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> com.fidelis.audio.api.pipeline.PlaybackPolicy.Event.FOCUS_LOST_TRANSIENT
+            AudioManager.AUDIOFOCUS_LOSS -> com.fidelis.audio.api.pipeline.PlaybackPolicy.Event.FOCUS_LOST
+            AudioManager.AUDIOFOCUS_GAIN -> com.fidelis.audio.api.pipeline.PlaybackPolicy.Event.FOCUS_REGAINED
+            else -> return
+        }
+        when (com.fidelis.audio.api.pipeline.PlaybackPolicy.decide(event)) {
+            com.fidelis.audio.api.pipeline.PlaybackPolicy.Action.PAUSE_TRANSIENT ->
+                if (_ui.value.state == PlayState.PLAYING) { pausedByFocus = true; engine.pause() }
+            com.fidelis.audio.api.pipeline.PlaybackPolicy.Action.RESUME_IF_PAUSED_BY_POLICY ->
+                if (pausedByFocus) { pausedByFocus = false; engine.play() }
+            else -> { pausedByFocus = false; engine.pause() }
+        }
+    }
+
     private fun abandonFocus() { focusRequest?.let { am.abandonAudioFocusRequest(it) } }
 
     private val noisyReceiver = object : BroadcastReceiver() {
@@ -379,7 +430,7 @@ class PlayerService : Service() {
     // ---- session + notification ---------------------------------------------------------------
     private val sessionCallback = object : MediaSession.Callback() {
         override fun onPlay() = startLocal { if (requestFocus()) engine.play() }
-        override fun onPause() = engine.pause()
+        override fun onPause() = pause()
         override fun onSkipToNext() = engine.next()
         override fun onSkipToPrevious() = engine.previous()
         override fun onSeekTo(pos: Long) = engine.seekTo(pos)
@@ -430,6 +481,7 @@ class PlayerService : Service() {
         /** A Spotify login redirect that arrived before the service was bound. */
         @Volatile var pendingSpotifyRedirect: android.net.Uri? = null
         private const val CHANNEL = "playback"
+        private const val USB_PERMISSION = "com.fidelis.player.DIRECT_USB_PERMISSION"
         private const val NOTIFICATION_ID = 1
     }
 }

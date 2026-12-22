@@ -116,8 +116,31 @@ fun SoundScreen(svc: PlayerService, ui: PlayerUiState, onBack: () -> Unit) {
                 }
             }
         }
+        PlaybackReportSection(svc)
         DirectUsbSection(svc, ui)
     }
+}
+
+/** The playback report: every transformation and check of what is playing, with its scope. */
+@Composable
+private fun PlaybackReportSection(svc: PlayerService) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var note by remember { mutableStateOf<String?>(null) }
+    fun copy(json: Boolean) = scope.launch {
+        val r = withContext(Dispatchers.IO) { svc.playbackReport(json) }
+        if (r == null) { note = "Nothing is playing."; return@launch }
+        ctx.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Fidelis playback report", r))
+        note = (r.lineSequence().firstOrNull { it.startsWith("Assessment:") } ?: "Playback report") + " · copied"
+    }
+    Text("Playback report", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+    Text("What happens to the audio now playing, from the file to the output, and what each check proves.",
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton(onClick = { copy(false) }) { Text("Copy playback report") }
+        TextButton(onClick = { copy(true) }) { Text("as JSON") }
+    }
+    note?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
 }
 
 /**

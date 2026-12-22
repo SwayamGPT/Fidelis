@@ -61,6 +61,13 @@ private class FrameHeader(
  * Supports 4..24-bit audio, 1..8 channels, fixed and variable block sizes, seeking.
  */
 class FlacDecoder(private val source: ByteSource) : TrackDecoder {
+    override val capabilities = DecoderCapabilities(
+        codec = "FLAC", decoder = "Fidelis FLAC (pure Kotlin, RFC 9639)", version = VERSION,
+        seek = SeekCapability.SAMPLE_EXACT, integrity = IntegrityCapability.MD5_AND_FRAME_CRC,
+        sampleFormat = "signed integer at the stream's bit depth",
+    )
+    companion object { const val VERSION = "1.0" }
+
     private val br = BitReader(source)
     override val info: StreamInfo
     val seekTable: List<SeekPoint>

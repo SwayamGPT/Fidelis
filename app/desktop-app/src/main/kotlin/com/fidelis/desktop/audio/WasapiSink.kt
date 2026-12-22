@@ -3,6 +3,8 @@ package com.fidelis.desktop.audio
 import com.fidelis.audio.api.FormatSpec
 import com.fidelis.audio.api.PcmEncoding
 import com.fidelis.playback.PcmSink
+import com.fidelis.audio.api.pipeline.EvidenceState as E
+import com.fidelis.audio.api.pipeline.VerificationScope as S
 
 /** What the negotiator needs from the output: the open format and a way to try one. */
 interface FormatProber {
@@ -22,7 +24,9 @@ interface FormatProber {
  * opened in exactly the negotiated format and every byte written reaches the driver unchanged.
  * Positions come from the engine's per-generation counter of real audio frames delivered.
  */
-class WasapiSink(private val engine: NativeEngine, @Volatile override var deviceId: String? = null) : PcmSink, FormatProber {
+class WasapiSink(private val engine: NativeEngine, @Volatile override var deviceId: String? = null) : PcmSink, FormatProber,
+    com.fidelis.playback.pipeline.TransportTap {
+    private val digest = com.fidelis.playback.pipeline.SubmittedDigest()
     private var format: FormatSpec? = null
     private var bytesPerFrame = 0
     private var generation = 0L
@@ -63,8 +67,10 @@ class WasapiSink(private val engine: NativeEngine, @Volatile override var device
             engine.setPaused(true)
             generation = engine.beginGeneration()
             submittedFrames = 0
+            digest.reset()
             return
         }
+        digest.reset()
         if (!tryOpen(format)) throw IllegalStateException("The device refused $format in exclusive mode: ${lastMessage()}")
     }
 
@@ -80,6 +86,7 @@ class WasapiSink(private val engine: NativeEngine, @Volatile override var device
         val frames = n / bytesPerFrame
         val rc = engine.submit(buf.bufferId, generation, frames)
         if (rc != FidelisAudioLib.OK) { engine.release(buf.bufferId); return 0 }
+        digest.update(data, off, n)
         submittedFrames += frames
         return n
     }
@@ -93,6 +100,7 @@ class WasapiSink(private val engine: NativeEngine, @Volatile override var device
         if (format == null) return
         generation = engine.beginGeneration()
         submittedFrames = 0
+        digest.reset()
     }
 
     override fun playedFrames(): Long {
@@ -110,4 +118,27 @@ class WasapiSink(private val engine: NativeEngine, @Volatile override var device
     }
 
     fun status(): EngineStatus = engine.status()
+
+    // ---- verification ------------------------------------------------------------------------
+    override fun grant(): com.fidelis.audio.api.pipeline.OutputGrant? {
+        val f = format ?: return null
+        val simulated = deviceId == "null"
+        return com.fidelis.audio.api.pipeline.OutputGrant(
+            backend = com.fidelis.audio.api.pipeline.OutputBackend.WASAPI_EXCLUSIVE,
+            device = if (simulated) "Simulated device" else (deviceId ?: "Default device"),
+            route = "WASAPI",
+            sharing = "exclusive (event mode)",
+            sampleRate = f.sampleRate,
+            layout = com.fidelis.audio.api.pipeline.PcmLayout.of(f),
+            capabilities = engine.status().let { st -> mapOf("exclusive access" to if (alive() && st.exclusive) E.VERIFIED else E.FAILED, "submitted format" to if (st.sampleRate == f.sampleRate && st.channels == f.channels) E.VERIFIED else E.FAILED) },
+            notes = listOfNotNull("Driver or device processing after WASAPI is not verifiable.", if (simulated) "Simulated device: no audio leaves the computer." else null),
+        )
+    }
+
+    override fun submitted() = digest.digest()
+
+    override fun transportStats(): Map<String, String> {
+        val s = engine.status()
+        return mapOf("engine" to s.state.name, "delivered frames" to "${s.generationAudioFrames}")
+    }
 }

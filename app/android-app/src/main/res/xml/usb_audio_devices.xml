@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- USB audio devices (class 1). Lets Android offer "Open Fidelis when this DAC is connected",
+     which grants Fidelis lasting USB permission for Direct USB. -->
+<resources>
+    <usb-device class="1" />
+</resources>
