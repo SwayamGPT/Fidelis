@@ -84,6 +84,7 @@ object DirectUsbAssessor {
         val reasons = mutableListOf(plan.reason)
         val problems = mutableListOf<String>()
 
+        if (setup.requestedRate != src.sampleRate) problems += "resampled ${src.sampleRate} → ${setup.requestedRate} Hz (the DAC does not offer the source rate)"
         val channelsOk = cap.channels == src.channels || (setup.choice.duplicateMono && src.channels == 1 && cap.channels == 2)
         val formatOk = cap.supports(src.sampleRate) && setup.requestedRate == src.sampleRate &&
             cap.bitResolution >= src.sourceBits && channelsOk

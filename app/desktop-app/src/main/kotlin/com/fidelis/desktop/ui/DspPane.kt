@@ -112,6 +112,20 @@ fun DspPane(app: DesktopApp, ui: PlayerUi, modifier: Modifier) {
             }
             Checkbox(s.dither, { set(s.copy(dither = it)) }); Text("TPDF dither")
         }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            var qm by remember { mutableStateOf(false) }
+            Text("Resampling quality")
+            Box {
+                OutlinedButton(onClick = { qm = true }) { Text("${s.quality.label} (${s.quality.stopbandDb.toInt()} dB)") }
+                DropdownMenu(qm, { qm = false }) { com.fidelis.dsp.ResampleQuality.entries.forEach { q -> DropdownMenuItem(text = { Text(q.label) }, onClick = { qm = false; set(s.copy(quality = q)) }) } }
+            }
+            var cm by remember { mutableStateOf(false) }
+            Text("Channels")
+            Box {
+                OutlinedButton(onClick = { cm = true }) { Text(s.channelMap.label) }
+                DropdownMenu(cm, { cm = false }) { com.fidelis.dsp.ChannelMap.entries.forEach { c -> DropdownMenuItem(text = { Text(c.label) }, onClick = { cm = false; set(s.copy(channelMap = c, enabled = s.enabled || c != com.fidelis.dsp.ChannelMap.NONE)) }) } }
+            }
+        }
         // The playback report: every transformation and check, with what each proves.
         var reportNote by remember { mutableStateOf<String?>(null) }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {

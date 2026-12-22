@@ -116,6 +116,7 @@ fun SoundScreen(svc: PlayerService, ui: PlayerUiState, onBack: () -> Unit) {
                 }
             }
         }
+        DspStagesSection(svc, s)
         ExclusiveSection(svc)
         PlaybackReportSection(svc)
         DirectUsbSection(svc, ui)
@@ -283,4 +284,26 @@ private fun ExclusiveSection(svc: PlayerService) {
         Text(if (on) "On" else "Off")
     }
     svc.exclusiveNote?.let { Text("Last result: $it", style = MaterialTheme.typography.bodySmall, color = Color(0xFFFFB300)) }
+}
+
+/** Resampling quality and the optional processing stages (each marks the output as processed). */
+@Composable
+private fun DspStagesSection(svc: PlayerService, s: com.fidelis.dsp.DspSettings) {
+    Text("Processing stages", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+    Text("Used only when switched on (or when an output cannot take a file's rate). Each one is listed in the playback report.",
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    @Composable fun <T> choice(label: String, current: T, options: List<T>, name: (T) -> String, set: (T) -> Unit) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            var menu by remember { mutableStateOf(false) }
+            Text(label)
+            Box {
+                OutlinedButton(onClick = { menu = true }) { Text(name(current)) }
+                DropdownMenu(menu, { menu = false }) { options.forEach { o -> DropdownMenuItem(text = { Text(name(o)) }, onClick = { menu = false; set(o) }) } }
+            }
+        }
+    }
+    choice("Resampling quality", s.quality, com.fidelis.dsp.ResampleQuality.entries.toList(), { "${it.label} (${it.stopbandDb.toInt()} dB)" }) { svc.setDsp(s.copy(quality = it)) }
+    choice("Channels", s.channelMap, com.fidelis.dsp.ChannelMap.entries.toList(), { it.label }) { svc.setDsp(s.copy(channelMap = it, enabled = s.enabled || it != com.fidelis.dsp.ChannelMap.NONE)) }
+    choice("Bass mono below", s.bassMonoHz, listOf(null, 80.0, 120.0, 200.0), { it?.let { hz -> "${hz.toInt()} Hz" } ?: "off" }) { svc.setDsp(s.copy(bassMonoHz = it, enabled = s.enabled || it != null)) }
+    choice("Speed (tempo and pitch)", s.speed, listOf(0.9, 0.95, 1.0, 1.05, 1.1), { if (it == 1.0) "normal" else "×$it" }) { svc.setDsp(s.copy(speed = it, enabled = s.enabled || it != 1.0)) }
 }

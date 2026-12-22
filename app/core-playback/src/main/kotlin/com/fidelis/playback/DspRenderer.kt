@@ -28,6 +28,8 @@ class DspRenderer(private val chain: DspChain, private val target: FormatSpec) :
     override val description: String get() = chain.description + " → " + target
 
     fun report(): DspReport = chain.report()
+    /** Source seconds per output second (varispeed); 1.0 normally. */
+    val timeScale: Double get() = chain.timeScale
 
     override fun render(f: Frame, from: Int, count: Int): Int {
         val n = chain.process(f.samples, from, count)

@@ -17,11 +17,22 @@ class DspChain(
     private val sourceBits: Int,
 ) {
     val outRate: Int = settings.outputRate ?: inRate
+    /** Varispeed: the input is treated as running at [effectiveInRate]; source seconds per output second. */
+    val timeScale: Double = settings.speed.coerceIn(0.5, 2.0)
+    private val effectiveInRate = Math.round(inRate * timeScale).toInt()
     private val preset = settings.preset
-    private val gain = 10.0.pow((preset?.preampDb ?: 0.0) / 20)
+    /** Safety margin for inter-sample overs, applied only while the chain does something. */
+    private val headroom = 10.0.pow(settings.headroomDb / 20)
+    private val gain = 10.0.pow((preset?.preampDb ?: 0.0) / 20) * headroom
     private val filters = preset?.filters.orEmpty().filter { it.enabled && it.frequency < inRate / 2.0 }.map { Biquad(Coefficients.of(it, inRate.toDouble()), channels) }
     private val skipped = preset?.filters.orEmpty().count { it.enabled && it.frequency >= inRate / 2.0 }
-    private val resampler = if (outRate != inRate) Resampler(inRate, outRate, channels) else null
+    private val resampler = if (outRate != effectiveInRate) Resampler(effectiveInRate, outRate, channels, settings.quality) else null
+    private val loudness = 10.0.pow((settings.loudnessDb ?: 0.0) / 20)
+    // Bass management: Linkwitz-Riley 4th order (two Butterworth biquads) split at bassMonoHz.
+    private val bassLp = settings.bassMonoHz?.takeIf { channels == 2 }?.let { f ->
+        List(2) { Biquad(Coefficients.of(EqFilter(FilterType.LOW_PASS, f, q = 0.7071), inRate.toDouble()), 2) } }
+    private val bassHp = settings.bassMonoHz?.takeIf { channels == 2 }?.let { f ->
+        List(2) { Biquad(Coefficients.of(EqFilter(FilterType.HIGH_PASS, f, q = 0.7071), inRate.toDouble()), 2) } }
     private val scaleIn = 1.0 / (1L shl (sourceBits - 1))
     private var work = Array(channels) { DoubleArray(0) }
     private var resampled = Array(channels) { DoubleArray(0) }
@@ -31,9 +42,14 @@ class DspChain(
 
     val description: String = buildString {
         append("DSP: 64-bit float")
+        if (settings.channelMap != ChannelMap.NONE) append(", channels ${settings.channelMap.label}")
+        settings.loudnessDb?.let { append(", loudness ${"%+.1f".format(java.util.Locale.ROOT, it)} dB") }
         if (preset != null) append(", ${preset.name}: ${filters.size} filter(s), preamp ${"%+.1f".format(java.util.Locale.ROOT, preset.preampDb)} dB")
+        if (bassLp != null) append(", bass mono below ${settings.bassMonoHz!!.toInt()} Hz")
+        if (timeScale != 1.0) append(", speed ×${"%.2f".format(java.util.Locale.ROOT, timeScale)} (tempo and pitch)")
         if (skipped > 0) append(" ($skipped above Nyquist skipped)")
-        if (resampler != null) append(", resampled ${inRate} → ${outRate} Hz")
+        if (resampler != null) append(", resampled ${inRate} → ${outRate} Hz (${resampler.quality.label}, ${resampler.tapsPerPhase} taps/phase)")
+        if (headroom != 1.0) append(", ${"%.1f".format(java.util.Locale.ROOT, settings.headroomDb)} dB headroom")
     }
 
     /**
@@ -42,12 +58,29 @@ class DspChain(
      */
     fun process(samples: Array<IntArray>, from: Int, count: Int): Int {
         if (work[0].size < count) work = Array(channels) { DoubleArray(count) }
+        // Stages in order: channel mapping, loudness, EQ, bass management, resampling (then dither at output).
+        val map = if (channels == 2) settings.channelMap else ChannelMap.NONE
         for (c in 0 until channels) {
-            val src = samples[c]; val w = work[c]
+            val w = work[c]
             for (i in 0 until count) {
-                var x = src[from + i] * scaleIn * gain
+                val raw = when (map) {
+                    ChannelMap.NONE -> samples[c][from + i].toDouble()
+                    ChannelMap.SWAP -> samples[1 - c][from + i].toDouble()
+                    ChannelMap.MONO -> (samples[0][from + i].toDouble() + samples[1][from + i]) / 2
+                }
+                var x = raw * scaleIn * gain * loudness
                 for (f in filters) x = f.process(c, x)
                 w[i] = x
+            }
+        }
+        if (bassLp != null && bassHp != null) {
+            val l = work[0]; val r = work[1]
+            for (i in 0 until count) {
+                var lowL = l[i]; var lowR = r[i]; var hiL = l[i]; var hiR = r[i]
+                for (b in bassLp) { lowL = b.process(0, lowL); lowR = b.process(1, lowR) }
+                for (b in bassHp) { hiL = b.process(0, hiL); hiR = b.process(1, hiR) }
+                val mono = (lowL + lowR) / 2
+                l[i] = hiL + mono; r[i] = hiR + mono
             }
         }
         val r = resampler ?: return count
@@ -85,5 +118,5 @@ class DspChain(
 
     fun report() = DspReport(description, clipped, if (peak == 0.0) Double.NEGATIVE_INFINITY else 20 * kotlin.math.log10(peak))
 
-    fun reset() { filters.forEach { it.reset() }; resampler?.reset() }
+    fun reset() { filters.forEach { it.reset() }; resampler?.reset(); bassLp?.forEach { it.reset() }; bassHp?.forEach { it.reset() } }
 }

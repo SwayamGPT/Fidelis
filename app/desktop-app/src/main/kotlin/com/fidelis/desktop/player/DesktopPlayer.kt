@@ -88,7 +88,7 @@ class DesktopPlayer(
             _ui.update { it.copy(error = (item?.let { i -> "${i.title}: " } ?: "") + (error.message ?: error.javaClass.simpleName)) }
     }
 
-    private val playback = PlaybackEngine(sink, negotiator, listener, dsp = DspRenderer.factory { dspSettings() })
+    private val playback = PlaybackEngine(sink, negotiator, listener, dsp = DspRenderer.factory { dspSettings() }, resampleQuality = { dspSettings().quality })
 
     /** The playback report of the segment playing now (text or JSON), or null. */
     fun playbackReport(json: Boolean): String? = playback.report()?.let { if (json) it.toJson() else it.toText() }

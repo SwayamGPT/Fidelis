@@ -50,6 +50,8 @@ class PlaybackEngine(
     private val positionIntervalMs: Long = 250,
     /** Builds the DSP renderer when the negotiator plans [com.fidelis.audio.api.OutputMode.DSP]. */
     private val dsp: DspRendererFactory? = null,
+    /** Quality for resampling an output that refuses the source rate (not DSP mode). */
+    private val resampleQuality: () -> com.fidelis.dsp.ResampleQuality = { com.fidelis.dsp.ResampleQuality.HIGH },
 ) : AutoCloseable {
     private sealed interface Cmd {
         data class SetQueue(val items: List<QueueItem>, val start: Int, val play: Boolean) : Cmd
@@ -117,9 +119,9 @@ class PlaybackEngine(
      * [rate] is the source rate (start and duration); [sinkRate] converts sink frames to time (they
      * differ when DSP resamples).
      */
-    private data class Boundary(val sinkFrame: Long, val index: Int, val startSample: Long, val rate: Int, val totalSamples: Long, val plan: OutputPlan) {
+    private data class Boundary(val sinkFrame: Long, val index: Int, val startSample: Long, val rate: Int, val totalSamples: Long, val plan: OutputPlan, val timeScale: Double = 1.0) {
         val sinkRate: Int get() = plan.trackFormat.sampleRate
-        fun positionMs(played: Long) = startSample * 1000 / rate + (played - sinkFrame) * 1000 / sinkRate
+        fun positionMs(played: Long) = startSample * 1000 / rate + ((played - sinkFrame) * 1000 * timeScale / sinkRate).toLong()
     }
     private val boundaries = ArrayDeque<Boundary>()
     private var writtenFrames = 0L
@@ -333,7 +335,7 @@ class PlaybackEngine(
         skipFrames = (target - start).toInt()
         renderer?.reset()
         boundaries.clear()
-        boundaries.addLast(Boundary(0, index, target, rate, dec.info.totalSamples, plan!!))
+        boundaries.addLast(Boundary(0, index, target, rate, dec.info.totalSamples, plan!!, (renderer as? DspRenderer)?.timeScale ?: 1.0))
         if (audibleIndex != index) { audibleIndex = index; listener.onTrackChanged(index, queue[index], plan!!) }
         if (wasPlaying || state == PlayState.ENDED) { sink.play(); setState(PlayState.PLAYING) }
         reportPosition(force = true)
@@ -359,8 +361,14 @@ class PlaybackEngine(
             decoder = dec; decIndex = index; plan = p
             val key = Triple(p, dec.info.bitsPerSample, dec.info.sampleRate)
             if (key != rendererKey || renderer == null) {
-                renderer = if (p.mode == com.fidelis.audio.api.OutputMode.DSP) (dsp ?: error("DSP planned but no DSP renderer configured")).create(p, dec.info)
-                    else PackingRenderer(dec.info.bitsPerSample, p.trackFormat)
+                renderer = when {
+                    p.mode == com.fidelis.audio.api.OutputMode.DSP -> (dsp ?: error("DSP planned but no DSP renderer configured")).create(p, dec.info)
+                    // The output refuses the source rate (e.g. direct USB): resample only, nothing else.
+                    p.trackFormat.sampleRate != dec.info.sampleRate -> DspRenderer(com.fidelis.dsp.DspChain(
+                        com.fidelis.dsp.DspSettings(enabled = true, outputRate = p.trackFormat.sampleRate, quality = resampleQuality()),
+                        dec.info.sampleRate, dec.info.channels, dec.info.bitsPerSample), p.trackFormat)
+                    else -> PackingRenderer(dec.info.bitsPerSample, p.trackFormat)
+                }
                 rendererKey = key
             }
             // The decoder's own processing (DSD conversion or DoP) comes first in the signal path.
@@ -375,7 +383,8 @@ class PlaybackEngine(
                 (renderer as? DspRenderer)?.description)
             if (meta.size > 64) meta.keys.filter { it != index && it != audibleIndex }.take(meta.size - 64).forEach { meta.remove(it) }
             skipFrames = 0
-            boundaries.addLast(Boundary(if (boundaries.isEmpty()) 0 else sinkFrameAtStart, index, 0, dec.info.sampleRate, dec.info.totalSamples, p))
+            boundaries.addLast(Boundary(if (boundaries.isEmpty()) 0 else sinkFrameAtStart, index, 0, dec.info.sampleRate, dec.info.totalSamples, p,
+                (renderer as? DspRenderer)?.timeScale ?: 1.0))
             true
         } catch (t: Throwable) {
             // The output, not the file, failed: pause (the loop handles it), never skip or reroute.

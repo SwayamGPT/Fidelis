@@ -151,7 +151,8 @@ class PlayerService : Service() {
             // Reopen through the mixer once Android has re-attached the DAC (its own driver takes a moment).
             onFellBack = { main.postDelayed({ reopenKeepingState() }, 1500) })
         verifier = OutputVerifier(this, output)
-        engine = PlaybackEngine(direct, direct, listener, dsp = com.fidelis.playback.DspRenderer.factory { dspSettings() })
+        engine = PlaybackEngine(direct, direct, listener, dsp = com.fidelis.playback.DspRenderer.factory { dspSettings() },
+            resampleQuality = { dspSettings().quality })
         refreshDirect()
         refreshDsp()
         session = MediaSession(this, "Fidelis").apply {

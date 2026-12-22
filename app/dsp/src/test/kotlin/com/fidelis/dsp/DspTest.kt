@@ -4,6 +4,7 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.log10
+import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.test.Test
@@ -97,8 +98,12 @@ class DspTest {
     }
 
     @Test fun chainAppliesPreampDithersAndCountsClipping() {
-        val s = DspSettings(enabled = true, preset = EqPreset("flat -6", -6.0206))
+        val s = DspSettings(enabled = true, preset = EqPreset("flat -6", -6.0206), headroomDb = 0.0)
         val chain = DspChain(s, 48000, 1, 16)
+        // Default headroom: -1 dB on top while processing.
+        val withHeadroom = DspChain(s.copy(headroomDb = -1.0), 48000, 1, 16)
+        withHeadroom.process(arrayOf(IntArray(10) { 16384 }), 0, 10)
+        assertEquals(0.25 * 10.0.pow(-1.0 / 20), withHeadroom.output()[0][5], 1e-6)
         val inp = arrayOf(IntArray(1000) { 16384 }) // 0.5 FS
         val n = chain.process(inp, 0, 1000)
         assertEquals(1000, n)

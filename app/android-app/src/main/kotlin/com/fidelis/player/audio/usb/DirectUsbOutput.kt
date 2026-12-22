@@ -125,7 +125,20 @@ class DirectUsbOutput(
         if (!um.hasPermission(dev)) return null to "no USB permission (turn Direct USB off and on in Sound)"
         fingerprint(dev)?.let { fp -> failed[fp]?.let { return null to "it failed on this DAC ($it); turn Direct USB off and on to retry" } }
         val caps = capabilities(dev) ?: return null to "this DAC's rates are not known yet (open Sound and turn Direct USB on)"
-        val c = UsbFormatChooser.choose(caps, source.sampleRate, source.sourceBits, source.channels)
+        var c = UsbFormatChooser.choose(caps, source.sampleRate, source.sourceBits, source.channels)
+        var outRate = source.sampleRate
+        var outBits = source.sourceBits
+        if (c.capability == null && !source.dop) {
+            // The DAC lacks the source rate: resample to the rate policy's choice (same family, least conversion),
+            // rendered as 24-bit with dither. Reported as processed ("resampled A → B Hz").
+            val usable = caps.filter { it.unsupported == null && (it.channels == source.channels || (source.channels == 1 && it.channels == 2)) }
+            val target = com.fidelis.dsp.RatePolicy.choose(source.sampleRate) { r -> usable.any { it.supports(r) } }
+            if (target != null && target != source.sampleRate) {
+                val bits = if (usable.any { it.supports(target) && it.bitResolution >= 24 }) 24 else 16
+                val rc = UsbFormatChooser.choose(caps, target, bits, source.channels)
+                if (rc.capability != null) { c = rc; outRate = target; outBits = bits }
+            }
+        }
         val cap = c.capability ?: return null to (c.explanation.lastOrNull() ?: "no matching setting")
         val enc = cap.encoding ?: return null to "unsupported subslot"
         // DoP must arrive bit-exactly: never with software volume (it would become loud noise), never duplicated,
@@ -137,7 +150,8 @@ class DirectUsbOutput(
             if (c.duplicateMono || !hasHardwareVolume(dev)) return null to "DoP needs a DAC with its own volume control"
         }
         // The engine packs the source's channels; a duplicated mono stream is widened here.
-        return Target(cap, c, FormatSpec(source.sampleRate, enc, source.channels, source.sourceBits, source.dop), dev) to c.explanation.last()
+        val why = if (outRate != source.sampleRate) "the DAC does not offer ${source.sampleRate} Hz: resampled to $outRate Hz (processed)" else c.explanation.last()
+        return Target(cap, c, FormatSpec(outRate, enc, source.channels, outBits, source.dop), dev) to why
     }
 
     private fun rawOf(dev: UsbDevice): ByteArray? {
