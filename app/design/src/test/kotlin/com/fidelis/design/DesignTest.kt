@@ -172,7 +172,7 @@ class DesignBoundaryTest {
     @Test fun screensUseTokensNotLiterals() {
         // Colours and corner radii come from the theme, so every style (square Brutalist, light modes) applies.
         val hits = screenSources().flatMap { f ->
-            f.readLines().mapIndexedNotNull { i, l -> if (Regex("""Color\(0x[0-9A-Fa-f]{8}\)|RoundedCornerShape\(""").containsMatchIn(l)) "${f.name}:${i + 1}" else null }
+            f.readLines().mapIndexedNotNull { i, l -> if (Regex("""(?<![A-Za-z])Color\(0x[0-9A-Fa-f]{8}\)|RoundedCornerShape\(""").containsMatchIn(l)) "${f.name}:${i + 1}" else null }
         }
         assertTrue(hits.joinToString(), hits.isEmpty())
     }

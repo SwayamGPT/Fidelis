@@ -19,4 +19,9 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
 }
 
-tasks.test { useJUnit() }
+tasks.test {
+    useJUnit()
+    // The boundary and UI-guard tests read the apps' sources: re-run when they change.
+    inputs.dir("../android-app/src/main/kotlin").withPropertyName("androidSources").optional()
+    inputs.dir("../desktop-app/src/main/kotlin").withPropertyName("desktopSources").optional()
+}
