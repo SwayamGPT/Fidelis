@@ -1,6 +1,8 @@
 # Host-side tests of the native packet arithmetic: cmake -S test -B build && cmake --build build && ctest --test-dir build
 cmake_minimum_required(VERSION 3.16)
 project(fidelis_usb_tests C)
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_C_STANDARD_REQUIRED ON)
 enable_testing()
 add_executable(iso_math_test iso_math_test.c)
 target_include_directories(iso_math_test PRIVATE ../usb)
@@ -18,3 +20,12 @@ target_compile_definitions(stream_test PRIVATE _GNU_SOURCE)
 target_compile_options(stream_test PRIVATE -Wall -Wextra -Werror -O2)
 target_link_libraries(stream_test Threads::Threads m)
 add_test(NAME stream COMMAND stream_test)
+
+# The same stream test under AddressSanitizer/UBSan: memory errors are reported with a stack.
+add_executable(stream_test_asan stream_test.c fake_usb.c ../engine/usb_stream.c ../usb/usb_feedback.c)
+target_include_directories(stream_test_asan PRIVATE ../usb ../audio ../engine)
+target_compile_definitions(stream_test_asan PRIVATE _GNU_SOURCE)
+target_compile_options(stream_test_asan PRIVATE -Wall -Wextra -Werror -O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=undefined)
+target_link_options(stream_test_asan PRIVATE -fsanitize=address,undefined)
+target_link_libraries(stream_test_asan Threads::Threads m)
+add_test(NAME stream_asan COMMAND stream_test_asan)

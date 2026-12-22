@@ -337,8 +337,13 @@ usb_stream *usb_stream_create(const usb_stream_config *cfg, int *err) {
     if (cfg->frame_bytes <= 0 || cfg->rate <= 0 || cfg->max_packet_bytes < cfg->frame_bytes || cfg->urb_count < 2 || cfg->urb_count > MAX_URBS ||
         !cfg->ops.submit || !cfg->ops.reap || !cfg->ops.discard) { *err = EINVAL; return NULL; }
     if (cfg->fb_kind != FB_NONE && (cfg->fb_endpoint == 0 || cfg->fb_max_bytes <= 0 || (cfg->fb_kind == FB_IMPLICIT && cfg->fb_frame_bytes <= 0))) { *err = EINVAL; return NULL; }
-    usb_stream *s = calloc(1, sizeof *s);
-    if (!s) { *err = ENOMEM; return NULL; }
+    /* The struct holds cache-line-aligned (64-byte) ring indices: calloc only guarantees 16, and
+     * the compiler may use aligned vector stores on it, so allocate it aligned. */
+    void *mem = NULL;
+    size_t size = (sizeof(usb_stream) + RING_CACHE_LINE - 1) / RING_CACHE_LINE * RING_CACHE_LINE;
+    if (posix_memalign(&mem, RING_CACHE_LINE, size) != 0) { *err = ENOMEM; return NULL; }
+    memset(mem, 0, size);
+    usb_stream *s = mem;
     s->cfg = *cfg;
     int ms = cfg->buffer_ms;
     if (ms != 50 && ms != 100 && ms != 200 && ms != 300) ms = 200;

@@ -58,6 +58,7 @@ static long verify(fake_usb *f, int fb, long n, int allow_gap) {
         }
         k++;
     }
+    CHECK(!f->overflow, "capture buffer overflow");
     CHECK(k == n, "only %ld of %ld frames arrived", k, n);
     return missing;
 }
@@ -282,18 +283,29 @@ static void test_controller(void) {
     for (int i = 0; i < 2000; i++) { int n = fb_next_frames(&c); if (n < 43 || n > 46) { CHECK(0, "unbounded packet %d", n); break; } }
 }
 
+#include <signal.h>
+static const char *current = "start";
+static void on_crash(int sig) {
+    char m[160]; int n = snprintf(m, sizeof m, "CRASH (signal %d) in %s\n", sig, current);
+    if (n > 0) { ssize_t w = write(2, m, (size_t)n); (void)w; }
+    _exit(128 + sig);
+}
+#define RUN(t) do { current = #t; fprintf(stderr, "-- %s\n", #t); t(); } while (0)
+
 int main(void) {
-    test_controller();
-    test_sync_exact();
-    test_32_384();
-    test_async_explicit();
-    test_feedback_loss();
-    test_implicit();
-    test_stall_recovers_keeping_order();
-    test_repeated_stall_fails();
-    test_disconnect();
-    test_flush();
-    test_position_paced();
+    signal(SIGSEGV, on_crash); signal(SIGBUS, on_crash); signal(SIGABRT, on_crash);
+    setvbuf(stdout, NULL, _IONBF, 0);
+    RUN(test_controller);
+    RUN(test_sync_exact);
+    RUN(test_32_384);
+    RUN(test_async_explicit);
+    RUN(test_feedback_loss);
+    RUN(test_implicit);
+    RUN(test_stall_recovers_keeping_order);
+    RUN(test_repeated_stall_fails);
+    RUN(test_disconnect);
+    RUN(test_flush);
+    RUN(test_position_paced);
     printf(fails ? "%d failure(s)\n" : "stream: all passed\n", fails);
     return fails ? 1 : 0;
 }

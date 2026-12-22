@@ -11,7 +11,8 @@ void fake_init(fake_usb *f, int data_ep, int fb_ep, int frame_bytes, int max_pac
     memset(f, 0, sizeof *f);
     pthread_mutex_init(&f->m, NULL); pthread_cond_init(&f->c, NULL);
     f->data_ep = data_ep; f->fb_ep = fb_ep; f->frame_bytes = frame_bytes; f->max_packet = max_packet;
-    f->cap_size = 64u << 20; f->cap = malloc(f->cap_size);
+    f->cap_size = 16u << 20; f->cap = malloc(f->cap_size);
+    if (!f->cap) abort();
     f->data_service_us = 125; f->fb_service_us = 1000;
 }
 
@@ -72,7 +73,13 @@ static int f_reap(void *ctx, struct usbdevfs_urb **out) {
         for (int i = 0; i < u->number_of_packets; i++) {
             unsigned len = u->iso_frame_desc[i].length;
             if ((int)len > f->max_packet) f->oversize++;
-            if (f->cap_len + len <= f->cap_size) { memcpy(f->cap + f->cap_len, (uint8_t *)u->buffer + off, len); f->cap_len += len; }
+            for (unsigned fo = 0; fo + (unsigned)f->frame_bytes <= len; fo += (unsigned)f->frame_bytes) {
+                const uint8_t *fr = (uint8_t *)u->buffer + off + fo; int silent = 1;
+                for (int bi = 0; bi < f->frame_bytes; bi++) if (fr[bi]) { silent = 0; break; }
+                if (silent) continue;
+                if (f->cap_len + (size_t)f->frame_bytes > f->cap_size) { f->overflow = 1; continue; }
+                memcpy(f->cap + f->cap_len, fr, (size_t)f->frame_bytes); f->cap_len += (size_t)f->frame_bytes;
+            }
             u->iso_frame_desc[i].actual_length = len; u->iso_frame_desc[i].status = 0;
             off += len; f->packets++; f->frames += len / (unsigned)f->frame_bytes;
         }

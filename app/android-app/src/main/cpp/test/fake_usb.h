@@ -18,15 +18,17 @@ typedef struct {
     int data_ep, fb_ep;
     int pace_us_per_packet;     /* 0 = complete immediately */
     long long next_due_ns;
-    /* recording */
+    /* recording: only non-silent frames are kept (silence before play() can be endless) */
     uint8_t *cap; size_t cap_len, cap_size;
     long long packets, frames; int frame_bytes, max_packet;
     int oversize;               /* packets larger than max_packet */
     int data_completions, clear_halts, submits;
     /* feedback */
     int fb_implicit; int fb_frame_bytes;
-    uint8_t fb_bytes[4]; int fb_len; int fb_enabled;
-    int outlier_once;           /* next explicit answer is 0.8 % off */
+    uint8_t fb_bytes[4]; int fb_len;
+    _Atomic int fb_enabled;     /* changed by the test while the stream runs */
+    _Atomic int outlier_once;   /* next explicit answer is 0.8 % off */
+    int overflow;               /* the capture buffer was too small */
     int implicit_period, implicit_extra;  /* every implicit_period-th packet carries +1 frame */
     long long implicit_count; int implicit_base;
     /* injections (data completion numbers, 1-based) */
