@@ -278,6 +278,26 @@ class PlayerService : Service() {
 
     /** "This DAC decodes DoP": per device identity, off by default. */
     fun directDopEnabled(): Boolean? = direct.currentFingerprint()?.let { direct.prefs.dopEnabled(it) }
+    // ---- casting (DLNA/UPnP) ---------------------------------------------------------------------
+    private val _cast = kotlinx.coroutines.flow.MutableStateFlow<com.fidelis.cast.CastState?>(null)
+    val castState: kotlinx.coroutines.flow.StateFlow<com.fidelis.cast.CastState?> = _cast
+    val cast by lazy { com.fidelis.cast.CastController { _cast.value = it } }
+
+    /** SSDP search on Wi-Fi (holds a multicast lock while searching). Blocking. */
+    fun discoverRenderers(): List<com.fidelis.cast.Renderer> {
+        val wifi = applicationContext.getSystemService(android.net.wifi.WifiManager::class.java)
+        val lock = wifi?.createMulticastLock("fidelis-ssdp")?.apply { setReferenceCounted(false); acquire() }
+        try { return cast.discover() } finally { lock?.release() }
+    }
+
+    /** Casts the current track to [r] from the current position; local playback pauses. Blocking. */
+    fun castTo(r: com.fidelis.cast.Renderer): com.fidelis.cast.CastFormat? {
+        val u = ui.value
+        val item = u.queue.getOrNull(u.index) ?: return null
+        engine.pause()
+        return cast.start(r, com.fidelis.cast.CastItem(item.title, item.artist, item.album, item.open), u.positionMs)
+    }
+
     /** Network sources (Subsonic, WebDAV, SMB): configs in preferences, passwords in the Keystore. */
     val sources: com.fidelis.netsource.SourceManager by lazy {
         val prefs = getSharedPreferences("netsources", MODE_PRIVATE)

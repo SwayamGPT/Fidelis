@@ -33,6 +33,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -64,6 +65,7 @@ fun NowPlayingScreen(
 ) {
     val item = ui.queue.getOrNull(ui.index)
     var inspecting by remember { mutableStateOf<com.fidelis.playback.QueueItem?>(null) }
+    var casting by remember { mutableStateOf(false) }
     Box(Modifier.fillMaxSize()) {
         // Backdrop: the cover, blurred and darkened.
         if (art != null) {
@@ -80,6 +82,7 @@ fun NowPlayingScreen(
                         DropdownMenuItem({ Text("Sound & EQ") }, { menu = false; onOverlay(Overlay.SOUND) })
                         DropdownMenuItem({ Text("Hub (optional)") }, { menu = false; onOverlay(Overlay.HUB) })
                         DropdownMenuItem({ Text("Network sources") }, { menu = false; onOverlay(Overlay.SOURCES) })
+                        if (item != null && service != null) DropdownMenuItem({ Text("Cast to a streamer") }, { menu = false; casting = true })
                         DropdownMenuItem({ Text("Spotify") }, { menu = false; onOverlay(Overlay.SPOTIFY) })
                         DropdownMenuItem({ Text("Rescan library") }, { menu = false; onRescan() })
                         if (item != null) DropdownMenuItem({ Text("Inspect this file") }, { menu = false; inspecting = item })
@@ -87,6 +90,8 @@ fun NowPlayingScreen(
                 }
             }
             inspecting?.let { it -> InspectDialog(it) { inspecting = null } }
+            if (casting && service != null) CastDialog(service) { casting = false }
+            service?.let { svc -> svc.castState.collectAsState().value?.let { CastPanel(svc, it) } }
             val sp = service?.spotify
             val spUi = sp?.ui?.collectAsState()?.value
             val spState = sp?.state?.collectAsState(null)?.value
@@ -341,6 +346,54 @@ private fun LyricsView(svc: PlayerService, item: com.fidelis.playback.QueueItem,
                 }
                 Text("Source: ${l.source}", style = MaterialTheme.typography.labelSmall, color = Fx.TextFaint)
             }
+        }
+    }
+}
+
+/** Finds DLNA/UPnP renderers and casts the current track to the chosen one. */
+@Composable
+private fun CastDialog(svc: PlayerService, onClose: () -> Unit) {
+    var found by remember { mutableStateOf<List<com.fidelis.cast.Renderer>?>(null) }
+    var status by remember { mutableStateOf<String?>(null) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    LaunchedEffect(Unit) { found = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { svc.discoverRenderers() }.getOrDefault(emptyList()) } }
+    AlertDialog(onDismissRequest = onClose, containerColor = Fx.SurfaceHigh,
+        confirmButton = { TextButton(onClick = onClose) { Text("Close") } },
+        title = { Text("Cast to a streamer") },
+        text = {
+            Column {
+                val f = found
+                when {
+                    f == null -> Text("Looking for DLNA/UPnP renderers on this Wi-Fi…", color = Fx.TextDim)
+                    f.isEmpty() -> Text("None found. The streamer must be on the same network, with DLNA/UPnP on.", color = Fx.TextDim)
+                    else -> f.forEach { r ->
+                        Text(r.name + (r.model?.let { " · $it" } ?: ""), modifier = Modifier.fillMaxWidth().clickable {
+                            scope.launch {
+                                status = "Connecting to ${r.name}…"
+                                val res = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { svc.castTo(r) } }
+                                res.fold({ fmt -> if (fmt is com.fidelis.cast.CastFormat.Refused) status = "Refused: ${fmt.why}" else onClose() }, { status = "Failed: ${it.message}" })
+                            }
+                        }.padding(vertical = 10.dp))
+                    }
+                }
+                status?.let { Text(it, color = Fx.Warn, style = MaterialTheme.typography.bodySmall) }
+                Text("Fidelis sends the original FLAC (or bit-exact WAV/L16 if the streamer cannot take FLAC). It never transcodes lossily.",
+                    style = MaterialTheme.typography.labelSmall, color = Fx.TextFaint, modifier = Modifier.padding(top = 8.dp))
+            }
+        })
+}
+
+@Composable
+private fun CastPanel(svc: PlayerService, st: com.fidelis.cast.CastState) {
+    Column(Modifier.fillMaxWidth().padding(16.dp).background(Fx.Surface, RoundedCornerShape(16.dp)).padding(16.dp)) {
+        Text("Casting to ${st.renderer}", style = MaterialTheme.typography.titleSmall)
+        Text(st.status, color = if (st.status.contains("delivered") && !st.status.contains("%")) Fx.Good else Fx.Warn, style = MaterialTheme.typography.bodySmall)
+        Text("${st.title} · ${st.transport.lowercase().replace('_', ' ')} · ${st.positionMs / 1000 / 60}:${"%02d".format(st.positionMs / 1000 % 60)}" +
+            (if (!st.connected) " · reconnecting" else ""), style = MaterialTheme.typography.bodySmall, color = Fx.TextDim)
+        Text(st.note, style = MaterialTheme.typography.labelSmall, color = Fx.TextFaint)
+        Row {
+            TextButton(onClick = { Thread { runCatching { if (st.transport == "PLAYING") svc.cast.pause() else svc.cast.play() } }.start() }) { Text(if (st.transport == "PLAYING") "Pause" else "Play") }
+            TextButton(onClick = { Thread { svc.cast.stop() }.start() }) { Text("Stop casting") }
         }
     }
 }

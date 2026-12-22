@@ -18,6 +18,7 @@ dependencies {
     implementation(project(":core-playback"))
     implementation(project(":hub-control"))
     implementation(project(":netsource")) // Subsonic (original files), WebDAV, SMB
+    implementation(project(":cast")) // DLNA/UPnP casting
     implementation(project(":spotify"))
     implementation(project(":acquisition")) // built-in Soulseek: search, downloads, sharing
     implementation("app.cash.sqldelight:sqlite-driver:2.0.2")

@@ -145,6 +145,16 @@ class DesktopPlayer(
         return lyricsFinder.lrclib(t.artist, t.title, t.album, t.durationMs / 1000)
     }
 
+    private val _cast = MutableStateFlow<com.fidelis.cast.CastState?>(null)
+    val castState: StateFlow<com.fidelis.cast.CastState?> = _cast.asStateFlow()
+    val cast by lazy { com.fidelis.cast.CastController { _cast.value = it } }
+
+    /** Casts [t] to [r] from [positionMs]; local playback pauses. Blocking. */
+    fun castTo(r: com.fidelis.cast.Renderer, t: DesktopTrack, positionMs: Long): com.fidelis.cast.CastFormat {
+        playback.pause()
+        return cast.start(r, com.fidelis.cast.CastItem(t.title, t.artist, t.album, t.open), positionMs)
+    }
+
     /** Inspects the current file (full decode and measurements): the report, or null when nothing plays. */
     fun inspectCurrent(): com.fidelis.library.inspect.InspectionReport? {
         val t = _ui.value.current ?: return null
@@ -258,6 +268,7 @@ class DesktopPlayer(
 
     override fun close() {
         background.shutdownNow()
+        if (_cast.value != null) runCatching { cast.close() }
         playback.close()
     }
 }

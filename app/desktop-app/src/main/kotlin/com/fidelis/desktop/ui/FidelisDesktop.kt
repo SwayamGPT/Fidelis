@@ -77,6 +77,7 @@ import com.fidelis.spotify.Session
 import com.fidelis.spotify.StreamingState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import java.io.File
 import javax.swing.JFileChooser
 import com.fidelis.audio.api.pipeline.EvidenceState as E
@@ -210,6 +211,7 @@ private fun NowPlayingPage(app: DesktopApp, ui: PlayerUi, cover: Cover?, onBrows
                 Spacer(Modifier.height(28.dp))
                 HiFiReadout(ui)
                 app.player?.let { p -> LyricsPanel(p, t, ui.positionMs) }
+                app.player?.let { p -> CastSection(p, t, ui.positionMs) }
             }
         }
     }
@@ -442,4 +444,44 @@ private fun LyricsPanel(p: com.fidelis.desktop.player.DesktopPlayer, t: com.fide
             Text("Source: ${l.source}", style = MaterialTheme.typography.labelSmall, color = Fx.TextFaint)
         }
     }
+}
+
+/** DLNA/UPnP casting of the current track (original FLAC, else bit-exact WAV/L16, else refused). */
+@Composable
+private fun CastSection(p: com.fidelis.desktop.player.DesktopPlayer, t: com.fidelis.desktop.library.DesktopTrack, positionMs: Long) {
+    val st by p.castState.collectAsState()
+    var found by remember { mutableStateOf<List<com.fidelis.cast.Renderer>?>(null) }
+    var searching by remember { mutableStateOf(false) }
+    var note by remember { mutableStateOf<String?>(null) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val s = st
+    if (s != null) {
+        Text("Casting to ${s.renderer}: ${s.status}", color = if (s.status.contains("delivered") && !s.status.contains("%")) Fx.Good else Fx.Warn)
+        Text("${s.transport.lowercase().replace('_', ' ')} · ${formatMs(s.positionMs)}" + (if (!s.connected) " · reconnecting" else ""), color = Fx.TextDim, style = MaterialTheme.typography.bodySmall)
+        Text(s.note, color = Fx.TextFaint, style = MaterialTheme.typography.labelSmall)
+        Row {
+            TextButton(onClick = { scope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { if (s.transport == "PLAYING") p.cast.pause() else p.cast.play() } } }) { Text(if (s.transport == "PLAYING") "Pause" else "Play") }
+            TextButton(onClick = { scope.launch(kotlinx.coroutines.Dispatchers.IO) { p.cast.stop() } }) { Text("Stop casting") }
+        }
+        return
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        TextButton(onClick = {
+            searching = true; note = null
+            scope.launch { found = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { p.cast.discover() }.getOrDefault(emptyList()) }; searching = false }
+        }) { Text(if (searching) "Looking for streamers…" else "Cast to a streamer") }
+    }
+    found?.let { list ->
+        if (list.isEmpty()) Text("No DLNA/UPnP renderers found on this network.", color = Fx.TextDim, style = MaterialTheme.typography.bodySmall)
+        list.forEach { r ->
+            TextButton(onClick = {
+                scope.launch {
+                    val res = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { p.castTo(r, t, positionMs) } }
+                    note = res.fold({ f -> (f as? com.fidelis.cast.CastFormat.Refused)?.let { "Refused: ${it.why}" } }, { "Failed: ${it.message}" })
+                    if (note == null) found = null
+                }
+            }) { Text(r.name + (r.model?.let { " · $it" } ?: "")) }
+        }
+    }
+    note?.let { Text(it, color = Fx.Warn, style = MaterialTheme.typography.bodySmall) }
 }

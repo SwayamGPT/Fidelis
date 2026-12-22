@@ -287,3 +287,28 @@ the FLAC CRCs and MD5 are checked exactly as for a local file.
   rotated credentials, truncation), WebDAV and Subsonic fakes, an HTTPS pin check, and cache
   corruption.
 - **UI:** Now Playing → ⋮ → Network sources (Android), and the Network page (Windows).
+
+## Casting (P10)
+
+The `cast` module sends music to DLNA/UPnP renderers (streamers, network players). The other
+device becomes the playback engine.
+
+- **Discovery:** SSDP M-SEARCH for MediaRenderer devices, then each device's description for its
+  AVTransport, RenderingControl and ConnectionManager services.
+- **Negotiation** from the renderer's `GetProtocolInfo` sink list:
+  1. the original FLAC if the renderer accepts it;
+  2. otherwise bit-exact LPCM: WAV with the decoded samples unchanged, or L16 for 16-bit files;
+  3. otherwise the cast is refused, with the reason.
+
+  Nothing is resampled, reduced in bit depth or encoded lossily.
+- **Serving:** a small HTTP/1.1 server with byte ranges that runs on Android and Windows alike.
+  It records which bytes were delivered, so the status reads "Cast · Original FLAC delivered"
+  only once every byte has gone out. Delivery is verified; what the renderer does afterwards
+  (its DSP, its DAC) is not.
+- **Control and recovery:** the position is polled every second. After a network outage, or a
+  renderer that lost the media (e.g. it rebooted), Fidelis sets the media again and seeks to the
+  last position.
+- **Tests:** a fake renderer covers SSDP, description, SOAP, range fetches, outages and a reboot,
+  plus a byte-exact FLAC delivery, a bit-exact WAV and PCM seeking.
+- **UI:** Now Playing → ⋮ → Cast to a streamer (Android), and "Cast to a streamer" on the Windows
+  Now Playing page.
