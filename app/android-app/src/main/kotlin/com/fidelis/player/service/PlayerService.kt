@@ -554,7 +554,8 @@ class PlayerService : Service() {
     }
 
     /** After a long pause the DAC is handed back to Android (and to other apps such as Spotify). */
-    private val idleRelease = Runnable { if (_ui.value.state != PlayState.PLAYING && direct.holding && _ui.value.index >= 0) engine.reopen() }
+    /** Paused for a while on Direct USB: give the DAC back to Android so other apps can play through it. */
+    private val idleRelease = Runnable { if (_ui.value.state != PlayState.PLAYING && direct.holding) engine.releaseOutput() }
 
     // ---- engine events (engine thread) --------------------------------------------------------
     private val listener = object : PlaybackListener {
@@ -642,7 +643,11 @@ class PlayerService : Service() {
                 if (_ui.value.state == PlayState.PLAYING) { pausedByFocus = true; engine.pause() }
             com.fidelis.audio.api.pipeline.PlaybackPolicy.Action.RESUME_IF_PAUSED_BY_POLICY ->
                 if (pausedByFocus) { pausedByFocus = false; engine.play() }
-            else -> { pausedByFocus = false; engine.pause() }
+            else -> {
+                // Another player took over: pause and hand the DAC back to Android at once
+                // (Direct USB would otherwise keep it, and the other app would play silence).
+                pausedByFocus = false; engine.pause(); engine.releaseOutput()
+            }
         }
     }
 

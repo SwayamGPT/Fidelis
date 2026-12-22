@@ -72,7 +72,8 @@ open class FakeSink(private val speed: Double = 50.0, private val capacityFrames
     @Synchronized override fun flush() { buf.clear(); playedFrames = 0; digest.reset() }
     override fun playedFrames(): Long { advance(); return synchronized(this) { playedFrames } }
     override fun pendingFrames(): Long { advance(); return synchronized(this) { (buf.size / bpf).toLong() } }
-    override fun close() {}
+    @Volatile var closes = 0
+    override fun close() { closes++ }
 }
 
 class PlaybackEngineTest {
@@ -134,6 +135,27 @@ class PlaybackEngineTest {
         assertContentEquals(a.raw + b.raw, sink.played.single().toByteArray(), "gapless, bit-exact")
         assertEquals(listOf(0 to Md5Status.VERIFIED, 1 to Md5Status.VERIFIED), rec.decoded)
         assertEquals(listOf(0, 1), rec.changes)
+    }
+
+    @Test fun releaseOutputWhilePausedFreesTheDeviceAndPlayReopensIt() {
+        assumeTrue(hasFlac())
+        val a = track(2.0, 24, 96_000, 1)
+        val sink = FakeSink(speed = 2.0); val rec = Recorder()
+        PlaybackEngine(sink, exact, rec, positionIntervalMs = 20).use { e ->
+            e.setQueue(listOf(item(0, a)))
+            waitFor { rec.lastPos > 200 }
+            e.pause(); waitFor { PlayState.PAUSED in rec.states }
+            val before = rec.lastPos
+            e.releaseOutput()
+            waitFor { sink.closes >= 1 }
+            Thread.sleep(150)
+            assertEquals(1, sink.opens.size, "released, not reopened while paused")
+            e.play()
+            waitFor { sink.opens.size == 2 && rec.lastPos > before + 100 }
+            assertTrue(rec.lastPos >= before, "resumes from where it paused")
+            waitFor { PlayState.ENDED in rec.states }
+        }
+        assertTrue(rec.errors.isEmpty())
     }
 
     @Test fun formatChangeReopensAtTheNewRate() {

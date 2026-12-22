@@ -66,7 +66,11 @@ object Lrc {
                 val end = if (i + 1 < words.size) words[i + 1].range.first else body.length
                 LyricWord(ms(m), body.substring(m.range.last + 1, end).trim())
             }.filter { it.text.isNotEmpty() }
-            for (t in tags) timed += LyricLine(ms(t), cleanText, wordList)
+            for (t in tags) {
+                // Text before the first word tag is sung from the line's start.
+                val lead = if (words.isNotEmpty()) body.substring(0, words.first().range.first).trim() else ""
+                timed += LyricLine(ms(t), cleanText, if (lead.isNotEmpty()) listOf(LyricWord(ms(t), lead)) + wordList else wordList)
+            }
         }
         // [offset:+n] means the lyrics come n ms earlier (LRC convention).
         val lines = if (timed.isNotEmpty()) timed.map { l -> l.copy(startMs = (l.startMs!! - offset).coerceAtLeast(0), words = l.words.map { it.copy(startMs = (it.startMs - offset).coerceAtLeast(0)) }) }
@@ -134,4 +138,17 @@ class LyricsFinder(private val cacheDir: File?, private val online: () -> Boolea
         }
         return sb.toString()
     }
+}
+
+/** Timing helpers for synced lyrics displays. */
+object LyricsTiming {
+    /** How far (0..1) the playback is through line [i] (until the next line starts; 4 s for the last). */
+    fun lineProgress(l: Lyrics, i: Int, positionMs: Long): Float {
+        val start = l.lines.getOrNull(i)?.startMs ?: return 0f
+        val end = l.lines.drop(i + 1).firstNotNullOfOrNull { it.startMs }?.takeIf { it > start } ?: (start + 4000)
+        return ((positionMs - start).toFloat() / (end - start)).coerceIn(0f, 1f)
+    }
+
+    /** Progress through an instrumental break (a blank line); same as [lineProgress]. */
+    fun breakProgress(l: Lyrics, i: Int, positionMs: Long): Float = lineProgress(l, i, positionMs)
 }

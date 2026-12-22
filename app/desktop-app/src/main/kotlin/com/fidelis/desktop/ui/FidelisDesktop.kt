@@ -236,6 +236,11 @@ fun PageTitle(title: String, subtitle: String? = null, trailing: @Composable () 
 @Composable
 private fun NowPlayingPage(app: DesktopApp, ui: PlayerUi, cover: Cover?, onBrowse: () -> Unit) {
     val t = ui.current
+    // Synced lyrics: loaded per track, positioned by a smooth clock; the full view covers the page.
+    var lyricsOpen by remember { mutableStateOf(false) }
+    var lyricsOnline by remember { mutableStateOf(app.player?.lyricsOnline ?: false) }
+    val lyrics = rememberLyrics(t?.key) { val p = app.player; if (p != null && t != null) p.loadLyrics(t) else null }
+    val lyricPos = rememberSmoothPosition(ui.positionMs, ui.state == PlayState.PLAYING)
     val accent = MaterialTheme.colorScheme.primary
     Box(Modifier.fillMaxSize()) {
         val small = t?.let { BackdropCache.get(it.key) }
@@ -295,10 +300,13 @@ private fun NowPlayingPage(app: DesktopApp, ui: PlayerUi, cover: Cover?, onBrows
                 }
                 Spacer(Modifier.height(20.dp))
                 HiFiReadout(ui)
-                app.player?.let { p -> LyricsPanel(p, t, ui.positionMs) }
+                Spacer(Modifier.height(16.dp))
+                LyricsCard(lyrics, lyricPos, lyricsOnline, onEnableOnline = { app.player?.lyricsOnline = true; lyricsOnline = true; lyrics.generation++ }, onOpen = { lyricsOpen = true })
                 app.player?.let { p -> CastSection(p, t, ui.positionMs) }
           }
         }
+        val lx = lyrics.lyrics
+        if (lyricsOpen && lx != null) LyricsFullView(lx, lyricPos, t.title, t.artist, onSeek = { app.player?.seek(it) }, onClose = { lyricsOpen = false }, textSize = 34f)
     }
 }
 
@@ -326,7 +334,7 @@ private fun Transport(app: DesktopApp, ui: PlayerUi, big: Boolean) {
         IconButton(onClick = { p?.toggleShuffle() }) { Icon(FIcons.Shuffle, if (ui.shuffle) "Shuffle on" else "Shuffle off", tint = if (ui.shuffle) accent else Fx.c.textTertiary) }
         IconButton(onClick = { p?.previous() }, enabled = p != null) { Icon(FIcons.Prev, "Previous", tint = Fx.c.onSurface, modifier = Modifier.size(if (big) 34.dp else 26.dp)) }
         Box(Modifier.size(size).background(accent, CircleShape).clickable(enabled = p != null && ui.queue.isNotEmpty()) { app.toggleLocal() }, contentAlignment = Alignment.Center) {
-            Icon(if (ui.state == PlayState.PLAYING) FIcons.Pause else FIcons.Play, "Play or pause", tint = Fx.c.background, modifier = Modifier.size(size * 0.5f))
+            Icon(if (ui.state == PlayState.PLAYING) FIcons.Pause else FIcons.Play, "Play or pause", tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(size * 0.5f))
         }
         IconButton(onClick = { p?.next() }, enabled = p != null) { Icon(FIcons.Next, "Next", tint = Fx.c.onSurface, modifier = Modifier.size(if (big) 34.dp else 26.dp)) }
         IconButton(onClick = { p?.setRepeat(RepeatMode.entries[(ui.repeat.ordinal + 1) % RepeatMode.entries.size]) }) {
@@ -586,38 +594,6 @@ private fun reportColor(r: com.fidelis.audio.api.pipeline.PlaybackReport) = when
     com.fidelis.audio.api.pipeline.EvidenceState.VERIFIED -> Fx.c.success
     com.fidelis.audio.api.pipeline.EvidenceState.FAILED -> Fx.c.error
     else -> Fx.c.warning
-}
-
-@Composable
-private fun LyricsPanel(p: com.fidelis.desktop.player.DesktopPlayer, t: com.fidelis.desktop.library.DesktopTrack, positionMs: Long) {
-    var shown by remember { mutableStateOf(false) }
-    var lyrics by remember(t.key) { mutableStateOf<com.fidelis.library.lyrics.Lyrics?>(null) }
-    var loaded by remember(t.key) { mutableStateOf(false) }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        TextButton(onClick = { shown = !shown }) { Text(if (shown) "Hide lyrics" else "Lyrics") }
-        if (shown) {
-            var online by remember { mutableStateOf(p.lyricsOnline) }
-            Checkbox(online, { online = it; p.lyricsOnline = it; loaded = false })
-            Text("Look up online (LRCLIB)", style = MaterialTheme.typography.labelSmall, color = Fx.c.textSecondary)
-        }
-    }
-    if (!shown) return
-    LaunchedEffect(t.key, loaded) {
-        if (!loaded) { lyrics = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { p.loadLyrics(t) }.getOrNull() }; loaded = true }
-    }
-    val l = lyrics
-    when {
-        !loaded -> Text("Looking for lyrics…", color = Fx.c.textSecondary)
-        l == null || l.lines.isEmpty() -> Text("No lyrics found (embedded tags, a .lrc next to the file" + (if (p.lyricsOnline) ", LRCLIB)" else ")"), color = Fx.c.textSecondary)
-        !l.synced -> Text(l.lines.joinToString("\n") { it.text })
-        else -> {
-            val cur = l.lineAt(positionMs)
-            for (i in (cur - 2).coerceAtLeast(0)..minOf(l.lines.size - 1, cur + 4))
-                Text(l.lines[i].text.ifBlank { "♪" }, style = if (i == cur) MaterialTheme.typography.titleLarge else MaterialTheme.typography.bodyLarge,
-                    color = if (i == cur) Fx.c.onSurface else Fx.c.textTertiary)
-            Text("Source: ${l.source}", style = MaterialTheme.typography.labelSmall, color = Fx.c.textTertiary)
-        }
-    }
 }
 
 /** DLNA/UPnP casting of the current track (original FLAC, else bit-exact WAV/L16, else refused). */

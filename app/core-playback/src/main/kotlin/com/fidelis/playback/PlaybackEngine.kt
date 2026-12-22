@@ -90,6 +90,7 @@ class PlaybackEngine(
         data class ReplaceQueue(val items: List<QueueItem>) : Cmd
         data object Stop : Cmd
         data object Reopen : Cmd
+        data object ReleaseOutput : Cmd
         data object Reconfigure : Cmd
         data object Quit : Cmd
         class Report(val result: java.util.concurrent.CompletableFuture<com.fidelis.audio.api.pipeline.PlaybackReport?>) : Cmd
@@ -205,6 +206,12 @@ class PlaybackEngine(
      * paused. Nothing is played through a route that was chosen for another device.
      */
     fun reopen() = cmds.put(Cmd.Reopen)
+    /**
+     * While not playing: closes the output so other apps can use the device (for example a USB DAC
+     * Fidelis drives directly), without reopening it. The next play reopens it at the same
+     * position. Ignored while playing.
+     */
+    fun releaseOutput() = cmds.put(Cmd.ReleaseOutput)
     /** DSP settings changed: re-plan and rebuild the renderer at the current position; keeps playing if it was. */
     fun reconfigure() = cmds.put(Cmd.Reconfigure)
     /** Clipping and peak of the active DSP path (null when bit-perfect). */
@@ -385,6 +392,10 @@ class PlaybackEngine(
             is Cmd.ReplaceQueue -> replace(c.items)
             is Cmd.Report -> c.result.complete(runCatching { buildReport() }.getOrNull())
             Cmd.Stop -> { generation++; sink.pause(); sinkFlush(); closeDecoder(); boundaries.clear(); pendingNext = null; draining = false; eosSignalled = false; setState(PlayState.IDLE) }
+            Cmd.ReleaseOutput -> if (state != PlayState.PLAYING && sinkFormat != null) {
+                sink.pause(); sink.close(); sinkFormat = null
+                if (state == PlayState.PAUSED) outputFault = true // reopened (and re-cued) on the next play
+            }
             Cmd.Reopen -> {
                 val idx = audibleIndex.takeIf { it in queue.indices } ?: decIndex
                 if (idx in queue.indices) {

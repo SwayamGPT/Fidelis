@@ -50,3 +50,15 @@ class LrcTest {
         assertNull(f.jsonString("""{"syncedLyrics":null}""", "syncedLyrics"))
     }
 }
+
+class LyricsTimingTest {
+    @org.junit.Test fun progressThroughLinesAndBreaks() {
+        val l = Lrc.parse("[00:10.00]One\n[00:14.00]\n[00:30.00]Two <00:30.00>wo<00:31.00>rds")
+        kotlin.test.assertEquals(0.5f, LyricsTiming.lineProgress(l, 0, 12_000), 0.001f)
+        kotlin.test.assertEquals(0.5f, LyricsTiming.breakProgress(l, 1, 22_000), 0.001f)
+        kotlin.test.assertEquals(1f, LyricsTiming.lineProgress(l, 2, 40_000), 0.001f)
+        kotlin.test.assertEquals(0f, LyricsTiming.lineProgress(l, 0, 5_000), 0.001f)
+        val w = Lrc.parse("[00:20.00]Word <00:21.00>by <00:22.00>word").lines.single().words
+        kotlin.test.assertEquals(listOf("Word", "by", "word"), w.map { it.text }); kotlin.test.assertEquals(20_000L, w.first().startMs)
+    }
+}

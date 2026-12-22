@@ -73,6 +73,12 @@ fun NowPlayingScreen(
     val item = ui.queue.getOrNull(ui.index)
     var inspecting by remember { mutableStateOf<com.fidelis.playback.QueueItem?>(null) }
     var casting by remember { mutableStateOf(false) }
+    // Lyrics: loaded per track, positioned by a smooth clock, opened full screen on tap.
+    var lyricsOpen by remember { mutableStateOf(false) }
+    var lyricsOnline by remember { mutableStateOf(service?.lyricsOnline() ?: false) }
+    val lyrics = rememberLyrics(item?.id) { if (service != null && item != null) service.loadLyrics(item) else null }
+    val lyricPos = rememberSmoothPosition(ui.positionMs, ui.state == PlayState.PLAYING)
+    val lyricsUi = LyricsUiState(lyrics, lyricPos, lyricsOnline, onEnableOnline = { service?.setLyricsOnline(true); lyricsOnline = true; lyrics.generation++ }, onOpen = { lyricsOpen = true })
     Box(Modifier.fillMaxSize()) {
         // Backdrop: the cover, small and blurred (cached), faded into the background. Styles with their own
         // backdrop (gradient, app-wide blurred cover) and "reduce transparency" skip it.
@@ -114,21 +120,27 @@ fun NowPlayingScreen(
                 sp != null && spUi?.session == com.fidelis.spotify.Session.SPOTIFY && spState != null && meta != null ->
                     Box(Modifier.fillMaxSize().padding(16.dp)) { SpotifyNowPlaying(sp, spState, meta) }
                 service == null || item == null -> EmptyState("Nothing playing", "Pick something from your library, or find it on Soulseek.", "Browse library", onBrowse)
-                else -> Player(service, ui, item.title, item.artist, item.album, art, size)
+                else -> Player(service, ui, item.title, item.artist, item.album, art, size, lyricsUi)
             }
+        }
+        // Full-screen synced lyrics.
+        val lx = lyrics.lyrics
+        if (lyricsOpen && lx != null && item != null && service != null) {
+            androidx.activity.compose.BackHandler { lyricsOpen = false }
+            LyricsFullView(lx, lyricPos, item.title, item.artist, onSeek = { service.seekTo(it) }, onClose = { lyricsOpen = false })
         }
     }
 }
 
 @Composable
-private fun Player(svc: PlayerService, ui: PlayerUiState, title: String, artist: String, album: String, art: ImageBitmap?, size: SizeClass) {
+private fun Player(svc: PlayerService, ui: PlayerUiState, title: String, artist: String, album: String, art: ImageBitmap?, size: SizeClass, lyricsUi: LyricsUiState) {
     val page = Fx.t.spacing.page.dp
     if (size == SizeClass.COMPACT) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = page)) {
             Spacer(Modifier.height(12.dp))
             Cover(art, title, album, Modifier.fillMaxWidth().widthIn(max = 520.dp).align(Alignment.CenterHorizontally))
             Spacer(Modifier.height(24.dp))
-            PlayerDetails(svc, ui, title, artist, album)
+            PlayerDetails(svc, ui, title, artist, album, lyricsUi)
         }
     } else {
         // Wide screens: artwork beside the details.
@@ -136,7 +148,7 @@ private fun Player(svc: PlayerService, ui: PlayerUiState, title: String, artist:
             Box(Modifier.weight(0.45f).fillMaxHeight(), contentAlignment = Alignment.Center) { Cover(art, title, album, Modifier.widthIn(max = 480.dp).fillMaxWidth()) }
             Column(Modifier.weight(0.55f).fillMaxHeight().verticalScroll(rememberScrollState())) {
                 Spacer(Modifier.height(24.dp))
-                PlayerDetails(svc, ui, title, artist, album)
+                PlayerDetails(svc, ui, title, artist, album, lyricsUi)
             }
         }
     }
@@ -157,7 +169,7 @@ private fun Cover(art: ImageBitmap?, title: String, album: String, modifier: Mod
 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
-private fun PlayerDetails(svc: PlayerService, ui: PlayerUiState, title: String, artist: String, album: String) {
+private fun PlayerDetails(svc: PlayerService, ui: PlayerUiState, title: String, artist: String, album: String, lyricsUi: LyricsUiState) {
     var details by remember { mutableStateOf(false) }
     var dragging by remember { mutableStateOf<Float?>(null) }
     val accent = MaterialTheme.colorScheme.primary
@@ -217,7 +229,8 @@ private fun PlayerDetails(svc: PlayerService, ui: PlayerUiState, title: String, 
         Spacer(Modifier.height(20.dp))
         HiFiReadout(ui) { details = !details }
         if (details) OutputDetails(ui, svc)
-        ui.queue.getOrNull(ui.index)?.let { LyricsView(svc, it, ui.positionMs) }
+        Spacer(Modifier.height(12.dp))
+        LyricsCard(lyricsUi.holder, lyricsUi.pos, lyricsUi.online, lyricsUi.onEnableOnline, lyricsUi.onOpen)
         ui.error?.let { Text(it, color = Fx.c.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp)) }
         Spacer(Modifier.height(24.dp))
     }
@@ -391,41 +404,6 @@ private fun Spectrum(points: List<Pair<Double, Double>>) {
 }
 
 /** Lyrics, following the playback position when they are synced. Hidden until asked for. */
-@Composable
-private fun LyricsView(svc: PlayerService, item: com.fidelis.playback.QueueItem, positionMs: Long) {
-    var shown by remember { mutableStateOf(false) }
-    var lyrics by remember(item.id) { mutableStateOf<com.fidelis.library.lyrics.Lyrics?>(null) }
-    var loaded by remember(item.id) { mutableStateOf(false) }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        TextButton(onClick = { shown = !shown }) { Text(if (shown) "Hide lyrics" else "Lyrics") }
-        if (shown) {
-            var online by remember { mutableStateOf(svc.lyricsOnline()) }
-            androidx.compose.material3.Checkbox(online, { online = it; svc.setLyricsOnline(it); loaded = false })
-            Text("Look up online (LRCLIB)", style = MaterialTheme.typography.labelSmall, color = Fx.c.textSecondary)
-        }
-    }
-    if (!shown) return
-    LaunchedEffect(item.id, loaded) {
-        if (!loaded) { lyrics = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { svc.loadLyrics(item) }.getOrNull() }; loaded = true }
-    }
-    val l = lyrics
-    when {
-        !loaded -> Text("Looking for lyrics…", color = Fx.c.textSecondary, style = MaterialTheme.typography.bodySmall)
-        l == null || l.lines.isEmpty() -> Text("No lyrics found (embedded tags, a .lrc next to the file" + (if (svc.lyricsOnline()) ", LRCLIB)" else ")"), color = Fx.c.textSecondary, style = MaterialTheme.typography.bodySmall)
-        !l.synced -> Text(l.lines.joinToString("\n") { it.text }, style = MaterialTheme.typography.bodyMedium, color = Fx.c.onSurface)
-        else -> {
-            val cur = l.lineAt(positionMs)
-            Column {
-                for (i in (cur - 2).coerceAtLeast(0)..minOf(l.lines.size - 1, cur + 3)) {
-                    Text(l.lines[i].text.ifBlank { "♪" }, style = if (i == cur) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyMedium,
-                        color = if (i == cur) Fx.c.onSurface else Fx.c.textTertiary, fontWeight = if (i == cur) FontWeight.SemiBold else FontWeight.Normal)
-                }
-                Text("Source: ${l.source}", style = MaterialTheme.typography.labelSmall, color = Fx.c.textTertiary)
-            }
-        }
-    }
-}
-
 /** Finds DLNA/UPnP renderers and casts the current track to the chosen one. */
 @Composable
 private fun CastDialog(svc: PlayerService, onClose: () -> Unit) {
@@ -512,3 +490,6 @@ private fun QueueSheet(svc: PlayerService, ui: PlayerUiState, onClose: () -> Uni
         }
     }
 }
+
+/** Lyrics state handed from the screen to the player column. */
+class LyricsUiState(val holder: LyricsHolder, val pos: androidx.compose.runtime.MutableLongState, val online: Boolean, val onEnableOnline: () -> Unit, val onOpen: () -> Unit)
