@@ -78,19 +78,29 @@ object Codecs {
         override fun sniff(head: ByteArray) = test(head)
         override fun open(src: ByteSource): TrackDecoder { src.close(); throw FlacFormatException("$name is recognised but not supported yet") }
     }
-    /** RIFF/RF64/BW64 WAVE (decoder arrives in step 2). */
-    val WAV: CodecProvider = slot("WAV") { (magic(it, "RIFF") || magic(it, "RF64") || magic(it, "BW64")) && magic(it, "WAVE", 8) }
-    val AIFF: CodecProvider = slot("AIFF") { magic(it, "FORM") && (magic(it, "AIFF", 8) || magic(it, "AIFC", 8)) }
+    private inline fun guarded(src: ByteSource, open: () -> TrackDecoder): TrackDecoder =
+        try { open() } catch (e: com.fidelis.codec.pcm.PcmFormatException) { src.close(); throw FlacFormatException(e.message ?: "malformed file") }
+        catch (e: Throwable) { src.close(); throw e }
+
+    /** RIFF/RF64/BW64 WAVE; RIFX is recognised so it can be refused with a reason. */
+    val WAV: CodecProvider = object : CodecProvider {
+        override val codec = "WAV"
+        override fun sniff(head: ByteArray) = (magic(head, "RIFF") || magic(head, "RF64") || magic(head, "BW64") || magic(head, "RIFX")) && magic(head, "WAVE", 8)
+        override fun open(src: ByteSource): TrackDecoder = guarded(src) { com.fidelis.codec.wav.WavDecoder(src) }
+    }
+    val AIFF: CodecProvider = object : CodecProvider {
+        override val codec = "AIFF"
+        override fun sniff(head: ByteArray) = magic(head, "FORM") && (magic(head, "AIFF", 8) || magic(head, "AIFC", 8))
+        override fun open(src: ByteSource): TrackDecoder = guarded(src) { com.fidelis.codec.aiff.AiffDecoder(src) }
+    }
 
     /** Declared for the future; recognised so the library can say why a file is skipped. */
     val SLOTS = listOf(
-        WAV,
-        AIFF,
         slot("ALAC/AAC (MP4)") { magic(it, "ftyp", 4) },
         slot("Ogg (Vorbis/Opus)") { magic(it, "OggS") },
         slot("MP3") { magic(it, "ID3") || (it.size >= 2 && it[0] == 0xFF.toByte() && (it[1].toInt() and 0xE0) == 0xE0) },
     )
-    val ALL: List<CodecProvider> = listOf(FLAC, DSD) + SLOTS
+    val ALL: List<CodecProvider> = listOf(FLAC, DSD, WAV, AIFF) + SLOTS
 
     fun head(src: ByteSource, n: Int = 12): ByteArray {
         val b = ByteArray(n); var got = 0
@@ -103,22 +113,24 @@ object Codecs {
 
 /** Opens a supported file by its content (not its name). */
 object Decoders {
-    enum class Kind { FLAC, DSF, DFF, UNKNOWN }
+    enum class Kind { FLAC, DSF, DFF, WAV, AIFF, UNKNOWN }
 
     fun sniff(src: ByteSource): Kind {
-        val b = ByteArray(4)
-        if (src.read(0, b, 0, 4) < 4) return Kind.UNKNOWN
-        return when (String(b, Charsets.ISO_8859_1)) {
-            "fLaC" -> Kind.FLAC
-            "DSD " -> Kind.DSF
-            "FRM8" -> Kind.DFF
+        val h = Codecs.head(src)
+        if (h.size < 4) return Kind.UNKNOWN
+        return when {
+            Codecs.FLAC.sniff(h) -> Kind.FLAC
+            String(h, 0, 4, Charsets.ISO_8859_1) == "DSD " -> Kind.DSF
+            String(h, 0, 4, Charsets.ISO_8859_1) == "FRM8" -> Kind.DFF
+            Codecs.WAV.sniff(h) -> Kind.WAV
+            Codecs.AIFF.sniff(h) -> Kind.AIFF
             else -> Kind.UNKNOWN
         }
     }
 
     /** FLAC, or DSD (DSF/DFF) in its default mode (PCM conversion at [DsdDecoder.DEFAULT_PCM_RATE]-ish). */
     fun open(src: ByteSource): TrackDecoder {
-        val p = Codecs.find(src) ?: run { src.close(); throw FlacFormatException("not a FLAC, DSF or DFF file") }
+        val p = Codecs.find(src) ?: run { src.close(); throw FlacFormatException("not a FLAC, WAV, AIFF, DSF or DFF file") }
         return p.open(src)
     }
 

@@ -27,9 +27,12 @@ class CodecProviderTest {
     @Test fun providersAreFoundByContent() {
         assertEquals("FLAC", Codecs.find(ByteArraySource(flac(16, 1)))!!.codec)
         val wav = "RIFF\u0000\u0000\u0000\u0000WAVEfmt ".toByteArray(Charsets.ISO_8859_1)
-        val p = Codecs.find(ByteArraySource(wav))!!
-        assertEquals("WAV", p.codec); assertFalse(p.implemented)
-        val e = runCatching { Decoders.open(ByteArraySource(wav)) }.exceptionOrNull()
+        assertEquals("WAV", Codecs.find(ByteArraySource(wav))!!.codec)
+        assertTrue(Codecs.find(ByteArraySource(wav))!!.implemented)
+        val mp3 = "ID3\u0004\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000".toByteArray(Charsets.ISO_8859_1)
+        val p = Codecs.find(ByteArraySource(mp3))!!
+        assertEquals("MP3", p.codec); assertFalse(p.implemented)
+        val e = runCatching { Decoders.open(ByteArraySource(mp3)) }.exceptionOrNull()
         assertTrue(e?.message?.contains("not supported yet") == true, e?.message)
     }
 
