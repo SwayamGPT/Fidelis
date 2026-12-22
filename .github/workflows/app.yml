@@ -71,7 +71,7 @@ jobs:
         run: |
           sudo apt-get update -q && sudo apt-get install -y -q flac > /dev/null
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "$ANDROID_PLATFORM" "build-tools;$ANDROID_BUILD_TOOLS" "ndk;27.2.12479018" "cmake;3.22.1" > /dev/null
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "$ANDROID_PLATFORM" "build-tools;$ANDROID_BUILD_TOOLS" "ndk;27.2.12479018" "cmake;3.22.1" "platforms;android-34" > /dev/null
 
       - name: Fetch the Spotify App Remote SDK (SHA-256 pinned)
         run: android-app/fetch-spotify-sdk.sh
@@ -92,6 +92,7 @@ jobs:
           "-PspotifyClientId=$SPOTIFY_CLIENT_ID" "-PappVersionName=$VERSION" "-PappVersionCode=${{ github.run_number }}"
 
       - name: Theme screenshots (Android, 8 styles x light/dark, Paparazzi)
+        continue-on-error: true   # screenshots are for review; they never block the APK
         run: ./gradlew --no-daemon -Pscreenshots :android-app:recordPaparazziDebug --tests "*ThemeShotsTest*"
 
       - name: Upload theme screenshots
