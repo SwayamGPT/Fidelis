@@ -64,15 +64,15 @@ fun NetSourcesScreen(sources: SourceManager, onBack: () -> Unit, onPlay: (List<Q
             adding -> AddSource(sources) { adding = false; list = sources.sources() }
             c != null -> Browse(sources, c, path.value, { path.value = path.value + it }, onPlay)
             list.isEmpty() -> Text("Play music from a Subsonic or Navidrome server, a WebDAV folder or an SMB share. Fidelis fetches the original file and verifies it like a local one.",
-                color = Fx.TextDim)
+                color = Fx.c.textSecondary)
             else -> LazyColumn {
                 itemsIndexed(list) { _, s ->
                     Row(Modifier.fillMaxWidth().clickable { current = s; path.value = emptyList() }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(s.name, style = MaterialTheme.typography.titleMedium)
-                            Text("${s.kind} · ${s.url}" + (s.certificateSha256?.let { " · pinned" } ?: ""), style = MaterialTheme.typography.bodySmall, color = Fx.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("${s.kind} · ${s.url}" + (s.certificateSha256?.let { " · pinned" } ?: ""), style = MaterialTheme.typography.bodySmall, color = Fx.c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
-                        TextButton(onClick = { sources.remove(s.id); list = sources.sources() }) { Text("Remove", color = Fx.TextFaint) }
+                        TextButton(onClick = { sources.remove(s.id); list = sources.sources() }) { Text("Remove", color = Fx.c.textTertiary) }
                     }
                 }
             }
@@ -90,11 +90,11 @@ private fun Browse(sources: SourceManager, s: SourceConfig, path: List<RemoteEnt
                 .onSuccess { entries = it }.onFailure { error = it.message ?: it.javaClass.simpleName }
         }
     }
-    if (path.isNotEmpty()) Text(path.joinToString(" / ") { it.name }, style = MaterialTheme.typography.bodySmall, color = Fx.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    if (path.isNotEmpty()) Text(path.joinToString(" / ") { it.name }, style = MaterialTheme.typography.bodySmall, color = Fx.c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
     val e = entries
     when {
-        error != null -> Text("Could not list: $error", color = Fx.Bad)
-        e == null -> Text("Loading…", color = Fx.TextDim)
+        error != null -> Text("Could not list: $error", color = Fx.c.error)
+        e == null -> Text("Loading…", color = Fx.c.textSecondary)
         else -> LazyColumn {
             itemsIndexed(e) { i, it ->
                 Row(Modifier.fillMaxWidth().clickable {
@@ -106,8 +106,8 @@ private fun Browse(sources: SourceManager, s: SourceConfig, path: List<RemoteEnt
                     }
                 }.padding(vertical = 10.dp)) {
                     Text((if (it.dir) "▸ " else "♪ ") + it.name, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
-                        color = if (it.dir || audio(it.name, s.kind)) Fx.Text else Fx.TextFaint)
-                    it.size?.let { sz -> Text("%.1f MB".format(sz / 1e6), style = MaterialTheme.typography.labelSmall, color = Fx.TextFaint) }
+                        color = if (it.dir || audio(it.name, s.kind)) Fx.c.onSurface else Fx.c.textTertiary)
+                    it.size?.let { sz -> Text("%.1f MB".format(sz / 1e6), style = MaterialTheme.typography.labelSmall, color = Fx.c.textTertiary) }
                 }
             }
         }
@@ -130,7 +130,7 @@ private fun AddSource(sources: SourceManager, done: () -> Unit) {
     Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf("subsonic" to "Subsonic", "webdav" to "WebDAV", "smb" to "SMB").forEach { (k, l) ->
-                TextButton(onClick = { kind = k; pin = null }) { Text(l, color = if (kind == k) Fx.Text else Fx.TextFaint) }
+                TextButton(onClick = { kind = k; pin = null }) { Text(l, color = if (kind == k) Fx.c.onSurface else Fx.c.textTertiary) }
             }
         }
         OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -138,9 +138,9 @@ private fun AddSource(sources: SourceManager, done: () -> Unit) {
         if (kind == "smb") OutlinedTextField(share, { share = it }, label = { Text("Share") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(user, { user = it }, label = { Text("User") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(password, { password = it }, label = { Text("Password") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
-        pin?.let { Text("Certificate fingerprint (pinned):\n$it", style = MaterialTheme.typography.bodySmall, color = Fx.TextDim) }
+        pin?.let { Text("Certificate fingerprint (pinned):\n$it", style = MaterialTheme.typography.bodySmall, color = Fx.c.textSecondary) }
         Text("Passwords are kept in the Android Keystore. A self-signed certificate is pinned after you confirm its fingerprint.",
-            style = MaterialTheme.typography.bodySmall, color = Fx.TextFaint)
+            style = MaterialTheme.typography.bodySmall, color = Fx.c.textTertiary)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = {
                 scope.launch {
@@ -158,6 +158,6 @@ private fun AddSource(sources: SourceManager, done: () -> Unit) {
             }) { Text("Check") }
             Button(onClick = { sources.add(kind, name, url, user, password, share, null, pin); done() }, enabled = url.isNotBlank() && status?.startsWith("Connected") == true) { Text("Save") }
         }
-        status?.let { Text(it, color = if (it.startsWith("Connected")) Fx.Good else Fx.TextDim) }
+        status?.let { Text(it, color = if (it.startsWith("Connected")) Fx.c.success else Fx.c.textSecondary) }
     }
 }

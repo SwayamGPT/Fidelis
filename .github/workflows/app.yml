@@ -91,6 +91,18 @@ jobs:
           ./gradlew --no-daemon test :android-app:lintDebug :android-app:assembleDebug
           "-PspotifyClientId=$SPOTIFY_CLIENT_ID" "-PappVersionName=$VERSION" "-PappVersionCode=${{ github.run_number }}"
 
+      - name: Theme screenshots (Android, 8 styles x light/dark, Paparazzi)
+        run: ./gradlew --no-daemon -Pscreenshots :android-app:recordPaparazziDebug --tests "*ThemeShotsTest*"
+
+      - name: Upload theme screenshots
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-theme-shots-${{ env.VERSION }}
+          path: app/android-app/src/test/snapshots/images/
+          retention-days: 14
+          if-no-files-found: warn
+
       - name: Name the debug APK
         run: mkdir -p dist && cp android-app/build/outputs/apk/debug/android-app-debug.apk "dist/fidelis-$VERSION-debug.apk"
 

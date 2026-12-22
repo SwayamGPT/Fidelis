@@ -53,6 +53,7 @@ import com.fidelis.acquisition.AlbumHit
 import com.fidelis.player.acquire.AcquireController
 import com.fidelis.player.acquire.AcquireUi
 import com.fidelis.player.ui.theme.Fx
+import com.fidelis.player.ui.theme.fxCard
 
 @Composable
 fun SearchScreen(acq: AcquireUi) {
@@ -67,23 +68,23 @@ fun SearchScreen(acq: AcquireUi) {
         ScreenTitle("Search", if (acq.connected) "Soulseek · signed in as ${acq.username}" else "Soulseek · ${acq.status}")
         OutlinedTextField(
             query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp), singleLine = true,
-            placeholder = { Text("Artist, album or track") }, shape = RoundedCornerShape(16.dp),
-            leadingIcon = { Icon(Icons.Default.Search, null, tint = Fx.TextDim) },
-            trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = { query = ""; AcquireController.clearSearch() }) { Icon(Icons.Default.Close, "Clear", tint = Fx.TextDim) } },
+            placeholder = { Text("Artist, album or track") }, shape = Fx.shape(16),
+            leadingIcon = { Icon(Icons.Default.Search, null, tint = Fx.c.textSecondary) },
+            trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = { query = ""; AcquireController.clearSearch() }) { Icon(Icons.Default.Close, "Clear", tint = Fx.c.textSecondary) } },
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { AcquireController.search(query) }),
             enabled = acq.connected,
         )
         Row(Modifier.padding(16.dp, 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            FilterChip(losslessOnly, { losslessOnly = !losslessOnly }, { Text("Lossless only") }, shape = RoundedCornerShape(50), border = null,
-                colors = FilterChipDefaults.filterChipColors(selectedContainerColor = MaterialTheme.colorScheme.primary, selectedLabelColor = Fx.Bg, containerColor = Fx.Surface, labelColor = Fx.TextDim))
+            FilterChip(losslessOnly, { losslessOnly = !losslessOnly }, { Text("Lossless only") }, shape = Fx.pill, border = null,
+                colors = FilterChipDefaults.filterChipColors(selectedContainerColor = MaterialTheme.colorScheme.primary, selectedLabelColor = MaterialTheme.colorScheme.onPrimary, containerColor = Fx.c.surface, labelColor = Fx.c.textSecondary))
             val s = acq.search
             if (s != null) Text(
                 (if (s.searching) "Searching… " else "") + "${s.albums.size} ${if (s.albums.size == 1) "album" else "albums"} · ${s.responses} users answered",
-                style = MaterialTheme.typography.bodySmall, color = Fx.TextDim)
+                style = MaterialTheme.typography.bodySmall, color = Fx.c.textSecondary)
         }
         val s = acq.search
-        if (s?.searching == true) LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(2.dp), color = MaterialTheme.colorScheme.primary, trackColor = Fx.Surface)
+        if (s?.searching == true) LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(2.dp), color = MaterialTheme.colorScheme.primary, trackColor = Fx.c.surface)
         when {
             !acq.connected -> EmptyState("Connecting to Soulseek…", acq.status)
             s == null -> EmptyState("Find music on Soulseek", "Search for an artist or album. Results are grouped into albums with their format and how good the source is. Downloads are fully decoded and checked before they reach your library.")
@@ -107,15 +108,15 @@ fun SearchScreen(acq: AcquireUi) {
 @Composable
 private fun AlbumHitCard(hit: AlbumHit, onClick: () -> Unit) {
     val accent = MaterialTheme.colorScheme.primary
-    Row(Modifier.fillMaxWidth().background(Fx.Surface, RoundedCornerShape(16.dp)).clickable(onClick = onClick).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(72.dp)) { AlbumArt(hit.artist, hit.album, hit.album, RoundedCornerShape(10.dp), Modifier.size(72.dp)) }
+    Row(Modifier.fillMaxWidth().fxCard(Fx.shape(16)).clickable(onClick = onClick).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(72.dp)) { AlbumArt(hit.artist, hit.album, hit.album, Fx.shape(10), Modifier.size(72.dp)) }
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Text(hit.album, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(listOfNotNull(hit.artist, hit.year).joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = Fx.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(listOfNotNull(hit.artist, hit.year).joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = Fx.c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.height(6.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Pill(hit.format, if (hit.lossless) accent else Fx.Warn)
+                Pill(hit.format, if (hit.lossless) accent else Fx.c.warning)
                 Pill("${hit.tracks.size} tr")
                 Pill(mb(hit.totalSize))
             }
@@ -124,7 +125,7 @@ private fun AlbumHitCard(hit: AlbumHit, onClick: () -> Unit) {
         }
         Column(horizontalAlignment = Alignment.End) {
             Text("${hit.score}", style = MaterialTheme.typography.titleLarge, color = scoreColor(hit.score))
-            Text("SCORE", style = MaterialTheme.typography.labelSmall, color = Fx.TextFaint)
+            Text("SCORE", style = MaterialTheme.typography.labelSmall, color = Fx.c.textTertiary)
         }
     }
 }
@@ -132,43 +133,44 @@ private fun AlbumHitCard(hit: AlbumHit, onClick: () -> Unit) {
 @Composable
 private fun SourceLine(hit: AlbumHit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(7.dp).background(if (hit.slotFree) Fx.Good else Fx.Warn, CircleShape))
+        Box(Modifier.size(7.dp).background(if (hit.slotFree) Fx.c.success else Fx.c.warning, CircleShape))
         Spacer(Modifier.width(6.dp))
         Text(
             "${hit.user} · " + (if (hit.slotFree) "free slot" else "queue ${hit.queueLength}") + " · %.1f MB/s".format(hit.uploadSpeed / 1e6),
-            style = MaterialTheme.typography.bodySmall, color = Fx.TextFaint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            style = MaterialTheme.typography.bodySmall, color = Fx.c.textTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
-private fun scoreColor(s: Int) = when { s >= 70 -> Fx.Good; s >= 45 -> Fx.Warn; else -> Fx.Bad }
+@Composable
+private fun scoreColor(s: Int) = when { s >= 70 -> Fx.c.success; s >= 45 -> Fx.c.warning; else -> Fx.c.error }
 
 @Composable
 private fun AlbumHitPage(hit: AlbumHit, acq: AcquireUi, onBack: () -> Unit) {
     val accent = MaterialTheme.colorScheme.primary
     LazyColumn(Modifier.fillMaxSize()) {
         item {
-            IconButton(onClick = onBack, Modifier.padding(4.dp)) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Fx.Text) }
+            IconButton(onClick = onBack, Modifier.padding(4.dp)) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Fx.c.onSurface) }
             Row(Modifier.padding(20.dp, 0.dp, 20.dp, 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                AlbumArt(hit.artist, hit.album, hit.album, RoundedCornerShape(14.dp), Modifier.size(112.dp))
+                AlbumArt(hit.artist, hit.album, hit.album, Fx.shape(14), Modifier.size(112.dp))
                 Spacer(Modifier.width(16.dp))
                 Column {
                     Text(hit.album, style = MaterialTheme.typography.titleLarge, maxLines = 3, overflow = TextOverflow.Ellipsis)
                     Text(listOfNotNull(hit.artist, hit.year).joinToString(" · "), style = MaterialTheme.typography.bodyMedium, color = accent)
                     Spacer(Modifier.height(6.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { Pill(hit.format, if (hit.lossless) accent else Fx.Warn); Pill(mb(hit.totalSize)) }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { Pill(hit.format, if (hit.lossless) accent else Fx.c.warning); Pill(mb(hit.totalSize)) }
                 }
             }
             Column(Modifier.padding(horizontal = 20.dp)) {
                 SourceLine(hit)
                 Spacer(Modifier.height(12.dp))
-                Button(onClick = { AcquireController.download(hit); onBack() }, Modifier.fillMaxWidth(), shape = RoundedCornerShape(50), enabled = hit.lossless) {
+                Button(onClick = { AcquireController.download(hit); onBack() }, Modifier.fillMaxWidth(), shape = Fx.pill, enabled = hit.lossless) {
                     Icon(FIcons.Download, null, Modifier.size(20.dp)); Spacer(Modifier.width(8.dp))
                     Text(if (hit.lossless) "Download album" else "Not lossless: Fidelis only imports FLAC")
                 }
                 if (acq.conditions.metered && !acq.mobileDataAllowed) Text("You're on mobile data: Fidelis will ask before downloading.",
-                    style = MaterialTheme.typography.bodySmall, color = Fx.Warn, modifier = Modifier.padding(top = 6.dp))
+                    style = MaterialTheme.typography.bodySmall, color = Fx.c.warning, modifier = Modifier.padding(top = 6.dp))
                 Spacer(Modifier.height(12.dp))
-                Text("TRACKS", style = MaterialTheme.typography.labelSmall, color = Fx.TextFaint)
+                Text("TRACKS", style = MaterialTheme.typography.labelSmall, color = Fx.c.textTertiary)
             }
         }
         items(hit.tracks, key = { it.path }) { f ->
@@ -176,7 +178,7 @@ private fun AlbumHitPage(hit: AlbumHit, acq: AcquireUi, onBack: () -> Unit) {
                 Column(Modifier.weight(1f)) {
                     Text(f.basename.substringBeforeLast('.'), style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text(listOfNotNull(f.extension.uppercase(), f.bitDepth?.let { b -> f.sampleRate?.let { "$b/${khz(it)}" } }, f.durationSec?.let { fmtTime(it * 1000L) }, mb(f.size)).joinToString(" · "),
-                        style = MaterialTheme.typography.bodySmall, color = Fx.TextFaint)
+                        style = MaterialTheme.typography.bodySmall, color = Fx.c.textTertiary)
                 }
                 if (f.extension == "flac") IconButton(onClick = { AcquireController.download(hit, listOf(f)) }) { Icon(FIcons.Download, "Download track", tint = accent) }
             }
@@ -191,26 +193,26 @@ private fun SignIn(acq: AcquireUi) {
     var pass by rememberSaveable { mutableStateOf("") }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         ScreenTitle("Search", "Soulseek, straight from this phone")
-        Column(Modifier.padding(16.dp).background(Fx.Surface, RoundedCornerShape(20.dp)).padding(20.dp)) {
+        Column(Modifier.padding(16.dp).fxCard(Fx.shape(20)).padding(20.dp)) {
             Text("Sign in to Soulseek", style = MaterialTheme.typography.titleLarge)
             Spacer(Modifier.height(6.dp))
             Text("Fidelis connects to Soulseek itself: no computer, no slskd. New to Soulseek? Choose a username and password: the account is created the first time you sign in. Keep the password; Soulseek cannot reset it.",
-                style = MaterialTheme.typography.bodyMedium, color = Fx.TextDim)
+                style = MaterialTheme.typography.bodyMedium, color = Fx.c.textSecondary)
             Spacer(Modifier.height(16.dp))
-            OutlinedTextField(user, { user = it }, Modifier.fillMaxWidth(), label = { Text("Username") }, singleLine = true, shape = RoundedCornerShape(12.dp))
+            OutlinedTextField(user, { user = it }, Modifier.fillMaxWidth(), label = { Text("Username") }, singleLine = true, shape = Fx.shape(12))
             Spacer(Modifier.height(8.dp))
-            OutlinedTextField(pass, { pass = it }, Modifier.fillMaxWidth(), label = { Text("Password") }, singleLine = true, shape = RoundedCornerShape(12.dp),
+            OutlinedTextField(pass, { pass = it }, Modifier.fillMaxWidth(), label = { Text("Password") }, singleLine = true, shape = Fx.shape(12),
                 visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
-            acq.loginError?.let { Text(it, color = Fx.Bad, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp)) }
+            acq.loginError?.let { Text(it, color = Fx.c.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp)) }
             Spacer(Modifier.height(16.dp))
-            Button(onClick = { AcquireController.signIn(user, pass) }, Modifier.fillMaxWidth(), shape = RoundedCornerShape(50), enabled = user.isNotBlank() && pass.isNotBlank()) {
+            Button(onClick = { AcquireController.signIn(user, pass) }, Modifier.fillMaxWidth(), shape = Fx.pill, enabled = user.isNotBlank() && pass.isNotBlank()) {
                 Text(if (acq.status == "connecting") "Signing in…" else "Sign in")
             }
         }
         Column(Modifier.padding(horizontal = 24.dp)) {
-            Text("• Your library is shared back on Wi-Fi only (2 upload slots), never on mobile data or a low battery.", style = MaterialTheme.typography.bodySmall, color = Fx.TextDim)
-            Text("• On mobile data Fidelis asks before downloading, with the size.", style = MaterialTheme.typography.bodySmall, color = Fx.TextDim)
-            Text("• Only acquire music you have the right to.", style = MaterialTheme.typography.bodySmall, color = Fx.TextDim)
+            Text("• Your library is shared back on Wi-Fi only (2 upload slots), never on mobile data or a low battery.", style = MaterialTheme.typography.bodySmall, color = Fx.c.textSecondary)
+            Text("• On mobile data Fidelis asks before downloading, with the size.", style = MaterialTheme.typography.bodySmall, color = Fx.c.textSecondary)
+            Text("• Only acquire music you have the right to.", style = MaterialTheme.typography.bodySmall, color = Fx.c.textSecondary)
         }
     }
 }

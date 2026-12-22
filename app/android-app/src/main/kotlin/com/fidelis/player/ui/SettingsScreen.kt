@@ -1,5 +1,7 @@
 package com.fidelis.player.ui
 
+import com.fidelis.player.ui.theme.fxCard
+import androidx.compose.foundation.layout.heightIn
 import android.content.ClipData
 import android.content.ClipboardManager
 import androidx.compose.foundation.layout.Arrangement
@@ -45,78 +47,82 @@ fun SettingsScreen(svc: PlayerService, onBack: () -> Unit) {
     val ui by svc.ui.collectAsState()
     val acq by AcquireController.ui.collectAsState()
     val ctx = LocalContext.current
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = Fx.t.spacing.page.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = onBack) { Text("‹ Back") }
-            Text("Settings", style = MaterialTheme.typography.titleLarge)
+            Text("Settings", style = MaterialTheme.typography.headlineMedium)
         }
 
-        Section("Appearance")
-        var black by remember { mutableStateOf(svc.blackTheme()) }
-        Toggle("Pure black (AMOLED)", "Black backgrounds: easier on OLED screens and battery.", black) { black = it; svc.setBlackTheme(it) }
-
-        Section("Playback")
-        Choice("Crossfade", ui.crossfadeMs.takeIf { it > 0 } ?: svc.crossfadeMs(), listOf(0, 2000, 4000, 6000, 10000), { if (it == 0) "off (gapless)" else "${it / 1000} s" }) { svc.setCrossfade(it) }
-        var lyricsOnline by remember { mutableStateOf(svc.lyricsOnline()) }
-        Toggle("Look up lyrics online (LRCLIB)", "Only when a file has no lyrics of its own.", lyricsOnline) { lyricsOnline = it; svc.setLyricsOnline(it) }
-
-        Choice("Buffer", svc.bufferProfile(), com.fidelis.audio.api.pipeline.BufferProfile.entries.toList(), { it.label }) { svc.setBufferProfile(it) }
-        var adaptive by remember { mutableStateOf(svc.adaptiveQuality()) }
-        Toggle("Lower processing quality if the phone can't keep up", "Only when processing (EQ, resampling) is on; always shown in the playback report.", adaptive) { adaptive = it; svc.setAdaptiveQuality(it) }
-
-        Section("Downloads")
-        Toggle("Allow downloads on mobile data", "Off: downloads wait for Wi-Fi (sharing always does).", acq.mobileDataAllowed) { AcquireController.setMobileDataAllowed(it) }
-        Choice("Reject downloads that are", AcquireController.inspectPolicy(), com.fidelis.library.inspect.InspectPolicy.entries.toList(), { it.label }) { AcquireController.setInspectPolicy(it) }
-
-        Section("Updates")
-        val upd by com.fidelis.player.update.AppUpdater.state.collectAsState()
-        var auto by remember { mutableStateOf(com.fidelis.player.update.AppUpdater.autoCheck(ctx)) }
-        Toggle("Check for updates automatically", "Once a day, from the project's GitHub releases. You always confirm the install.", auto) { auto = it; com.fidelis.player.update.AppUpdater.setAutoCheck(ctx, it) }
-        var pre by remember { mutableStateOf(com.fidelis.player.update.AppUpdater.testBuilds(ctx)) }
-        Toggle("Include test versions", "0.x and -suffix versions are marked as pre-releases.", pre) { pre = it; com.fidelis.player.update.AppUpdater.setTestBuilds(ctx, it) }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            OutlinedButton(onClick = { com.fidelis.player.update.AppUpdater.check(ctx) }) { Text("Check now") }
-            Text("  " + when (val s = upd) {
-                is com.fidelis.player.update.UpdateState.Checking -> "Checking…"
-                is com.fidelis.player.update.UpdateState.UpToDate -> "Up to date (${s.version})"
-                is com.fidelis.player.update.UpdateState.Available -> "${s.release.version} available"
-                is com.fidelis.player.update.UpdateState.Downloading -> "Downloading ${s.percent}%"
-                is com.fidelis.player.update.UpdateState.Installing -> "Installing…"
-                is com.fidelis.player.update.UpdateState.Failed -> s.message
-                else -> "Installed: ${com.fidelis.player.update.AppUpdater.currentVersion(ctx)}"
-            }, style = MaterialTheme.typography.bodySmall, color = Fx.TextDim)
+        SettingsGroup("Appearance") {
+            AppearanceSettings()
         }
-        (upd as? com.fidelis.player.update.UpdateState.Available)?.let { TextButton(onClick = { com.fidelis.player.update.AppUpdater.install(ctx) }) { Text("Update to ${it.release.version}") } }
+        SettingsGroup("Playback") {
+            Choice("Crossfade", ui.crossfadeMs.takeIf { it > 0 } ?: svc.crossfadeMs(), listOf(0, 2000, 4000, 6000, 10000), { if (it == 0) "off (gapless)" else "${it / 1000} s" }) { svc.setCrossfade(it) }
+            var lyricsOnline by remember { mutableStateOf(svc.lyricsOnline()) }
+            Toggle("Look up lyrics online (LRCLIB)", "Only when a file has no lyrics of its own.", lyricsOnline) { lyricsOnline = it; svc.setLyricsOnline(it) }
 
-        Section("Advanced")
-        Toggle("Show technical details", "Signal path, verification checks, stream statistics and diagnostics on the main screens.", advanced) { svc.setAdvanced(it) }
-        Text("Reports", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-        PlaybackReportSection(svc)
-        Text("Soulseek connection", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-        if (acq.diagnostics.isNotEmpty()) Text(acq.diagnostics, style = MaterialTheme.typography.bodySmall, color = Fx.TextDim)
-        OutlinedButton(onClick = {
-            ctx.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Fidelis connection log", AcquireController.connectionLog()))
-            AcquireController.showMessage("Connection log copied")
-        }) { Text("Copy connection log") }
-        Text("Hardware", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-        CertifySection(svc)
-        if (!ui.dumpGranted) Text("To let Fidelis read what Android's mixer does, run once from a computer: adb shell pm grant ${ctx.packageName} android.permission.DUMP",
-            style = MaterialTheme.typography.bodySmall, color = Fx.TextDim)
+            Choice("Buffer", svc.bufferProfile(), com.fidelis.audio.api.pipeline.BufferProfile.entries.toList(), { it.label }) { svc.setBufferProfile(it) }
+            var adaptive by remember { mutableStateOf(svc.adaptiveQuality()) }
+            Toggle("Lower processing quality if the phone can't keep up", "Only when processing (EQ, resampling) is on; always shown in the playback report.", adaptive) { adaptive = it; svc.setAdaptiveQuality(it) }
+        }
+        SettingsGroup("Downloads") {
+            Toggle("Allow downloads on mobile data", "Off: downloads wait for Wi-Fi (sharing always does).", acq.mobileDataAllowed) { AcquireController.setMobileDataAllowed(it) }
+            Choice("Reject downloads that are", AcquireController.inspectPolicy(), com.fidelis.library.inspect.InspectPolicy.entries.toList(), { it.label }) { AcquireController.setInspectPolicy(it) }
+        }
+        SettingsGroup("Updates") {
+            val upd by com.fidelis.player.update.AppUpdater.state.collectAsState()
+            var auto by remember { mutableStateOf(com.fidelis.player.update.AppUpdater.autoCheck(ctx)) }
+            Toggle("Check for updates automatically", "Once a day, from the project's GitHub releases. You always confirm the install.", auto) { auto = it; com.fidelis.player.update.AppUpdater.setAutoCheck(ctx, it) }
+            var pre by remember { mutableStateOf(com.fidelis.player.update.AppUpdater.testBuilds(ctx)) }
+            Toggle("Include test versions", "0.x and -suffix versions are marked as pre-releases.", pre) { pre = it; com.fidelis.player.update.AppUpdater.setTestBuilds(ctx, it) }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                OutlinedButton(onClick = { com.fidelis.player.update.AppUpdater.check(ctx) }) { Text("Check now") }
+                Text("  " + when (val s = upd) {
+                    is com.fidelis.player.update.UpdateState.Checking -> "Checking…"
+                    is com.fidelis.player.update.UpdateState.UpToDate -> "Up to date (${s.version})"
+                    is com.fidelis.player.update.UpdateState.Available -> "${s.release.version} available"
+                    is com.fidelis.player.update.UpdateState.Downloading -> "Downloading ${s.percent}%"
+                    is com.fidelis.player.update.UpdateState.Installing -> "Installing…"
+                    is com.fidelis.player.update.UpdateState.Failed -> s.message
+                    else -> "Installed: ${com.fidelis.player.update.AppUpdater.currentVersion(ctx)}"
+                }, style = MaterialTheme.typography.bodySmall, color = Fx.c.textSecondary)
+            }
+            (upd as? com.fidelis.player.update.UpdateState.Available)?.let { TextButton(onClick = { com.fidelis.player.update.AppUpdater.install(ctx) }) { Text("Update to ${it.release.version}") } }
+        }
+        SettingsGroup("Advanced") {
+            Toggle("Show technical details", "Signal path, verification checks, stream statistics and diagnostics on the main screens.", advanced) { svc.setAdvanced(it) }
+            Text("Reports", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            PlaybackReportSection(svc)
+            Text("Soulseek connection", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            if (acq.diagnostics.isNotEmpty()) Text(acq.diagnostics, style = MaterialTheme.typography.bodySmall, color = Fx.c.textSecondary)
+            OutlinedButton(onClick = {
+                ctx.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Fidelis connection log", AcquireController.connectionLog()))
+                AcquireController.showMessage("Connection log copied")
+            }) { Text("Copy connection log") }
+            Text("Hardware", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            CertifySection(svc)
+            if (!ui.dumpGranted) Text("To let Fidelis read what Android's mixer does, run once from a computer: adb shell pm grant ${ctx.packageName} android.permission.DUMP",
+                style = MaterialTheme.typography.bodySmall, color = Fx.c.textSecondary)
+        }
         Spacer(Modifier.height(24.dp))
     }
 }
 
+/** A titled card of settings rows. */
 @Composable
-private fun Section(title: String) {
-    Text(title.uppercase(), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 12.dp))
+private fun SettingsGroup(title: String, content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(title.uppercase(), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(start = 4.dp))
+        Column(Modifier.fillMaxWidth().fxCard(Fx.shape(18)).padding(Fx.t.spacing.card.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
+    }
 }
 
 @Composable
 private fun Toggle(title: String, detail: String, on: Boolean, set: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f).padding(end = 12.dp)) {
             Text(title, style = MaterialTheme.typography.bodyLarge)
-            Text(detail, style = MaterialTheme.typography.bodySmall, color = Fx.TextDim)
+            Text(detail, style = MaterialTheme.typography.bodySmall, color = Fx.c.textSecondary)
         }
         Switch(on, set)
     }
@@ -124,7 +130,7 @@ private fun Toggle(title: String, detail: String, on: Boolean, set: (Boolean) ->
 
 @Composable
 private fun <T> Choice(title: String, current: T, options: List<T>, name: (T) -> String, set: (T) -> Unit) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(title, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
         var menu by remember { mutableStateOf(false) }
         Box {

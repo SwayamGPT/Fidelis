@@ -19,6 +19,7 @@ dependencies {
     implementation(project(":hub-control"))
     implementation(project(":netsource")) // Subsonic (original files), WebDAV, SMB
     implementation(project(":cast")) // DLNA/UPnP casting
+    implementation(project(":design")) // design system: tokens, palettes, contrast
     implementation(project(":update")) // updates from GitHub Releases (SHA-256 verified)
     implementation(project(":spotify"))
     implementation(project(":acquisition")) // built-in Soulseek: search, downloads, sharing

@@ -1,5 +1,7 @@
 package com.fidelis.player.ui
 
+import com.fidelis.player.ui.theme.Fx
+
 import android.content.Intent
 import android.graphics.BitmapFactory
 import android.net.Uri
@@ -160,7 +162,7 @@ fun SpotifySetupCard() {
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
     val open = openLink()
     val sha1 = remember { signingSha1(ctx) }
-    Column(Modifier.fillMaxWidth().padding(top = 12.dp).background(MaterialTheme.colorScheme.surfaceVariant, androidx.compose.foundation.shape.RoundedCornerShape(16.dp)).padding(16.dp),
+    Column(Modifier.fillMaxWidth().padding(top = 12.dp).background(MaterialTheme.colorScheme.surfaceVariant, com.fidelis.player.ui.theme.Fx.shape(16)).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text("One-time Spotify dashboard setup", style = MaterialTheme.typography.titleMedium)
         Text("In your app at developer.spotify.com → Settings → Edit, add these and Save. \"Invalid redirect URI\" at login means one is missing.",

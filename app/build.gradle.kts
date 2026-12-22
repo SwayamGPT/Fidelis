@@ -1,3 +1,11 @@
+// Android theme screenshots (Paparazzi) are opt-in: -Pscreenshots (CI runs them and uploads the images).
+buildscript {
+    if (project.hasProperty("screenshots")) {
+        repositories { mavenCentral(); google() }
+        dependencies { classpath("app.cash.paparazzi:paparazzi-gradle-plugin:1.3.5") }
+    }
+}
+
 plugins {
     id("com.android.application") version "8.13.2" apply false
     id("org.jetbrains.kotlin.android") version "2.0.21" apply false

@@ -70,7 +70,7 @@ class MainActivity : ComponentActivity() {
         else askPermissions.launch(arrayOf(Manifest.permission.READ_MEDIA_AUDIO, Manifest.permission.POST_NOTIFICATIONS))
         destFrom(intent)
         com.fidelis.player.update.AppUpdater.checkOnStart(this)
-        com.fidelis.player.ui.theme.Fx.black = getSharedPreferences("ui", MODE_PRIVATE).getBoolean("black", false)
+        com.fidelis.player.ui.theme.ThemeSettings.load(this)
         setContent {
             // Imports land in the library DB already; refresh what the screens show.
             val imports = AcquireController.ui.collectAsState().value.imports
@@ -130,4 +130,12 @@ class MainActivity : ComponentActivity() {
         unbindService(conn)
         super.onDestroy()
     }
+
+    /** Light/dark switches are handled here (the manifest keeps the activity), so playback UI state is never rebuilt. */
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        com.fidelis.player.ui.theme.ThemeSettings.refreshSystem(this)
+    }
+
+    override fun onResume() { super.onResume(); com.fidelis.player.ui.theme.ThemeSettings.refreshSystem(this) }
 }

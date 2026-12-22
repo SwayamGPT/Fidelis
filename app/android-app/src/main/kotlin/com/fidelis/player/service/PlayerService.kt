@@ -399,8 +399,6 @@ class PlayerService : Service() {
     /** "Show technical details": signal path, checks, diagnostics. Off by default; in Settings. */
     val advanced: kotlinx.coroutines.flow.StateFlow<Boolean> get() = _advanced
     fun setAdvanced(on: Boolean) { uiPrefs.edit().putBoolean("advanced", on).apply(); _advanced.value = on }
-    fun blackTheme(): Boolean = uiPrefs.getBoolean("black", false)
-    fun setBlackTheme(on: Boolean) { uiPrefs.edit().putBoolean("black", on).apply(); com.fidelis.player.ui.theme.Fx.black = on }
 
     // ---- casting (DLNA/UPnP) ---------------------------------------------------------------------
     private val _cast = kotlinx.coroutines.flow.MutableStateFlow<com.fidelis.cast.CastState?>(null)

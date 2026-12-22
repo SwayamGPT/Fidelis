@@ -53,11 +53,41 @@ object ArtCache {
         return img
     }
 
+    private val accents = LruCache<String, Int>(256)
+
+    /** The cover accent for a track, computed once per track id and cached. */
+    fun accentFor(trackId: String, img: ImageBitmap): Int = accents.get(trackId) ?: run {
+        val small = android.graphics.Bitmap.createScaledBitmap(img.asAndroidBitmap(), 48, 48, true)
+        val px = IntArray(48 * 48); small.getPixels(px, 0, 48, 0, 0, 48, 48)
+        ArtPalette.accent(px).also { accents.put(trackId, it) }
+    }
+
     fun accentOf(img: ImageBitmap?): Color {
         if (img == null) return Color(ArtPalette.FALLBACK)
         val small = android.graphics.Bitmap.createScaledBitmap(img.asAndroidBitmap(), 48, 48, true)
         val px = IntArray(48 * 48); small.getPixels(px, 0, 48, 0, 0, 48, 48)
         return Color(ArtPalette.accent(px))
+    }
+}
+
+/**
+ * Small (96 px) copies of covers for blurred backdrops, keyed by track id, in an LRU bounded by a
+ * byte budget (8 MB); evicted bitmaps are recycled. Built off the main thread.
+ */
+object BackdropCache {
+    private const val PX = 96
+    private val cache = object : LruCache<String, android.graphics.Bitmap>(8 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: android.graphics.Bitmap) = value.byteCount
+        override fun entryRemoved(evicted: Boolean, key: String, old: android.graphics.Bitmap, new: android.graphics.Bitmap?) { if (evicted) old.recycle() }
+    }
+
+    fun get(trackId: String, img: ImageBitmap): ImageBitmap {
+        cache.get(trackId)?.takeIf { !it.isRecycled }?.let { return it.asImageBitmap() }
+        val src = img.asAndroidBitmap()
+        val k = PX.toFloat() / maxOf(src.width, src.height)
+        val small = android.graphics.Bitmap.createScaledBitmap(src, maxOf(1, (src.width * k).toInt()), maxOf(1, (src.height * k).toInt()), true)
+        cache.put(trackId, small)
+        return small.asImageBitmap()
     }
 }
 
