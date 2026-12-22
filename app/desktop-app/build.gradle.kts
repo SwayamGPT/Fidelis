@@ -19,6 +19,7 @@ dependencies {
     implementation(project(":hub-control"))
     implementation(project(":netsource")) // Subsonic (original files), WebDAV, SMB
     implementation(project(":cast")) // DLNA/UPnP casting
+    implementation(project(":update")) // updates from GitHub Releases (SHA-256 verified)
     implementation(project(":spotify"))
     implementation(project(":acquisition")) // built-in Soulseek: search, downloads, sharing
     implementation("app.cash.sqldelight:sqlite-driver:2.0.2")
@@ -89,8 +90,10 @@ tasks.register<JavaExec>("demoSoulseek") {
 val spotifyClientId = (findProperty("spotifyClientId") as String?)?.trim().orEmpty()
 val buildInfo = tasks.register("generateBuildInfo") {
     val out = layout.buildDirectory.dir("generated/buildinfo")
+    val fullVersion = (findProperty("appVersionName") as String?) ?: "0.0.0-dev"
     inputs.property("spotifyClientId", spotifyClientId)
+    inputs.property("version", fullVersion)
     outputs.dir(out)
-    doLast { out.get().file("fidelis-build.properties").asFile.apply { parentFile.mkdirs(); writeText("spotifyClientId=$spotifyClientId\n") } }
+    doLast { out.get().file("fidelis-build.properties").asFile.apply { parentFile.mkdirs(); writeText("spotifyClientId=$spotifyClientId\nversion=$fullVersion\n") } }
 }
 sourceSets["main"].resources.srcDir(buildInfo)

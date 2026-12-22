@@ -74,6 +74,7 @@ dependencies {
     implementation(project(":hub-client"))
     implementation(project(":netsource")) // Subsonic (original files), WebDAV, SMB
     implementation(project(":cast")) // DLNA/UPnP casting
+    implementation(project(":update")) // updates from GitHub Releases (SHA-256 verified)
     implementation(project(":acquisition")) // built-in Soulseek search, downloads and sharing
     if (appRemoteAar.exists()) {
         implementation(files(appRemoteAar))

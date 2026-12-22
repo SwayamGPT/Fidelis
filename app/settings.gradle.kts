@@ -27,6 +27,7 @@ include(":soulseek")      // built-in Soulseek client (no slskd): server, peers,
 include(":acquisition")   // acquisition engine: MusicBrainz identity, Soulseek (built-in or slskd), verify-then-promote imports
 include(":spotify")         // Spotify provider (policy-gated): PKCE, Connect control, live search, session arbiter
 include(":netsource")     // network sources: Subsonic (original files), WebDAV/HTTP range reads, SMB; block cache
+include(":update")        // app updates from GitHub Releases (checked, SHA-256 verified)
 include(":cast")          // DLNA/UPnP casting: SSDP, protocol negotiation, AVTransport, range server
 include(":hub-client")     // phone side of the hub: pinned HTTPS, sync, offline copies, playback resolver
 include(":hub-control")    // client of the hub's local control pipe (desktop app, CLI)

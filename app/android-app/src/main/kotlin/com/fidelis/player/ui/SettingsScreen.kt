@@ -68,6 +68,26 @@ fun SettingsScreen(svc: PlayerService, onBack: () -> Unit) {
         Toggle("Allow downloads on mobile data", "Off: downloads wait for Wi-Fi (sharing always does).", acq.mobileDataAllowed) { AcquireController.setMobileDataAllowed(it) }
         Choice("Reject downloads that are", AcquireController.inspectPolicy(), com.fidelis.library.inspect.InspectPolicy.entries.toList(), { it.label }) { AcquireController.setInspectPolicy(it) }
 
+        Section("Updates")
+        val upd by com.fidelis.player.update.AppUpdater.state.collectAsState()
+        var auto by remember { mutableStateOf(com.fidelis.player.update.AppUpdater.autoCheck(ctx)) }
+        Toggle("Check for updates automatically", "Once a day, from the project's GitHub releases. You always confirm the install.", auto) { auto = it; com.fidelis.player.update.AppUpdater.setAutoCheck(ctx, it) }
+        var pre by remember { mutableStateOf(com.fidelis.player.update.AppUpdater.testBuilds(ctx)) }
+        Toggle("Include test versions", "0.x and -suffix versions are marked as pre-releases.", pre) { pre = it; com.fidelis.player.update.AppUpdater.setTestBuilds(ctx, it) }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            OutlinedButton(onClick = { com.fidelis.player.update.AppUpdater.check(ctx) }) { Text("Check now") }
+            Text("  " + when (val s = upd) {
+                is com.fidelis.player.update.UpdateState.Checking -> "Checking…"
+                is com.fidelis.player.update.UpdateState.UpToDate -> "Up to date (${s.version})"
+                is com.fidelis.player.update.UpdateState.Available -> "${s.release.version} available"
+                is com.fidelis.player.update.UpdateState.Downloading -> "Downloading ${s.percent}%"
+                is com.fidelis.player.update.UpdateState.Installing -> "Installing…"
+                is com.fidelis.player.update.UpdateState.Failed -> s.message
+                else -> "Installed: ${com.fidelis.player.update.AppUpdater.currentVersion(ctx)}"
+            }, style = MaterialTheme.typography.bodySmall, color = Fx.TextDim)
+        }
+        (upd as? com.fidelis.player.update.UpdateState.Available)?.let { TextButton(onClick = { com.fidelis.player.update.AppUpdater.install(ctx) }) { Text("Update to ${it.release.version}") } }
+
         Section("Advanced")
         Toggle("Show technical details", "Signal path, verification checks, stream statistics and diagnostics on the main screens.", advanced) { svc.setAdvanced(it) }
         Text("Reports", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)

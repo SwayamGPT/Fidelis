@@ -329,3 +329,16 @@ device becomes the playback engine.
   for the commit it tags to the run summary.
 - **Licences:** `docs/licenses.md` and `scripts/licence-audit.sh`: every dependency and its
   licence is listed.
+
+## Updates
+
+Both apps check this project's GitHub Releases once a day (Settings → Updates on Android; Sound
+page on Windows; "Check now" anywhere). Nothing installs on its own:
+
+- **Android:** the APK is downloaded, checked against its published SHA-256, and handed to
+  Android's package installer. You confirm the install, and Android accepts only an APK signed
+  with the same key as the installed app (a debug-signed install updates from the `-debug.apk`).
+- **Windows:** the MSI is downloaded and checked the same way, then Windows Installer upgrades
+  the installed app in place (the upgrade code stays the same) and Fidelis closes.
+- **Test versions:** 0.x and `-suffix` versions are pre-releases. "Include test versions" is on
+  by default while every release is 0.x.

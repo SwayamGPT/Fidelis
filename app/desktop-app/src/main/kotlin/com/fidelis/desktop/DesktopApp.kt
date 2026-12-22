@@ -231,6 +231,9 @@ class DesktopApp(private val options: Options) : AutoCloseable {
         }
     }
 
+    /** Updates from GitHub Releases (verified MSI, installed by Windows Installer). */
+    val updates = DesktopUpdater(onQuit = { close(); kotlin.system.exitProcess(0) }).also { it.checkOnStart() }
+
     /** Playlists, Favourites and listening history (Windows). */
     val collections = com.fidelis.desktop.library.DesktopCollections(File(com.fidelis.desktop.spotify.userConfigDir(), "collections.db"))
 

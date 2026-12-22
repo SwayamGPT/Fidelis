@@ -106,6 +106,7 @@ fun FidelisApp(service: PlayerService?, library: LibrarySnapshot?, permissionDen
                         }
                     }
                     acq.message?.let { Banner(it) }
+                    UpdateBanner()
                 }
                 if (overlay == null && dest != Dest.NOW && service != null && current != null) MiniPlayer(ui, service, art) { dest = Dest.NOW }
                 BottomBar(dest, acq.activeDownloads) { overlay = null; dest = it }
@@ -211,3 +212,24 @@ fun Pill(text: String, color: Color = Fx.TextDim, filled: Boolean = false) {
 fun mb(bytes: Long): String = if (bytes >= 1_000_000_000) "%.2f GB".format(bytes / 1e9) else "%.0f MB".format(bytes / 1e6)
 fun fmtTime(ms: Long): String { val s = ms / 1000; return "%d:%02d".format(s / 60, s % 60) }
 fun khz(rate: Int): String = "%.1f".format(rate / 1000.0).removeSuffix(".0")
+
+/** "Fidelis X is available" with Update / Later; progress while downloading; errors. */
+@Composable
+private fun UpdateBanner() {
+    val st by com.fidelis.player.update.AppUpdater.state.collectAsState()
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val text: String; var action: (() -> Unit)? = null; var actionLabel = ""
+    when (val s = st) {
+        is com.fidelis.player.update.UpdateState.Available -> { text = "Fidelis ${s.release.version} is available"; action = { com.fidelis.player.update.AppUpdater.install(ctx) }; actionLabel = "Update" }
+        is com.fidelis.player.update.UpdateState.Downloading -> text = "Downloading Fidelis ${s.release.version}… ${s.percent}%"
+        is com.fidelis.player.update.UpdateState.Installing -> text = "Installing Fidelis ${s.release.version}: confirm in the Android dialog"
+        is com.fidelis.player.update.UpdateState.Failed -> text = s.message
+        else -> return
+    }
+    androidx.compose.foundation.layout.Row(Modifier.fillMaxWidth().background(Fx.SurfaceHigh).padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(text, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+        action?.let { a -> TextButton(onClick = a) { Text(actionLabel) } }
+        if (st is com.fidelis.player.update.UpdateState.Available || st is com.fidelis.player.update.UpdateState.Failed)
+            TextButton(onClick = { com.fidelis.player.update.AppUpdater.dismiss() }) { Text("Later", color = Fx.TextDim) }
+    }
+}

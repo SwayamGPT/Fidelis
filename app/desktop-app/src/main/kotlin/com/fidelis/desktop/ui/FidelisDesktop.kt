@@ -109,6 +109,7 @@ fun FidelisDesktop(app: DesktopApp) {
                 Rail(page, acq.active) { page = it }
                 Column(Modifier.weight(1f).fillMaxHeight()) {
                     (st.engineError ?: ui.error ?: st.message ?: if (page == Page.SPOTIFY) sp.message ?: spState.error else null)?.let { Banner(it) }
+                    UpdateBanner(app)
                     Box(Modifier.weight(1f).fillMaxWidth()) {
                         when (page) {
                             Page.NOW -> NowPlayingPage(app, ui, cover) { page = Page.LIBRARY }
@@ -592,4 +593,21 @@ private fun CastSection(p: com.fidelis.desktop.player.DesktopPlayer, t: com.fide
         }
     }
     note?.let { Text(it, color = Fx.Warn, style = MaterialTheme.typography.bodySmall) }
+}
+
+/** "Fidelis X is available": Install / Later, download progress, errors. */
+@Composable
+private fun UpdateBanner(app: DesktopApp) {
+    val st by app.updates.state.collectAsState()
+    val text = when (val s = st) {
+        is com.fidelis.desktop.DesktopUpdate.Available -> "Fidelis ${s.release.version} is available (you have ${app.updates.currentVersion})"
+        is com.fidelis.desktop.DesktopUpdate.Downloading -> "Downloading Fidelis ${s.release.version}… ${s.percent}%"
+        is com.fidelis.desktop.DesktopUpdate.Failed -> s.message
+        else -> return
+    }
+    Row(Modifier.fillMaxWidth().background(Fx.SurfaceHigh).padding(horizontal = 20.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(text, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+        if (st is com.fidelis.desktop.DesktopUpdate.Available) TextButton(onClick = { app.updates.install() }) { Text("Install and restart") }
+        if (st is com.fidelis.desktop.DesktopUpdate.Available || st is com.fidelis.desktop.DesktopUpdate.Failed) TextButton(onClick = { app.updates.dismiss() }) { Text("Later", color = Fx.TextDim) }
+    }
 }

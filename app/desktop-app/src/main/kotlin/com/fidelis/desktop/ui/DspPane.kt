@@ -21,6 +21,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -165,6 +166,24 @@ fun DspPane(app: DesktopApp, ui: PlayerUi, modifier: Modifier) {
             androidx.compose.foundation.layout.Spacer(Modifier.width(16.dp))
             androidx.compose.material3.Switch(Fx.black, { UiSettings.useBlack(it) })
             Text("Pure black (AMOLED)")
+        }
+        // Updates
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val u = app.updates
+            val us by u.state.collectAsState()
+            var auto by remember { mutableStateOf(u.autoCheck) }
+            Checkbox(auto, { auto = it; u.autoCheck = it }); Text("Check for updates daily")
+            var pre by remember { mutableStateOf(u.testBuilds) }
+            Checkbox(pre, { pre = it; u.testBuilds = it }); Text("Include test versions")
+            OutlinedButton(onClick = { u.check() }) { Text("Check now") }
+            Text(when (val s = us) {
+                is com.fidelis.desktop.DesktopUpdate.Checking -> "Checking…"
+                is com.fidelis.desktop.DesktopUpdate.UpToDate -> "Up to date (${s.version})"
+                is com.fidelis.desktop.DesktopUpdate.Available -> "${s.release.version} available"
+                is com.fidelis.desktop.DesktopUpdate.Downloading -> "Downloading ${s.percent}%"
+                is com.fidelis.desktop.DesktopUpdate.Failed -> s.message
+                else -> "Version ${u.currentVersion}"
+            }, color = Fx.TextDim, style = MaterialTheme.typography.bodySmall)
         }
         // The playback report: every transformation and check, with what each proves.
         var reportNote by remember { mutableStateOf<String?>(null) }

@@ -17,6 +17,8 @@
 
     <!-- Soulseek (search, downloads, sharing), MusicBrainz, Spotify Web API and cover art. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- In-app updates: hands a verified APK from the project's releases to Android's installer (the user confirms). -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- DLNA/UPnP casting: SSDP discovery is multicast on the Wi-Fi network. -->
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
@@ -76,5 +78,8 @@
             android:name=".acquire.AcquisitionService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+            <receiver android:name=".update.AppUpdater$InstallReceiver" android:exported="false">
+            <intent-filter><action android:name="com.fidelis.player.UPDATE_INSTALL" /></intent-filter>
+        </receiver>
     </application>
 </manifest>
