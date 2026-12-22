@@ -116,8 +116,18 @@ class DirectUsbOutput(
         val c = UsbFormatChooser.choose(caps, source.sampleRate, source.sourceBits, source.channels)
         val cap = c.capability ?: return null to (c.explanation.lastOrNull() ?: "no matching setting")
         val enc = cap.encoding ?: return null to "unsupported subslot"
+        // DoP must arrive bit-exactly: never with software volume (it would become loud noise), never duplicated.
+        if (source.dop && (c.duplicateMono || !hasHardwareVolume(dev))) return null to "DoP needs a DAC with its own volume control"
         // The engine packs the source's channels; a duplicated mono stream is widened here.
-        return Target(cap, c, FormatSpec(source.sampleRate, enc, source.channels, source.sourceBits), dev) to c.explanation.last()
+        return Target(cap, c, FormatSpec(source.sampleRate, enc, source.channels, source.sourceBits, source.dop), dev) to c.explanation.last()
+    }
+
+    private fun hasHardwareVolume(dev: UsbDevice): Boolean {
+        session?.takeIf { it.device.deviceName == dev.deviceName }?.let { return !it.softwareVolume }
+        val c = um.openDevice(dev) ?: return false
+        val raw = try { c.rawDescriptors } finally { c.close() } ?: return false
+        val d = UsbAudioDescriptors.parse(raw)
+        return d.featureUnitFor(d.terminals.firstOrNull { it.input && it.isUsbStreaming }?.id)?.hasWritableVolume == true
     }
 
     override fun plan(source: FormatSpec): OutputPlan {
@@ -163,7 +173,7 @@ class DirectUsbOutput(
         if (s.capability == t.cap && s.rate == t.format.sampleRate && s.handle != 0L) return true
         val err = s.configure(t.cap, t.format.sampleRate, prefs.bufferMs)
         dupBytes = if (t.choice.duplicateMono) t.cap.subslotBytes else 0
-        soft = if (s.softwareVolume) t.cap.encoding?.let { SoftwareVolume(t.format.sourceBits.coerceAtLeast(8), it) }?.also { it.gainDb = s.currentDb } else null
+        soft = if (s.softwareVolume && !t.format.dop) t.cap.encoding?.let { SoftwareVolume(t.format.sourceBits.coerceAtLeast(8), it) }?.also { it.gainDb = s.currentDb } else null
         setup = DirectUsbSetup(t.device.productName ?: "USB DAC", t.cap, t.choice, t.format.sampleRate, s.rateReadback,
             if (s.softwareVolume) null else s.currentDb,
             DacProfile.match(DacProfile.BUILT_IN, t.device.vendorId, t.device.productId, s.raw)?.confirmed == true,

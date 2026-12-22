@@ -152,7 +152,7 @@ private fun HiFiReadout(ui: PlayerUiState, onClick: () -> Unit) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("SOURCE", style = MaterialTheme.typography.labelSmall, color = Fx.TextFaint)
-                Text(src?.let { "FLAC ${it.sourceBits}-bit / ${khz(it.sampleRate)} kHz" } ?: "—", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text(ui.sourceLabel ?: src?.let { "FLAC ${it.sourceBits}-bit / ${khz(it.sampleRate)} kHz" } ?: "—", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             }
             Column(Modifier.weight(1f)) {
                 Text("OUTPUT", style = MaterialTheme.typography.labelSmall, color = Fx.TextFaint)

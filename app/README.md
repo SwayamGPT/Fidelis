@@ -96,9 +96,14 @@ speed, synchronous endpoint, 16/24/32-bit at 44.1–384 kHz (no 88.2/176.4).
   (Android rarely gives apps real-time priority; the priority obtained is in the report).
 - **Formats**: any channel count the DAC offers; mono is duplicated onto stereo-only DACs;
   multichannel is never downmixed. 32-bit/384 kHz is covered by the simulated-device tests.
-  DSD: the report says whether a DAC offers native DSD or DoP (DSD64 needs 24-bit at 176.4 kHz),
-  and a DoP packer exists; DSF/DFF files are not in the library yet, and the ddHiFi DAC can do
-  neither (no 176.4/352.8 kHz, no raw-data setting).
+- **DSD (DSF and DFF, uncompressed; DST is refused)**: scanned into the library at their own
+  rate ("DSD64 · 2.8224 MHz", ID3/DIIN tags, embedded covers). Played as **DoP** (DSD over PCM,
+  unaltered) only when the output carries the DoP format bit-exactly (direct USB with a hardware
+  volume, or Android's bit-perfect mixer); otherwise **converted to 24-bit PCM** (two-stage FIR in
+  64-bit float, passband to 30 kHz, SACD 0 dB at −6 dBFS, TPDF dither) at the highest
+  44.1 kHz-family rate the output takes exactly, shown as processed in the signal path. DoP never
+  goes through a mixer, DSP or software volume (that would be loud noise). The ddHiFi DAC has no
+  176.4/352.8 kHz, so DSD plays there as converted 24-bit/44.1 kHz PCM over direct USB.
 - **Report**: *Copy USB DAC report* works during playback and adds live stream statistics;
   *Test direct USB* also runs the streaming engine for 150 ms of silence.
 - **Tests**: the stream loop runs on the host against a simulated device (exactness, explicit

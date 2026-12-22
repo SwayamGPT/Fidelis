@@ -34,6 +34,46 @@ class LibraryTest {
     private fun scan() = lib.scan(FileEntries.walk(root))
     private val q get() = lib.db
 
+    /** A small DSF (DSD64 stereo) with an ID3 tag, as SACD rips ship. */
+    private fun dsf(rel: String, title: String, artist: String, album: String, seconds: Double = 0.1): File {
+        val f = File(root, rel).apply { parentFile.mkdirs() }
+        val rate = 2822400; val bytes = (rate * seconds).toInt() / 8; val bs = 4096; val ch = 2
+        val blocks = (bytes + bs - 1) / bs; val dataLen = blocks.toLong() * bs * ch
+        val id3body = java.io.ByteArrayOutputStream()
+        for ((id, text) in listOf("TIT2" to title, "TPE1" to artist, "TALB" to album, "TRCK" to "1")) {
+            val t = byteArrayOf(3) + text.toByteArray(); id3body.write(id.toByteArray())
+            id3body.write(byteArrayOf(0, 0, 0, t.size.toByte(), 0, 0)); id3body.write(t)
+        }
+        val b = id3body.toByteArray()
+        val tag = byteArrayOf('I'.code.toByte(), 'D'.code.toByte(), '3'.code.toByte(), 3, 0, 0, 0, 0, ((b.size shr 7) and 0x7F).toByte(), (b.size and 0x7F).toByte()) + b
+        val o = java.io.ByteArrayOutputStream()
+        fun le(v: Long, k: Int) { for (i in 0 until k) o.write(((v shr (8 * i)) and 0xFF).toInt()) }
+        o.write("DSD ".toByteArray()); le(28, 8); le(92 + dataLen + tag.size, 8); le(92 + dataLen, 8)
+        o.write("fmt ".toByteArray()); le(52, 8); le(1, 4); le(0, 4); le(2, 4); le(ch.toLong(), 4); le(rate.toLong(), 4); le(1, 4); le(bytes * 8L, 8); le(bs.toLong(), 4); le(0, 4)
+        o.write("data".toByteArray()); le(12 + dataLen, 8)
+        repeat((dataLen).toInt()) { o.write(0x96) }
+        o.write(tag)
+        f.writeBytes(o.toByteArray())
+        return f
+    }
+
+    @Test fun dsdFilesAreCataloguedAtTheirOwnRate() {
+        dsf("SACD/01.dsf", "Track One", "Pianist", "Sonatas")
+        flac("SACD/readme-not-audio.flac", tags = arrayOf("TITLE" to "x"))
+        val r = scan()
+        assertEquals(2, r.added); assertEquals(0, r.unreadable)
+        val rel = q.catalogQueries.allReleases().executeAsList().single { it.title == "Sonatas" }
+        val t = q.catalogQueries.tracksOfRelease(rel.id).executeAsList().single()
+        assertEquals("Track One", t.title)
+        assertEquals(2822400L, t.sample_rate); assertEquals(1L, t.bits_per_sample)
+        assertEquals("DSD64", FormatLabel.short(t.sample_rate!!.toInt(), t.bits_per_sample!!.toInt()))
+        assertEquals("FLAC 24/96", FormatLabel.long(96000, 24))
+        val open = { f: com.fidelis.library.db.Audio_files -> ChannelSource.open(File(f.path)) }
+        val file = q.filesQueries.fileByPath(File(root, "SACD/01.dsf").toPath().toRealPath().toString()).executeAsOne()
+        val v = lib.verify(file.id, open)
+        assertTrue(v.containerValid, v.error)
+    }
+
     @Test fun indexesAlbumsArtistsAndTracks() {
         flac("A/Album/01.flac", 3.0, tags = arrayOf("ARTIST" to "The Band", "ALBUM" to "First", "TITLE" to "Song One", "TRACKNUMBER" to "1/2", "DATE" to "1999-05-01"))
         flac("A/Album/02.flac", 4.0, tags = arrayOf("ARTIST" to "The Band", "ALBUM" to "First", "TITLE" to "Song Two", "TRACKNUMBER" to "2"))

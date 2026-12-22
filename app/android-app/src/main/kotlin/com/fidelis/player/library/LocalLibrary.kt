@@ -68,9 +68,10 @@ object LocalLibrary {
     private fun mediaStoreFlacs(ctx: Context): Sequence<LibraryEntry> {
         val coll = MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
         val proj = arrayOf(MediaStore.Audio.Media._ID, MediaStore.Audio.Media.SIZE, MediaStore.Audio.Media.DATE_MODIFIED, MediaStore.Audio.Media.DISPLAY_NAME)
-        val sel = "${MediaStore.Audio.Media.MIME_TYPE} IN (?, ?) OR ${MediaStore.Audio.Media.DISPLAY_NAME} LIKE '%.flac'"
+        val sel = "${MediaStore.Audio.Media.MIME_TYPE} IN (?, ?, ?, ?, ?, ?) OR ${MediaStore.Audio.Media.DISPLAY_NAME} LIKE '%.flac'" +
+            " OR ${MediaStore.Audio.Media.DISPLAY_NAME} LIKE '%.dsf' OR ${MediaStore.Audio.Media.DISPLAY_NAME} LIKE '%.dff'"
         val out = mutableListOf<LibraryEntry>()
-        ctx.contentResolver.query(coll, proj, sel, arrayOf("audio/flac", "audio/x-flac"), null)?.use { c ->
+        ctx.contentResolver.query(coll, proj, sel, arrayOf("audio/flac", "audio/x-flac", "audio/dsf", "audio/x-dsf", "audio/dff", "audio/x-dff"), null)?.use { c ->
             while (c.moveToNext()) {
                 val id = c.getLong(0)
                 out += MediaStoreEntry(ctx, ContentUris.withAppendedId(coll, id), c.getLong(1), c.getLong(2) * 1000, c.getString(3) ?: "track.flac")

@@ -25,13 +25,12 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import com.fidelis.codec.flac.ByteSource
-import com.fidelis.codec.flac.FlacDecoder
 import com.fidelis.player.library.openSource
 import com.fidelis.playback.ArtPalette
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/** Embedded FLAC cover art, decoded off the main thread and cached (null = no cover). */
+/** Embedded cover art (FLAC picture block, or ID3 APIC in DSF/DFF), decoded off the main thread and cached (null = no cover). */
 object ArtCache {
     private val cache = LruCache<String, Any>(96)
     private object None
@@ -42,7 +41,7 @@ object ArtCache {
         cache.get(key)?.let { return it as? ImageBitmap }
         val img = withContext(Dispatchers.IO) {
             runCatching {
-                val pic = FlacDecoder(open()).use { d -> d.pictures.firstOrNull { it.isFrontCover } ?: d.pictures.firstOrNull() } ?: return@runCatching null
+                val pic = com.fidelis.codec.flac.Decoders.open(open()).use { d -> d.pictures.firstOrNull { it.isFrontCover } ?: d.pictures.firstOrNull() } ?: return@runCatching null
                 val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 BitmapFactory.decodeByteArray(pic.data, 0, pic.data.size, bounds)
                 var sample = 1

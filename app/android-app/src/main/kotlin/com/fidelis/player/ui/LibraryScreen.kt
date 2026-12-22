@@ -137,7 +137,7 @@ private fun AlbumTile(r: AllReleases, artPath: String?, onClick: () -> Unit) {
 @Composable
 private fun AlbumPage(a: AllReleases, all: List<AllTracks>, playingId: String?, onBack: () -> Unit, onPlay: (List<AllTracks>, Int) -> Unit) {
     val tracks = remember(all, a.id) { all.filter { it.release_id == a.id } }
-    val fmt = tracks.firstOrNull()?.let { "FLAC ${it.bits_per_sample}/${khz(it.sample_rate.toInt())}" }
+    val fmt = tracks.firstOrNull()?.let { com.fidelis.library.FormatLabel.long(it.sample_rate.toInt(), it.bits_per_sample.toInt()) }
     LazyColumn(Modifier.fillMaxSize()) {
         item {
             IconButton(onClick = onBack, Modifier.padding(4.dp)) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Fx.Text) }
@@ -184,6 +184,6 @@ private fun TrackRow(t: AllTracks, playing: Boolean, numbered: Boolean, onClick:
             Text(listOfNotNull(t.artist_name, t.album?.takeIf { !numbered }).joinToString(" · "), maxLines = 1, overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.bodySmall, color = Fx.TextDim)
         }
-        Text("${t.bits_per_sample}/${khz(t.sample_rate.toInt())}", style = MaterialTheme.typography.labelMedium, color = Fx.TextFaint)
+        Text(com.fidelis.library.FormatLabel.short(t.sample_rate.toInt(), t.bits_per_sample.toInt()), style = MaterialTheme.typography.labelMedium, color = Fx.TextFaint)
     }
 }

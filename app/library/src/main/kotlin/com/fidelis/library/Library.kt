@@ -92,7 +92,10 @@ class Library(val driver: SqlDriver, private val clock: () -> Long = System::cur
             if (existing != null && existing.file_size == e.size && existing.modified_at == e.modifiedAt && existing.scan_state == ScanState.OK.name) {
                 unchanged++; continue
             }
-            val read = runCatching { e.open().use { src -> FlacDecoder(src).use { d -> d.info to d.comments } } }
+            val read = runCatching { e.open().use { src -> com.fidelis.codec.flac.Decoders.open(src).use { d ->
+                // DSD is catalogued at its own rate (bits = 1), not at the PCM rate it may be converted to.
+                val info = if (d is com.fidelis.codec.dsd.DsdDecoder) d.info.copy(sampleRate = d.dsdRate, bitsPerSample = 1, totalSamples = d.dsd.totalBits) else d.info
+                info to d.comments } } }
             read.onFailure { t ->
                 unreadable++
                 errors += "${e.displayName}: ${t.message}"
@@ -226,6 +229,16 @@ class Library(val driver: SqlDriver, private val clock: () -> Long = System::cur
                 val buf = ByteArray(1 shl 16)
                 var pos = 0L
                 while (true) { val n = src.read(pos, buf, 0, buf.size); if (n <= 0) break; sha.update(buf, 0, n); pos += n }
+                if (com.fidelis.codec.flac.Decoders.sniff(src) != com.fidelis.codec.flac.Decoders.Kind.FLAC) {
+                    // DSD has no checksum: the container is valid when every channel's data can be read to the end.
+                    val dsd = com.fidelis.codec.dsd.DsdSource(src)
+                    val per = Array(dsd.channels) { ByteArray(1 shl 16) }
+                    var p = 0L
+                    while (true) { val n = dsd.read(p, per[0].size, per); if (n <= 0) break; p += n }
+                    val complete = p * 8 >= dsd.totalBits
+                    return@use VerificationResult(fileId, complete, Md5Status.NOT_PRESENT, "NONE", sha.digest().joinToString("") { "%02x".format(it) },
+                        if (complete) null else "DSD data ends early")
+                }
                 FlacDecoder(src).use { d ->
                     var lowBits = 0
                     val padCheck = d.info.bitsPerSample > 16

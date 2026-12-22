@@ -61,6 +61,8 @@ data class PlayerUiState(
     val dspDevice: String = "Phone",
     val signalPath: List<com.fidelis.playback.SignalStage> = emptyList(),
     val direct: DirectUi = DirectUi(),
+    /** The audible file's own format ("DSD64 · 2.8224 MHz" even when it plays as PCM). */
+    val sourceLabel: String? = null,
 )
 
 /** Direct USB (experimental): settings and, while Fidelis holds the DAC, its hardware volume. */
@@ -284,7 +286,7 @@ class PlayerService : Service() {
             if (state == PlayState.PLAYING) scheduleVerify(1500)
         }
         override fun onTrackChanged(index: Int, item: QueueItem, plan: OutputPlan) {
-            _ui.update { it.copy(index = index, plan = plan, output = null, md5 = null) }
+            _ui.update { it.copy(index = index, plan = plan, output = null, md5 = null, sourceLabel = engine.sourceLabel(item)) }
             refreshPath()
             main.post { updateSession(); updateForeground() }
             scheduleVerify(1500)

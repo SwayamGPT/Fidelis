@@ -6,13 +6,38 @@ import com.fidelis.codec.flac.Frame
 import com.fidelis.codec.flac.StreamInfo
 
 /** The source format of a FLAC stream as the output side sees it (8-bit is carried as 16). */
-fun StreamInfo.toFormatSpec(): FormatSpec {
+fun StreamInfo.toFormatSpec(dop: Boolean = false): FormatSpec {
     val enc = when {
         bitsPerSample <= 16 -> PcmEncoding.PCM_16
         else -> PcmEncoding.PCM_24_PACKED
     }
-    return FormatSpec(sampleRate, enc, channels, bitsPerSample)
+    return FormatSpec(sampleRate, enc, channels, bitsPerSample, dop)
 }
+
+/**
+ * Picks how a DSD track is played and plans it: DoP when the output carries the DoP format
+ * bit-exactly (direct USB, or Android's bit-perfect mixer); otherwise PCM conversion at the
+ * highest rate the output takes exactly, else 88.2 kHz through whatever the output is. DoP is
+ * never planned onto a mixer, DSP or software volume: those would turn it into loud noise.
+ */
+fun planDsd(dec: com.fidelis.codec.dsd.DsdDecoder, negotiator: OutputNegotiator): com.fidelis.audio.api.OutputPlan {
+    val exact = setOf(com.fidelis.audio.api.OutputMode.DIRECT_USB, com.fidelis.audio.api.OutputMode.BIT_PERFECT, com.fidelis.audio.api.OutputMode.BIT_PERFECT_PADDED)
+    val ch = dec.dsd.channels
+    val dop = FormatSpec(dec.dopRate, PcmEncoding.PCM_24_PACKED, ch, 24, dop = true)
+    val pd = negotiator.plan(dop)
+    if (pd.mode in exact && pd.trackFormat.sampleRate == dec.dopRate && pd.trackFormat.encoding.integer && pd.trackFormat.encoding.containerBits >= 24) {
+        dec.configure(com.fidelis.codec.dsd.DsdDecoder.Mode.Dop)
+        return pd
+    }
+    val rate = dec.pcmRates.firstOrNull { r -> negotiator.plan(FormatSpec(r, PcmEncoding.PCM_24_PACKED, ch, 24)).mode in exact }
+        ?: dec.pcmRates.firstOrNull { it == 88200 } ?: dec.pcmRates.last()
+    dec.configure(com.fidelis.codec.dsd.DsdDecoder.Mode.Pcm(rate))
+    return negotiator.plan(dec.info.toFormatSpec())
+}
+
+/** Plans any decoder: FLAC as is, DSD through [planDsd]. */
+fun planFor(dec: com.fidelis.codec.flac.TrackDecoder, negotiator: OutputNegotiator): com.fidelis.audio.api.OutputPlan =
+    if (dec is com.fidelis.codec.dsd.DsdDecoder) planDsd(dec, negotiator) else negotiator.plan(dec.info.toFormatSpec())
 
 /**
  * Packs decoded integer samples into the output encoding, little-endian interleaved. Integer

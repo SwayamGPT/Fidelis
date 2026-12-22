@@ -3,7 +3,8 @@ package com.fidelis.playback
 import com.fidelis.audio.api.FormatSpec
 import com.fidelis.audio.api.OutputPlan
 import com.fidelis.codec.flac.ByteSource
-import com.fidelis.codec.flac.FlacDecoder
+import com.fidelis.codec.flac.Decoders
+import com.fidelis.codec.flac.TrackDecoder
 import com.fidelis.codec.flac.Md5Status
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
@@ -74,11 +75,14 @@ class PlaybackEngine(
 
     /** Track being decoded. */
     private var decIndex = -1
-    private var decoder: FlacDecoder? = null
+    private var decoder: TrackDecoder? = null
     @Volatile private var renderer: FrameRenderer? = null
     /** What the current renderer was built for: reused across tracks (gapless, filter state kept). */
     private var rendererKey: Triple<OutputPlan, Int, Int>? = null
     @Volatile var dspDescription: String? = null; private set
+    /** What each queue entry's file is ("FLAC 24-bit / 96 kHz", "DSD64 · 2.8224 MHz"), once opened. */
+    private val sourceLabels = java.util.concurrent.ConcurrentHashMap<String, String>()
+    fun sourceLabel(item: QueueItem): String? = sourceLabels[item.id]
     private var skipFrames = 0
     private var sinkFormat: FormatSpec? = null
     private var plan: OutputPlan? = null
@@ -238,9 +242,10 @@ class PlaybackEngine(
         closeDecoder()
         val item = queue[index]
         return try {
-            val dec = FlacDecoder(item.open())
-            val src = dec.info.toFormatSpec()
-            val p = negotiator.plan(src)
+            val dec = Decoders.open(item.open())
+            val p = try { planFor(dec, negotiator) } catch (t: Throwable) { dec.close(); throw t }
+            sourceLabels[item.id] = if (dec is com.fidelis.codec.dsd.DsdDecoder) "${dec.dsdName} · ${"%.4f".format(java.util.Locale.ROOT, dec.dsdRate / 1e6)} MHz"
+                else "FLAC ${dec.info.bitsPerSample}-bit / ${"%.1f".format(java.util.Locale.ROOT, dec.info.sampleRate / 1000.0).removeSuffix(".0")} kHz"
             if (p.trackFormat != sinkFormat) {
                 sink.open(p.trackFormat)
                 sinkFormat = p.trackFormat
@@ -254,8 +259,9 @@ class PlaybackEngine(
                 renderer = if (p.mode == com.fidelis.audio.api.OutputMode.DSP) (dsp ?: error("DSP planned but no DSP renderer configured")).create(p, dec.info)
                     else PackingRenderer(dec.info.bitsPerSample, p.trackFormat)
                 rendererKey = key
-                dspDescription = renderer!!.description
             }
+            // The decoder's own processing (DSD conversion or DoP) comes first in the signal path.
+            dspDescription = listOfNotNull(dec.description, renderer!!.description).joinToString(" · ").ifEmpty { null }
             skipFrames = 0
             boundaries.addLast(Boundary(if (boundaries.isEmpty()) 0 else sinkFrameAtStart, index, 0, dec.info.sampleRate, dec.info.totalSamples, p))
             true
@@ -306,7 +312,7 @@ class PlaybackEngine(
         outLen = n; outOff = 0
     }
 
-    private fun finishTrack(dec: FlacDecoder, error: Boolean) {
+    private fun finishTrack(dec: TrackDecoder, error: Boolean) {
         val idx = decIndex
         if (!error) listener.onTrackDecoded(idx, queue[idx], dec.md5Status)
         closeDecoder()
@@ -314,7 +320,7 @@ class PlaybackEngine(
         if (n == null) { draining = true; return }
         // Gapless when the format matches; otherwise the old stream plays out first (see pump).
         pendingNext = n
-        pendingNextFormat = runCatching { FlacDecoder(queue[n].open()).use { negotiator.plan(it.info.toFormatSpec()).trackFormat } }.getOrNull()
+        pendingNextFormat = runCatching { Decoders.open(queue[n].open()).use { planFor(it, negotiator).trackFormat } }.getOrNull()
     }
 
     private fun currentPositionMs(): Long {

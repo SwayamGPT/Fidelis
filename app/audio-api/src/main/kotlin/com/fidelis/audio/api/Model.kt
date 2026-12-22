@@ -31,9 +31,11 @@ data class FormatSpec(
     val encoding: PcmEncoding,
     val channels: Int,
     val sourceBits: Int = encoding.containerBits,
+    /** DSD over PCM: the samples carry DSD and must reach the DAC bit-exactly (no mixer, DSP or software volume). */
+    val dop: Boolean = false,
 ) {
     override fun toString(): String =
-        "${sourceBits}bit/${sampleRate}Hz ${channels}ch (${encoding.name})"
+        if (dop) "DoP ${sampleRate}Hz ${channels}ch (${encoding.name})" else "${sourceBits}bit/${sampleRate}Hz ${channels}ch (${encoding.name})"
 }
 
 /** One entry of AudioManager.getSupportedMixerAttributes(device). */

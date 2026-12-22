@@ -2,7 +2,6 @@ package com.fidelis.desktop.library
 
 import com.fidelis.codec.flac.ByteSource
 import com.fidelis.codec.flac.ChannelSource
-import com.fidelis.codec.flac.FlacDecoder
 import com.fidelis.hub.api.FileDto
 import com.fidelis.hub.api.LibraryDto
 import com.fidelis.hub.api.TrackDto
@@ -64,18 +63,18 @@ class HubLibrarySource(private val resolve: (Long) -> String, private val fetch:
     private fun track(t: TrackDto, album: String, disc: Int, n: Int): DesktopTrack? {
         val f = best(t.files) ?: return null
         return DesktopTrack("file:${f.id}", t.title, t.artist, album, disc, n, t.durationMs ?: f.durationMs,
-            fmt(f.format.sampleRate, f.format.bitsPerSample)) { ChannelSource.open(File(resolve(f.id))) }
+            if (f.format.bitsPerSample == 1) "DSD${f.format.sampleRate / 44100}" else fmt(f.format.sampleRate, f.format.bitsPerSample)) { ChannelSource.open(File(resolve(f.id))) }
     }
 }
 
-/** A plain folder of FLAC files, read directly (no hub needed). Grouped by album artist + album tag. */
+/** A plain folder of FLAC and DSD (DSF/DFF) files, read directly (no hub needed). Grouped by album artist + album tag. */
 class FolderLibrarySource(val root: File) : LibrarySource {
     override val label: String = root.absolutePath
 
     override fun load(): List<DesktopAlbum> {
         val tracks = root.walkTopDown()
             .onEnter { !it.name.startsWith(".") || it == root }
-            .filter { it.isFile && it.extension.equals("flac", ignoreCase = true) }
+            .filter { it.isFile && it.extension.lowercase() in com.fidelis.codec.flac.Decoders.EXTENSIONS }
             .mapNotNull { read(it) }
             .toList()
         return tracks.groupBy { it.second to it.first.album }
@@ -88,7 +87,7 @@ class FolderLibrarySource(val root: File) : LibrarySource {
     }
 
     private fun read(f: File): Triple<DesktopTrack, String, Int?>? = runCatching {
-        FlacDecoder(ChannelSource.open(f)).use { d ->
+        com.fidelis.codec.flac.Decoders.open(ChannelSource.open(f)).use { d ->
             val c = d.comments
             fun tag(k: String) = c?.first(k)?.trim()?.takeIf { it.isNotEmpty() }
             val artist = tag("ARTIST") ?: "Unknown artist"
@@ -96,7 +95,7 @@ class FolderLibrarySource(val root: File) : LibrarySource {
                 "path:${f.absolutePath}", tag("TITLE") ?: f.nameWithoutExtension, artist, tag("ALBUM") ?: "",
                 tag("DISCNUMBER")?.substringBefore('/')?.toIntOrNull() ?: 1,
                 tag("TRACKNUMBER")?.substringBefore('/')?.toIntOrNull() ?: 0,
-                d.info.durationMs, fmt(d.info.sampleRate, d.info.bitsPerSample),
+                d.info.durationMs, (d as? com.fidelis.codec.dsd.DsdDecoder)?.let { "${it.dsdName} · ${"%.4f".format(java.util.Locale.ROOT, it.dsdRate / 1e6)} MHz" } ?: fmt(d.info.sampleRate, d.info.bitsPerSample),
             ) { ChannelSource.open(f) }
             Triple(t, tag("ALBUMARTIST") ?: artist, tag("DATE")?.take(4)?.toIntOrNull())
         }

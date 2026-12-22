@@ -19,7 +19,6 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import com.fidelis.codec.flac.ByteSource
-import com.fidelis.codec.flac.FlacDecoder
 import com.fidelis.playback.ArtPalette
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -45,7 +44,7 @@ object ArtCache {
         cache[key]?.let { return it as? Cover }
         val c = withContext(Dispatchers.IO) {
             runCatching {
-                val pic = FlacDecoder(open()).use { d -> d.pictures.firstOrNull { it.isFrontCover } ?: d.pictures.firstOrNull() } ?: return@runCatching null
+                val pic = com.fidelis.codec.flac.Decoders.open(open()).use { d -> d.pictures.firstOrNull { it.isFrontCover } ?: d.pictures.firstOrNull() } ?: return@runCatching null
                 val src = ImageIO.read(ByteArrayInputStream(pic.data)) ?: return@runCatching null
                 val scale = minOf(1.0, maxPx.toDouble() / maxOf(src.width, src.height))
                 val img = if (scale < 1.0) resize(src, (src.width * scale).toInt(), (src.height * scale).toInt()) else src

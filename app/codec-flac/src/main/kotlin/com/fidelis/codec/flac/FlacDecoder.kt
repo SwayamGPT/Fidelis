@@ -44,7 +44,7 @@ enum class Md5Status {
 }
 
 /** One decoded frame: [samples][channel][i], valid for [blockSize] entries. Arrays are reused. */
-class Frame internal constructor(var channels: Int, var blockSize: Int, var firstSample: Long, val samples: Array<IntArray>)
+class Frame(var channels: Int, var blockSize: Int, var firstSample: Long, val samples: Array<IntArray>)
 
 private class FrameHeader(
     val blockSize: Int,
@@ -60,12 +60,12 @@ private class FrameHeader(
  * footer and, when the stream is decoded from start to end, the STREAMINFO MD5 of the PCM.
  * Supports 4..24-bit audio, 1..8 channels, fixed and variable block sizes, seeking.
  */
-class FlacDecoder(private val source: ByteSource) : AutoCloseable {
+class FlacDecoder(private val source: ByteSource) : TrackDecoder {
     private val br = BitReader(source)
-    val info: StreamInfo
+    override val info: StreamInfo
     val seekTable: List<SeekPoint>
-    val comments: VorbisComments?
-    val pictures: List<Picture>
+    override val comments: VorbisComments?
+    override val pictures: List<Picture>
     /** Absolute offset of the first audio frame. */
     val audioStart: Long
 
@@ -73,7 +73,7 @@ class FlacDecoder(private val source: ByteSource) : AutoCloseable {
     private var md5Scratch = ByteArray(0)
     private var nextSample = 0L
     private var ended = false
-    var md5Status: Md5Status = Md5Status.INCOMPLETE; private set
+    override var md5Status: Md5Status = Md5Status.INCOMPLETE; private set
     var framesDecoded = 0L; private set
 
     private val frame: Frame
@@ -143,7 +143,7 @@ class FlacDecoder(private val source: ByteSource) : AutoCloseable {
     // Frames
 
     /** Decodes the next frame, or returns null at end of stream. The returned [Frame] is reused. */
-    fun decodeFrame(): Frame? {
+    override fun decodeFrame(): Frame? {
         if (ended) return null
         if (br.ensure(2) < 2) return finish()
         val start = br.bytePosition
@@ -379,7 +379,7 @@ class FlacDecoder(private val source: ByteSource) : AutoCloseable {
      * returns that frame's first sample (the caller drops `sample - returned` leading samples).
      * MD5 verification is abandoned once the decoder seeks anywhere but the start.
      */
-    fun seek(sample: Long): Long {
+    override fun seek(sample: Long): Long {
         val target = sample.coerceAtLeast(0)
         ended = false
         if (target == 0L) {
