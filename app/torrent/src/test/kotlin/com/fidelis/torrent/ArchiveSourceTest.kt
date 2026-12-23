@@ -38,7 +38,8 @@ class ArchiveSourceTest {
     private val search = """{"responseHeader":{"status":0},"response":{"numFound":3,"start":0,"docs":[
         {"identifier":"band2001-05-01.flac16","title":"Live at the Hall","creator":"Band","date":"2001-05-01T00:00:00Z","collection":["etree","Band"],"item_size":512000000,"format":["Flac","VBR MP3","Text"]},
         {"identifier":"netlabel_ep","title":"An EP","creator":["Artist"],"collection":"netlabels","licenseurl":"https://creativecommons.org/licenses/by-nc-sa/3.0/","format":["VBR MP3","Ogg Vorbis"]},
-        {"identifier":"bad id with spaces","title":"x","format":["Flac"]}]}}"""
+        {"identifier":"bad id with spaces","title":"x","format":["Flac"]},
+        {"identifier":"some_album_flac","title":"An Album","creator":"Somebody","collection":["opensource_audio","community"],"format":["Flac","Item Tile"]}]}}"""
 
     private fun source(handler: (HttpExchange) -> Unit, lossy: Boolean = false): ArchiveSource {
         val s = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
@@ -50,20 +51,23 @@ class ArchiveSourceTest {
     }
 
     @Test
-    fun search_asks_only_for_legal_audio_and_keeps_lossless_items() = runBlocking {
+    fun search_asks_for_audio_without_a_licence_requirement_and_keeps_lossless_items() = runBlocking {
         val src = source({ ex -> ex.reply(200, search.toByteArray()) })
         val r = src.search(MusicQuery("Band", null)).toList()
-        assertEquals(listOf("band2001-05-01.flac16"), r.map { it.provenance.resultId }, "lossy-only and malformed items are dropped")
+        assertEquals(listOf("band2001-05-01.flac16", "some_album_flac"), r.map { it.provenance.resultId }, "lossy-only and malformed items are dropped")
+        assertEquals(null, r[1].licence, "an item without a stated licence is shown, with no licence")
         assertEquals("Live recording shared with the band's permission", r[0].licence)
         assertTrue(r[0].torrentUrl!!.endsWith("/download/band2001-05-01.flac16/band2001-05-01.flac16_archive.torrent"))
         val q = seen.single()
-        assertTrue("mediatype:audio" in q && "collection:etree" in q && "licenseurl:*creativecommons*" in q && "creator:(\"Band\")" in q, q)
+        assertTrue("mediatype:audio" in q && "creator:(\"Band\")" in q, q)
+        val query = q.substringAfter("q=").substringBefore("&")
+        assertTrue("licenseurl" !in query && "collection:" !in query, "no licence or collection requirement: $query")
     }
 
     @Test
     fun lossy_items_appear_only_when_lossy_is_allowed_and_licences_are_named() = runBlocking {
         val r = source({ ex -> ex.reply(200, search.toByteArray()) }, lossy = true).search(MusicQuery(null, null, "ep")).toList()
-        assertEquals(2, r.size)
+        assertEquals(3, r.size)
         assertEquals("CC BY-NC-SA 3.0", r[1].licence)
     }
 

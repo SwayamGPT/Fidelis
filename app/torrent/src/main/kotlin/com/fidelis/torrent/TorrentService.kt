@@ -37,7 +37,7 @@ data class TorrentSettings(
     val reserveGb: Int = 2,
     /** The one-time notice (IP address visible to peers; only download what you have the right to) was shown. */
     val noticeAccepted: Boolean = false,
-    /** The built-in source: the Internet Archive's free, legal music. */
+    /** The built-in source: audio on the Internet Archive. */
     val archiveEnabled: Boolean = true,
 ) {
     @Serializable

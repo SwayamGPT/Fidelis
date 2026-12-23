@@ -88,7 +88,7 @@ fun TorrentSettingsUi(app: DesktopApp) {
     }
     t.error?.let { Text(it, color = Fx.c.error, style = MaterialTheme.typography.bodySmall) }
     if (!s.enabled) return
-    SettingRow("Search the Internet Archive", "Free, legal music: live recordings bands allow to be shared, netlabels, Creative Commons and public domain. Each result shows its licence.") {
+    SettingRow("Search the Internet Archive", "Music on archive.org: live recordings, netlabels, Creative Commons, public domain and more. A licence is shown when the item states one.") {
         Switch(s.archiveEnabled, { v -> set { it.copy(archiveEnabled = v) } })
     }
     SettingRow("Seed new torrents", "Seeding reads the original download, never your library copy. Each torrent has its own switch.") { Switch(s.seedByDefault, { v -> set { it.copy(seedByDefault = v) } }) }

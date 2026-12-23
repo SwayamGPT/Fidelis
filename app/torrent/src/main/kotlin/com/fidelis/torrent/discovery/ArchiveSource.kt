@@ -17,8 +17,9 @@ import java.net.InetAddress
 
 /**
  * The built-in discovery source: the Internet Archive (archive.org), through its documented public
- * Advanced Search API. Only legal music: live recordings from bands that allow taping (`etree`),
- * netlabels, `opensource_audio`, and Creative Commons or public-domain audio. Each item has an official
+ * Advanced Search API: every audio item it holds (live recordings in `etree`, netlabels, Creative
+ * Commons and public-domain audio, and everything else uploaded as audio). A licence is shown when the
+ * item states one; many do not, and that does not hide them. Each item has an official
  * `.torrent` (`/download/<id>/<id>_archive.torrent`), seeded by the Archive. Fidelis asks only what the
  * user searched (no crawling), identifies itself, and keeps requests small.
  */
@@ -36,14 +37,14 @@ class ArchiveSource(
 
     override suspend fun capabilities() = DiscoveryCaps(musicSearch = true, musicParams = setOf("q", "artist", "album"), audioCategories = emptySet(), maxResults = MAX_RESULTS)
 
-    /** The Advanced Search query: audio items in legal-music collections or with an open licence. */
+    /** The Advanced Search query: audio items matching the user's words (no licence requirement). */
     fun searchUrl(q: MusicQuery): HttpUrl {
         fun quote(s: String) = "\"" + s.replace("\\", " ").replace("\"", " ").trim() + "\""
         val terms = listOfNotNull(q.artist?.takeIf { it.isNotBlank() }?.let { "creator:(${quote(it)})" },
             q.album?.takeIf { it.isNotBlank() }?.let { "title:(${quote(it)})" },
             q.text?.takeIf { it.isNotBlank() }?.let { "(${quote(it)})" })
         require(terms.isNotEmpty()) { "nothing to search for" }
-        val query = terms.joinToString(" AND ") + " AND mediatype:audio AND " + LEGAL
+        val query = terms.joinToString(" AND ") + " AND mediatype:audio"
         return base.newBuilder().addPathSegment("advancedsearch.php")
             .addQueryParameter("q", query)
             .apply { FIELDS.forEach { addQueryParameter("fl[]", it) } }
@@ -87,7 +88,6 @@ class ArchiveSource(
         const val MAX_RESULTS = 50
         const val PAGE_LIMIT = 5 * 1024 * 1024
         private val FIELDS = listOf("identifier", "title", "creator", "date", "collection", "licenseurl", "item_size", "format")
-        private const val LEGAL = "(collection:etree OR collection:netlabels OR collection:opensource_audio OR licenseurl:*creativecommons* OR licenseurl:*publicdomain*)"
         private val LOSSLESS = setOf("flac", "24bit flac", "wave", "aiff", "shorten")
         private val LOSSY = setOf("vbr mp3", "128kbps mp3", "64kbps mp3", "ogg vorbis", "mp3")
         private val ID = Regex("[A-Za-z0-9._-]{1,100}")

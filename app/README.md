@@ -187,7 +187,7 @@ Both Spotify screens show these values with copy buttons and turn errors such as
 ## BitTorrent (experimental, off by default)
 - Turn it on in **Settings → BitTorrent (experimental)**; a one-time notice says that downloading and seeding show your IP address to every peer, and to download only what you have the right to.
 - **Add:** paste a magnet, open a `.torrent`, or search:
-  - **the Internet Archive** (built in, on by default, can be switched off): free, legal music from its documented public API: live recordings bands allow to be shared (`etree`, much of it FLAC), netlabels, Creative Commons and public domain. Each result shows its licence; each item's official `.torrent` is used, and the Add sheet ticks the best format by your order (FLAC first);
+  - **the Internet Archive** (built in, on by default, can be switched off): audio on archive.org through its documented public API: live recordings (`etree`, much of it FLAC), netlabels, Creative Commons, public domain and more. A result shows its licence when the item states one (many do not, and they are not hidden); each item's official `.torrent` is used, and the Add sheet ticks the best format by your order (FLAC first);
   - your own **Torznab** indexers (Jackett, Prowlarr…; keys sealed with DPAPI or the Android Keystore; plain HTTP to a remote indexer needs confirmation).
   Results are music only: video, programs and archives are never shown or selectable. There are no built-in scrapers for torrent sites.
 - **Each picked track** is its own download with the same verify → tag → import journal; the album folder's artwork becomes the cover.

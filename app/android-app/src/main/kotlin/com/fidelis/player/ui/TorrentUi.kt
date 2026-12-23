@@ -102,7 +102,7 @@ fun TorrentPreferences() {
     }
     t.error?.let { Text(it, color = Fx.c.error, style = MaterialTheme.typography.bodySmall) }
     if (!s.enabled) return
-    Row2("Search the Internet Archive", "Free, legal music (live recordings bands allow to be shared, netlabels, Creative Commons, public domain); each result shows its licence.") { Switch(s.archiveEnabled, { v -> set { it.copy(archiveEnabled = v) } }) }
+    Row2("Search the Internet Archive", "Music on archive.org (live recordings, netlabels, Creative Commons, public domain and more); a licence is shown when the item states one.") { Switch(s.archiveEnabled, { v -> set { it.copy(archiveEnabled = v) } }) }
     Row2("Seed new torrents", "Only while Fidelis is open or a transfer is running; Android does not allow seeding in the background indefinitely.") { Switch(s.seedByDefault, { v -> set { it.copy(seedByDefault = v) } }) }
     Row2("Use mobile data", "Off: torrent transfers wait for Wi-Fi.") { Switch(s.mobileData, { v -> set { it.copy(mobileData = v) } }) }
     Row2("Allow LAN peers", null) { Switch(s.allowLan, { v -> set { it.copy(allowLan = v) } }) }
