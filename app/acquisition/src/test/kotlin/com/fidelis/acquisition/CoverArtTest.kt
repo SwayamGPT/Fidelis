@@ -12,7 +12,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
 /** A stand-in for MusicBrainz + the Cover Art Archive (which redirects images to archive.org). */
-class FakeCoverServer(val image: ByteArray = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 9, 9, 0xFF.toByte(), 0xD9.toByte())) : AutoCloseable {
+class FakeCoverServer(val image: ByteArray = TestImages.jpeg(shade = 0x445566)) : AutoCloseable {
     val searches = AtomicInteger()
     private val http = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
         createContext("/ws/2/release-group/") { ex ->

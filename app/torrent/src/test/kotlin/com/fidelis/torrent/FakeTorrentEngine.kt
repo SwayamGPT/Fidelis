@@ -7,7 +7,7 @@ import java.nio.channels.Channels
 /** An in-memory engine for provider logic tests: files complete when the test says so. */
 class FakeTorrentEngine(private val payloadRoot: File) : TorrentEngine {
     data class Entry(val group: String, var selection: List<Int>?, var paused: Boolean = false, var seeding: Boolean = true)
-    val lengths = listOf(1000L, 2000L, 3000L)
+    val lengths = mutableListOf(1000L, 2000L, 3000L)
     val names = listOf("Album/01.flac", "Album/02.flac", "Album/cover.jpg")
     val entries = LinkedHashMap<Long, Entry>()
     val progress = HashMap<String, MutableMap<Int, Long>>() // group → index → bytes
@@ -15,9 +15,10 @@ class FakeTorrentEngine(private val payloadRoot: File) : TorrentEngine {
     val calls = mutableListOf<String>()
     private var next = 1L
 
-    fun complete(group: String, index: Int) {
+    fun complete(group: String, index: Int, bytes: ByteArray? = null) {
+        if (bytes != null) lengths[index] = bytes.size.toLong()
         progress.getOrPut(group) { mutableMapOf() }[index] = lengths[index]
-        content.getOrPut(group) { mutableMapOf() }[index] = ByteArray(lengths[index].toInt()) { (it * 7 + index).toByte() }
+        content.getOrPut(group) { mutableMapOf() }[index] = bytes ?: ByteArray(lengths[index].toInt()) { (it * 7 + index).toByte() }
     }
 
     private fun add(group: String, selection: List<Int>?, resume: Boolean): Long {

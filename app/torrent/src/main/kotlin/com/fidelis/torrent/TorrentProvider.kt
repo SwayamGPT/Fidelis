@@ -296,7 +296,7 @@ class TorrentProvider(
     }
 
     /** Current progress of the latest attempt (null when unknown). */
-    fun progress(taskId: TaskId): TransferEvent? = q.latestProviderTask(taskId.value).executeAsOneOrNull()
+    override fun progress(taskId: TaskId): TransferEvent? = q.latestProviderTask(taskId.value).executeAsOneOrNull()
         ?.let { flows[AttemptId(taskId, it.attempt_no.toInt()).text]?.value }
 
     /** Polls every running task (call at 1 Hz while any is active). */

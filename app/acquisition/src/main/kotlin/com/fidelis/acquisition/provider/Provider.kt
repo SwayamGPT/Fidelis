@@ -43,6 +43,9 @@ interface AcquisitionProvider {
      * `Failed(PAYLOAD_LOST)` **before** this throws [PayloadLostException].
      */
     fun openCompleted(taskId: TaskId, attempt: AttemptId): TransferSource
+
+    /** The latest progress of [taskId]'s current attempt, if known (not journalled). */
+    fun progress(taskId: TaskId): TransferEvent? = null
 }
 
 @JvmInline value class ProviderId(val value: String)

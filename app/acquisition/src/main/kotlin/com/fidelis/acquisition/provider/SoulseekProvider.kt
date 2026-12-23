@@ -120,7 +120,7 @@ class SoulseekProvider(
     }
 
     /** Current progress of the latest attempt (null when unknown). */
-    fun progress(taskId: TaskId): TransferEvent? = q.latestProviderTask(taskId.value).executeAsOneOrNull()
+    override fun progress(taskId: TaskId): TransferEvent? = q.latestProviderTask(taskId.value).executeAsOneOrNull()
         ?.let { flows[AttemptId(taskId, it.attempt_no.toInt()).text]?.value }
 
     // ---- internals -----------------------------------------------------------------------------

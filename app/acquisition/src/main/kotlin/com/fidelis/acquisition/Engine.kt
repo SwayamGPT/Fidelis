@@ -1,5 +1,6 @@
 package com.fidelis.acquisition
 
+import com.fidelis.acquisition.provider.AcquisitionProvider
 import com.fidelis.acquisition.provider.AttemptId
 import com.fidelis.acquisition.provider.LookupResult
 import com.fidelis.acquisition.provider.PayloadLostException
@@ -50,6 +51,10 @@ data class EngineConfig(
     /** Which formats are accepted and in what order (per track). Read at each search when set. */
     val formatPolicy: FormatPreferencePolicy = FormatPreferencePolicy.DEFAULT,
     val formatPolicyOf: (() -> FormatPreferencePolicy)? = null,
+    /** Per-volume space reservations; null = no accounting (tests, hub without limits). */
+    val space: SpaceLedger? = null,
+    /** Where a provider keeps its payload (torrent payload root, Soulseek downloads), for space accounting. */
+    val payloadDirOf: (String) -> File? = { null },
 )
 
 /** One tag rewrite at a time across the app: at most one `.part` exists (the space model relies on it). */
@@ -124,6 +129,10 @@ data class StoredCandidate(
     val review: List<String> = emptyList(),
     /** Claimed codec (FLAC, WAV, AIFF); the actual file decides after download. */
     val codec: String? = null,
+    /** Which provider fetches it ("soulseek" or "torrent"); a torrent candidate names its file slot. */
+    val provider: String = "soulseek",
+    val groupId: String? = null,
+    val fileIndex: Int? = null,
 )
 
 /**
@@ -144,6 +153,8 @@ class AcquisitionEngine(
     clock: () -> Long = System::currentTimeMillis,
     /** Fallback covers (Cover Art Archive) when the sharer's folder has none. Null = folder covers only. */
     private val coverArt: CoverArt? = null,
+    /** Further providers (BitTorrent), by id. Soulseek is always present. */
+    extraProviders: List<AcquisitionProvider> = emptyList(),
 ) : StoredAcquisition(library.db, clock) {
     /** The hub route: slskd's REST API, files under [EngineConfig.slskdDownloads]. */
     constructor(library: Library, slskd: SlskdClient, identity: IdentityResolver?, cfg: EngineConfig, clock: () -> Long = System::currentTimeMillis) :
@@ -152,6 +163,11 @@ class AcquisitionEngine(
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = false }
     /** Soulseek behind the provider boundary: its attempt records are the source of truth for transfers. */
     val provider = SoulseekProvider(library.db, net, clock)
+    private val providers: Map<String, AcquisitionProvider> = (listOf<AcquisitionProvider>(provider) + extraProviders).associateBy { it.id.value }
+
+    /** The provider of a download's selected candidate (Soulseek when none is named or known). */
+    private fun providerOf(w: Work): AcquisitionProvider = selected(w)?.provider?.let { providers[it] } ?: provider
+    private fun providerOf(d: Downloads): AcquisitionProvider = providerOf(work(d))
     private val steps get() = library.db.acquisitionQueries
     private var publish: (DownloadDto) -> Unit = {}
     private var exec: ScheduledExecutorService? = null
@@ -182,7 +198,7 @@ class AcquisitionEngine(
         val d = q.downloadById(id).executeAsOneOrNull() ?: return false
         if (d.state in States.TERMINAL) return true
         val w = work(d)
-        runCatching { provider.cancel(TaskId(d.id)) }
+        runCatching { providerOf(w).cancel(TaskId(d.id)) }
         w.staging?.let { File(it).delete() }
         steps.importStep(d.id).executeAsOneOrNull()?.staging_path?.let { File(it).delete() }
         steps.deleteImportStep(d.id)
@@ -261,6 +277,34 @@ class AcquisitionEngine(
         return get(id)!!.also { publish(it) }
     }
 
+    /** One file of a torrent group, chosen in the Add sheet (only audio files are offered). */
+    data class TorrentPick(val groupId: String, val fileIndex: Int, val path: String, val size: Long, val artist: String?, val album: String?, val title: String?)
+
+    /**
+     * Files picked from a torrent: one download (coordinator task) per file, each with its own
+     * verification, retry and deduplication; the torrent provider selects the file when it starts.
+     */
+    @Synchronized fun requestTorrentFiles(picks: List<TorrentPick>, deviceId: String): List<DownloadDto> {
+        require(providers.containsKey("torrent")) { "BitTorrent is off" }
+        // The whole selection must fit (library copies + payload) before anything starts.
+        cfg.space?.let { sp ->
+            val largest = picks.maxOfOrNull { it.size } ?: 0
+            val needs = picks.flatMap { sp.needsOf(cfg.musicDir, it.size, cfg.payloadDirOf("torrent"), it.size) }
+            sp.reserve("check:${picks.hashCode()}", needs, transient = largest); sp.release("check:${picks.hashCode()}")
+        }
+        return picks.map { p ->
+            val g = PathGuess.parse(p.path)
+            val id = java.util.UUID.randomUUID().toString()
+            val now = clock()
+            q.insertDownload(id, States.DOWNLOADING, p.artist ?: g.artist, p.title ?: g.title, p.album ?: g.album, null, null, deviceId, now, now)
+            save(id, Work(candidates = listOf(StoredCandidate("c0", "torrent", p.path, p.size, 100.0,
+                    codec = FormatClaim.of(p.path.substringAfterLast('.', ""), null, null).codec, provider = "torrent", groupId = p.groupId, fileIndex = p.fileIndex)),
+                selected = "c0", picked = true, attemptNo = 1, size = p.size, trackNumber = g.track))
+            cfg.space?.reserve(id, cfg.space.needsOf(cfg.musicDir, p.size, cfg.payloadDirOf("torrent"), p.size))
+            get(id)!!.also { publish(it) }
+        }
+    }
+
     /**
      * Network work stops (e.g. on mobile data without the user's go-ahead): searches wait and
      * running transfers are dropped, keeping their partial files so they resume later. Files
@@ -275,7 +319,7 @@ class AcquisitionEngine(
         paused = true
         for (d in q.activeDownloads().executeAsList().filter { it.state == States.DOWNLOADING }) {
             val w = work(d)
-            runCatching { provider.pause(TaskId(d.id)) }
+            runCatching { providerOf(w).pause(TaskId(d.id)) }
             save(d.id, w.copy(enqueuedAt = null))
             q.setDownloadState(States.DOWNLOADING, reason, clock(), d.id)
             publish(dto(q.downloadById(d.id).executeAsOne()))
@@ -294,12 +338,13 @@ class AcquisitionEngine(
     /** One pass over every active download. Each step is idempotent and checks the journal. */
     @Synchronized fun tick() {
         slskdStatus = runCatching { net.status() }.getOrElse { "network: ${it.message}" }
-        if (slskdStatus != "connected") return
+        // Only Soulseek work waits for Soulseek; other providers and local verify/import go on.
+        val soulseekUp = slskdStatus == "connected"
         for (d in q.activeDownloads().executeAsList()) {
             try {
                 when (d.state) {
-                    States.SEARCHING -> if (!paused && (d.next_attempt_at ?: 0) <= clock()) search(d)
-                    States.DOWNLOADING -> if (!paused) download(d)
+                    States.SEARCHING -> if (soulseekUp && !paused && (d.next_attempt_at ?: 0) <= clock()) search(d)
+                    States.DOWNLOADING -> if (!paused && (soulseekUp || providerOf(d) !== provider)) download(d)
                     States.VERIFYING -> verify(d)
                     States.METADATA_MATCHING -> metadata(d)
                     States.IMPORTING -> import(d)
@@ -356,6 +401,7 @@ class AcquisitionEngine(
         val task = TaskId(d.id)
         val attempt = AttemptId(task, w.attemptNo)
         val now = clock()
+        val provider = providerOf(w)
         val lk = provider.lookup(task)
         when {
             lk is LookupResult.Unavailable -> { q.setDownloadState(d.state, "needs reconciliation: ${lk.reason}", now, d.id); return }
@@ -364,7 +410,7 @@ class AcquisitionEngine(
                 q.setDownloadState(d.state, "needs reconciliation", now, d.id); return
             }
             lk.attemptNumber < w.attemptNo -> {
-                provider.download(task, attempt, ResolvedCandidate(c.user, c.filename, c.size, c.filename.substringAfterLast('.', "")))
+                provider.download(task, attempt, ResolvedCandidate(c.user, c.filename, c.size, c.filename.substringAfterLast('.', ""), c.groupId, c.fileIndex))
                 save(d.id, w.copy(enqueuedAt = now, lastProgressAt = now, lastBytes = 0)); return
             }
             lk is LookupResult.Starting -> { provider.reattach(task, attempt); return }
@@ -421,11 +467,14 @@ class AcquisitionEngine(
             "DB_COMMITTED" -> { transition(d.id, States.IMPORTING, null); return }
         }
         val task = TaskId(d.id)
+        if (st.state == "PREPARED" && cfg.space?.stillFits(cfg.musicDir, w.size ?: 0) == false) {
+            q.setDownloadState(d.state, "waiting for free space on the library volume", clock(), d.id); return
+        }
         if (st.state == "PREPARED") {
             st.staging_path?.let { File(it).delete() }
             stagingDir.mkdirs()
             val part = File(stagingDir, "${d.id}.part")
-            val src = try { provider.openCompleted(task, AttemptId(task, st.attempt_no.toInt())) } catch (e: PayloadLostException) {
+            val src = try { providerOf(w).openCompleted(task, AttemptId(task, st.attempt_no.toInt())) } catch (e: PayloadLostException) {
                 // The provider rewrote its record to Failed(PAYLOAD_LOST): fetch again as a new attempt.
                 steps.deleteImportStep(d.id)
                 save(d.id, w.copy(attemptNo = w.attemptNo + 1, enqueuedAt = null, lastBytes = 0))
@@ -497,7 +546,7 @@ class AcquisitionEngine(
     private fun reject(d: Downloads, w: Work, why: String) {
         steps.importStep(d.id).executeAsOneOrNull()?.staging_path?.let { File(it).delete() }
         steps.deleteImportStep(d.id)
-        runCatching { provider.release(TaskId(d.id)) }
+        runCatching { providerOf(w).release(TaskId(d.id)) }
         nextCandidate(d, w, why)
     }
 
@@ -530,14 +579,18 @@ class AcquisitionEngine(
             }
         }
         val staged = st.staging_path?.let(::File)?.takeIf { it.isFile } ?: run { steps.resetImportStep("PREPARED", clock(), d.id); transition(d.id, States.VERIFYING, "staging lost; copying again"); return }
-        val cover = w.cover?.let(::File)?.takeIf { it.isFile && it.length() in 1..(16L shl 20) }?.let { f ->
+        // Untrusted artwork: type by signature, size and dimensions capped; anything else is skipped.
+        val cover = w.cover?.let(::File)?.takeIf { it.isFile && it.length() in 1..ArtworkGuard.MAX_BYTES.toLong() }?.let { f ->
             val b = f.readBytes()
-            // PNG files start with 0x89 'P' 'N' 'G'; everything else we embed is JPEG.
-            b to (if (b.size > 4 && b[0] == 0x89.toByte() && b[1] == 'P'.code.toByte()) "image/png" else "image/jpeg")
+            ArtworkGuard.check(b)?.let { c -> b to c.type.mime }
         }
         if (w.picked && w.ownTags.isEmpty()) {
             val own = runCatching { ChannelSource.open(staged).use { s -> Decoders.open(s).use { it.comments?.tags } } }.getOrNull().orEmpty()
             if (own.isNotEmpty()) { w = w.copy(ownTags = own); save(d.id, w) }
+        }
+        // The tag rewrite needs one more copy of the file (its .part) on the library volume.
+        if (cfg.space?.stillFits(staged.parentFile, staged.length()) == false) {
+            q.setDownloadState(d.state, "waiting for free space to write tags", clock(), d.id); return
         }
         val tags = tags(d, w)
         val digest = java.security.MessageDigest.getInstance("SHA-256").digest((tags.toSortedMap().toString() + "|cover=" + (cover?.first?.size ?: 0)).toByteArray()).joinToString("") { "%02x".format(it) }
@@ -635,6 +688,10 @@ class AcquisitionEngine(
                     staged.delete()
                     steps.setImportStep("PROMOTED", null, existing.path, null, null, null, null, 1, clock(), d.id)
                 } else {
+                    // Promotion is a rename on the same volume, except for sinks that copy (MediaStore).
+                    if (cfg.space?.stillFits(cfg.musicDir, staged.length()) == false) {
+                        q.setDownloadState(d.state, "waiting for free space to finish the import", clock(), d.id); return
+                    }
                     val key = sink.promote(staged, placement(d, w.identity, staged.extension), d.id)
                     steps.setImportStep("PROMOTED", null, key, null, null, null, null, 0, clock(), d.id)
                     journal(d.id, "promoted", key)
@@ -660,8 +717,8 @@ class AcquisitionEngine(
         }
         journal(d.id, "complete", null)
         File(stagingDir, "${d.id}.cover").delete()
-        // handed_over: the provider releases its own copy and transfer record.
-        runCatching { provider.release(TaskId(d.id)) }
+        // handed_over: the provider releases its own copy and transfer record (a torrent keeps it for seeding).
+        runCatching { providerOf(d).release(TaskId(d.id)) }
         transition(d.id, States.AVAILABLE, null)
     }
 
@@ -693,6 +750,7 @@ class AcquisitionEngine(
     private fun fail(d: Downloads, why: String) = retryOrEnd(d, States.FAILED, why)
 
     private fun transition(id: String, state: String, error: String?) {
+        if (state in States.TERMINAL) cfg.space?.release(id)
         q.setDownloadState(state, error, clock(), id)
         publish(dto(q.downloadById(id).executeAsOne()))
     }

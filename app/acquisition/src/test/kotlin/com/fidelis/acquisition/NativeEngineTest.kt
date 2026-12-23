@@ -59,7 +59,7 @@ class NativeEngineTest {
             .also { it.setPublisher { } ; it.reconcile() }
 
     private fun picture(f: File) = FlacDecoder(ChannelSource.open(f)).use { it.pictures.singleOrNull()?.data }
-    private val jpg = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 4, 5, 6, 0xFF.toByte(), 0xD9.toByte())
+    private val jpg = TestImages.jpeg()
 
     private fun AcquisitionEngine.finish(id: String): DownloadDto {
         val end = System.currentTimeMillis() + 30_000
@@ -86,7 +86,7 @@ class NativeEngineTest {
 
     @Test fun pickedFileKeepsItsTagsAndGetsTheFolderCover() {
         val tagged = flac("t.flac", 2, mapOf("ARTIST" to listOf("Band"), "ALBUM" to listOf("Record"), "TITLE" to listOf("Tune"), "TRACKNUMBER" to listOf("3"), "DATE" to listOf("1999")))
-        val cover = File(src, "cover.jpg").apply { writeBytes(byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 1, 2, 3, 0xFF.toByte(), 0xD9.toByte())) }
+        val cover = File(src, "cover.jpg").apply { writeBytes(TestImages.jpeg(shade = 0x112233)) }
         val folder = "@@f\\Band\\1999 - Record [FLAC]"
         val s = sharer(mapOf("$folder\\03. Tune.flac" to tagged, "$folder\\cover.jpg" to cover))
         val me = client("me"); waitFor("logins") { s.isLoggedIn && me.isLoggedIn }
