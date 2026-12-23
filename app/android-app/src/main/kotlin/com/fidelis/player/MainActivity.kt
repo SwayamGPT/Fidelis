@@ -104,11 +104,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        com.fidelis.player.acquire.TorrentController.setForeground(true)
         deliverSpotifyRedirect()
         service.value?.spotify?.setVisible(true)
     }
 
     override fun onStop() {
+        com.fidelis.player.acquire.TorrentController.setForeground(false)
         service.value?.spotify?.setVisible(false)
         super.onStop()
     }

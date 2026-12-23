@@ -77,7 +77,9 @@ fun SettingsScreen(svc: PlayerService, onBack: () -> Unit) {
         SettingsGroup("Downloads") {
             Toggle("Allow downloads on mobile data", "Off: downloads wait for Wi-Fi (sharing always does).", acq.mobileDataAllowed) { AcquireController.setMobileDataAllowed(it) }
             Choice("Reject downloads that are", AcquireController.inspectPolicy(), com.fidelis.library.inspect.InspectPolicy.entries.toList(), { it.label }) { AcquireController.setInspectPolicy(it) }
+            DownloadPreferences()
         }
+        SettingsGroup("BitTorrent (experimental)") { TorrentPreferences() }
         SettingsGroup("Updates") {
             val upd by com.fidelis.player.update.AppUpdater.state.collectAsState()
             var auto by remember { mutableStateOf(com.fidelis.player.update.AppUpdater.autoCheck(ctx)) }

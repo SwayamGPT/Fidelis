@@ -37,6 +37,8 @@ class AcquisitionService : Service() {
         nm.createNotificationChannel(NotificationChannel(CHANNEL, "Downloads", NotificationManager.IMPORTANCE_LOW))
         val (n, bytes) = AcquireController.progress()
         startForeground(ID, notification(n.coerceAtLeast(1), bytes.first, bytes.second), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        // The service runs transfers only while it holds the lease (a job may hold it instead).
+        if (!AcquireController.takeLease(AcquireController.Owner.SERVICE)) { stopForeground(STOP_FOREGROUND_REMOVE); stopSelf(); return START_NOT_STICKY }
         main.removeCallbacks(tick); main.postDelayed(tick, 1000)
         return START_NOT_STICKY
     }
@@ -51,6 +53,18 @@ class AcquisitionService : Service() {
             .setProgress(100, pct, total == 0L)
             .setOngoing(true).setOnlyAlertOnce(true).setContentIntent(open)
             .build()
+    }
+
+    /**
+     * Android 15+: the dataSync time limit was reached. Running tasks are paused (their partial data
+     * stays), the lease is handed over, and a user-initiated job continues them; if the job cannot be
+     * scheduled now (Fidelis not visible), they resume when Fidelis is next opened.
+     */
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        AcquireController.releaseLease(AcquireController.Owner.SERVICE, "handed over to a transfer job")
+        TransferJobService.schedule(this, AcquireController.ui.value.mobileDataAllowed, 0)
+        main.removeCallbacks(tick)
+        stopForeground(STOP_FOREGROUND_REMOVE); stopSelf()
     }
 
     override fun onDestroy() { main.removeCallbacks(tick); super.onDestroy() }

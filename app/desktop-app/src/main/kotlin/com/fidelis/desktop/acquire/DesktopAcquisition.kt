@@ -127,7 +127,7 @@ class DesktopAcquisition(private val configDir: File, private val musicDir: () -
         }
         a.onDownload { d -> refresh(); if (d.state == States.AVAILABLE) { onImported(); rescanSoon() } }
         a.start()
-        a.setShareSettings(_state.value.settings.shareSettings.copy(enabled = true))
+        a.setShareSettings(_state.value.settings.shareSettings)
         update { it.copy(username = user, musicDir = dir.absolutePath) }
         rescan()
     }

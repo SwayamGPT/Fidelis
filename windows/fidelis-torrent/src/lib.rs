@@ -10,3 +10,6 @@ pub mod policy;
 pub mod acl;
 pub mod ledger;
 pub mod storage;
+
+#[cfg(target_os = "android")]
+pub mod jni;

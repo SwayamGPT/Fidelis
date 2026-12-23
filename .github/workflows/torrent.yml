@@ -122,6 +122,9 @@ jobs:
           so=target/aarch64-linux-android/release/libfidelis_torrent.so
           file "$so"
           nm -D --defined-only "$so" | grep -E "ft_(session_new|shutdown|add_torrent|status_json|last_error_message|buf_free)$"
+          for f in sessionNew shutdown addTorrent addMagnet json selectFiles control openFile lastError; do
+            nm -D --defined-only "$so" | grep -q "Java_com_fidelis_torrent_TorrentJni_$f$" || { echo "JNI export $f missing"; exit 1; }
+          done
       - uses: actions/upload-artifact@v7
         with:
           name: libfidelis_torrent-android-arm64

@@ -86,6 +86,15 @@ jobs:
           cmake --build build/usb-native-tests
           ctest --test-dir build/usb-native-tests --output-on-failure
 
+      - name: BitTorrent engine for Android (libfidelis_torrent.so, arm64-v8a, release, into jniLibs)
+        working-directory: windows/fidelis-torrent
+        env:
+          ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/27.2.12479018
+        run: |
+          rustup target add aarch64-linux-android
+          cargo install cargo-ndk --locked
+          cargo ndk -t arm64-v8a --platform 34 -o ../../app/android-app/src/main/jniLibs build --release
+
       - name: Unit tests, lint, debug APK
         run: >-
           ./gradlew --no-daemon test :android-app:lintDebug :android-app:assembleDebug
@@ -334,6 +343,15 @@ jobs:
           android-app/fetch-spotify-sdk.sh
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "$ANDROID_PLATFORM" "build-tools;$ANDROID_BUILD_TOOLS" "ndk;27.2.12479018" "cmake;3.22.1" > /dev/null
+
+      - name: BitTorrent engine for Android (libfidelis_torrent.so, arm64-v8a, release, into jniLibs)
+        working-directory: windows/fidelis-torrent
+        env:
+          ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/27.2.12479018
+        run: |
+          rustup target add aarch64-linux-android
+          cargo install cargo-ndk --locked
+          cargo ndk -t arm64-v8a --platform 34 -o ../../app/android-app/src/main/jniLibs build --release
 
       - name: Restore signing keystore
         id: signing

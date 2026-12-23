@@ -13,7 +13,7 @@ data class DownloadSettings(
     val allowLossy: Boolean = false,
     val minBits: Int? = null,
     val minRate: Int? = null,
-    val sharing: Boolean = false,
+    val sharing: Boolean = true, // release 1 shared by default
     val shareFolders: List<String> = emptyList(),
     val shareFormats: Set<String> = emptySet(),
     val shareOnlyVerified: Boolean = true,

@@ -2,7 +2,7 @@
 //! librqbit's patched hooks: outgoing connects, incoming accepts (before the handshake is read), UDP
 //! tracker addresses, and HTTP tracker resolution (the connection uses only approved addresses).
 
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 #[derive(Debug, PartialEq, Clone, Copy)]
