@@ -77,13 +77,33 @@ object ExitReport {
         val latest = list.maxByOrNull { it.timestamp } ?: return
         prefs.edit().putLong("seen", latest.timestamp).apply()
         if (latest.timestamp <= seen || latest.reason in expected) return
-        suggestBatteryExemption = latest.reason == ApplicationExitInfo.REASON_SIGNALED || latest.reason == ApplicationExitInfo.REASON_OTHER ||
-            latest.reason == ApplicationExitInfo.REASON_FREEZER
-        notice = "Last time, ${describe(latest.reason)}." + when (latest.reason) {
-            ApplicationExitInfo.REASON_LOW_MEMORY -> " Fidelis now uses less memory; closing other apps also helps."
-            ApplicationExitInfo.REASON_SIGNALED, ApplicationExitInfo.REASON_OTHER, ApplicationExitInfo.REASON_FREEZER ->
-                " Allowing Fidelis to run without battery restrictions usually stops this."
-            else -> " Details: Settings → Advanced → Recent closes."
+        decide(latest.reason, latest.importance, exempt(ctx))?.let { (text, suggest) -> notice = text; suggestBatteryExemption = suggest }
+    }
+
+    private fun exempt(ctx: Context) = runCatching { ctx.getSystemService(android.os.PowerManager::class.java).isIgnoringBatteryOptimizations(ctx.packageName) }.getOrDefault(false)
+
+    /**
+     * Whether a close is worth telling the user about, and what to say (text, offer the exemption).
+     * - Crashes and hangs: always.
+     * - Any other close only when Fidelis was in use: playing (foreground service) or on screen.
+     *   Android and phone makers routinely close idle background apps; that is harmless, and a
+     *   banner for it after every idle close is noise.
+     * - Battery advice only when it can help: once Android's exemption is granted, the remaining
+     *   killer is the phone maker's own manager (OnePlus/Oppo "o-kill", Xiaomi, Samsung…), which has
+     *   its own setting.
+     */
+    fun decide(reason: Int, importance: Int, exempt: Boolean): Pair<String, Boolean>? {
+        val crash = reason == ApplicationExitInfo.REASON_CRASH || reason == ApplicationExitInfo.REASON_CRASH_NATIVE || reason == ApplicationExitInfo.REASON_ANR
+        val inUse = importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND_SERVICE
+        if (!crash && !inUse) return null
+        val killed = reason == ApplicationExitInfo.REASON_SIGNALED || reason == ApplicationExitInfo.REASON_OTHER || reason == ApplicationExitInfo.REASON_FREEZER
+        val head = "Last time, while ${if (importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND) "you were using it" else "it was playing"}, ${describe(reason)}."
+        return when {
+            killed && !exempt -> "$head Allowing Fidelis to run without battery restrictions usually stops this." to true
+            killed -> ("$head Android's battery exemption is already on, so the phone maker's own battery manager did it. " +
+                "Turn on its background setting for Fidelis (OnePlus: Settings → Apps → Fidelis → Battery → Allow background activity).") to false
+            reason == ApplicationExitInfo.REASON_LOW_MEMORY -> "$head Fidelis now uses less memory; closing other apps also helps." to false
+            else -> "$head Details: Settings → Advanced → Recent closes." to false
         }
     }
 }
