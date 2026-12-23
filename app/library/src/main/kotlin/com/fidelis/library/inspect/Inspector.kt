@@ -87,48 +87,65 @@ object Inspector {
     const val MDCT_RATIO = 4.0
 
     fun inspect(src: ByteSource): InspectionReport {
-        val dec = try { FlacDecoder(src) } catch (e: FlacFormatException) {
-            return damaged("not a valid FLAC: ${e.message}")
+        val dec = try { com.fidelis.codec.flac.Decoders.open(src) } catch (e: FlacFormatException) {
+            return damaged("not a valid audio file: ${e.message}")
         }
         dec.use { d ->
-            val info = d.info
-            val rate = info.sampleRate; val bits = info.bitsPerSample; val ch = info.channels
-            val fmt = "$bits-bit / ${"%.1f".format(java.util.Locale.ROOT, rate / 1000.0).removeSuffix(".0")} kHz"
-            val total = info.totalSamples
-            val k = if (total > 0) minOf(MAX_WINDOWS.toLong(), total / WINDOW).toInt().coerceAtLeast(1) else 1
-            val starts = LongArray(k) { i -> if (total > 0) ((i + 0.5) * total / k - WINDOW / 2).toLong().coerceAtLeast(0) / 16 * 16 else 0L }
-            val acc = SpectrumAccumulator(rate)
-            // One contiguous stretch of the first channel from the middle of the file, for the MDCT signature.
-            val segLen = minOf(65536L, total.coerceAtLeast(0)).toInt()
-            val segStart = if (total > segLen) (total - segLen) / 2 else 0L
-            val seg = DoubleArray(segLen); var segFill = 0
-            val win = DoubleArray(WINDOW)
-            var wi = 0; var filled = 0
-            var orAll = 0; var peak = 0
-            var decoded = 0L
-            val scale = 1.0 / (1L shl (bits - 1))
+            if (d is com.fidelis.codec.dsd.DsdDecoder) return damaged("DSD is not inspected as PCM")
+            val s = Session(d.info, d is com.fidelis.codec.pcm.PcmTrack)
             try {
-                while (true) {
-                    val f = d.decodeFrame() ?: break
-                    for (i in 0 until f.blockSize) {
-                        var sum = 0.0
-                        for (c in 0 until ch) { val v = f.samples[c][i]; orAll = orAll or v; val a = abs(v); if (a > peak) peak = a; sum += v }
-                        val pos = decoded + i
-                        if (segFill < segLen && pos >= segStart) seg[segFill++] = f.samples[0][i] * scale
-                        if (wi < k && pos >= starts[wi]) {
-                            win[filled++] = sum / ch * scale
-                            if (filled == WINDOW) { acc.add(win, starts[wi]); filled = 0; wi++ }
-                        }
-                    }
-                    decoded += f.blockSize
-                }
+                while (true) { val f = d.decodeFrame() ?: break; s.add(f) }
             } catch (e: FlacFormatException) {
-                return damaged("decoding failed at sample $decoded: ${e.message}", fmt)
+                return damaged("decoding failed at sample ${s.decoded}: ${e.message}", s.fmt)
+            } catch (e: com.fidelis.codec.pcm.PcmFormatException) {
+                return damaged("decoding failed at sample ${s.decoded}: ${e.message}", s.fmt)
             }
-            val md5 = d.md5Status
+            return s.finish(d.md5Status, (d as? com.fidelis.codec.pcm.PcmTrack)?.problems.orEmpty())
+        }
+    }
+
+    /**
+     * One pass of the inspection, fed frame by frame, so a verifier can run it during the same
+     * decode that computes the canonical identity. [containerOnly] = WAV/AIFF (no embedded checksum).
+     */
+    class Session(info: com.fidelis.codec.flac.StreamInfo, private val containerOnly: Boolean) {
+        private val rate = info.sampleRate; private val bits = info.bitsPerSample; private val ch = info.channels
+        val fmt = "$bits-bit / ${"%.1f".format(java.util.Locale.ROOT, rate / 1000.0).removeSuffix(".0")} kHz"
+        private val total = info.totalSamples
+        private val k = if (total > 0) minOf(MAX_WINDOWS.toLong(), total / WINDOW).toInt().coerceAtLeast(1) else 1
+        private val starts = LongArray(k) { i -> if (total > 0) ((i + 0.5) * total / k - WINDOW / 2).toLong().coerceAtLeast(0) / 16 * 16 else 0L }
+        private val acc = SpectrumAccumulator(rate)
+        // One contiguous stretch of the first channel from the middle of the file, for the MDCT signature.
+        private val segLen = minOf(65536L, total.coerceAtLeast(0)).toInt()
+        private val segStart = if (total > segLen) (total - segLen) / 2 else 0L
+        private val seg = DoubleArray(segLen); private var segFill = 0
+        private val win = DoubleArray(WINDOW)
+        private var wi = 0; private var filled = 0
+        private var orAll = 0; private var peak = 0
+        var decoded = 0L; private set
+        private val scale = 1.0 / (1L shl (bits - 1))
+
+        fun add(f: com.fidelis.codec.flac.Frame) {
+            for (i in 0 until f.blockSize) {
+                var sum = 0.0
+                for (c in 0 until ch) { val v = f.samples[c][i]; orAll = orAll or v; val a = abs(v); if (a > peak) peak = a; sum += v }
+                val pos = decoded + i
+                if (segFill < segLen && pos >= segStart) seg[segFill++] = f.samples[0][i] * scale
+                if (wi < k && pos >= starts[wi]) {
+                    win[filled++] = sum / ch * scale
+                    if (filled == WINDOW) { acc.add(win, starts[wi]); filled = 0; wi++ }
+                }
+            }
+            decoded += f.blockSize
+        }
+
+        fun finish(md5: Md5Status, problems: List<String> = emptyList()): InspectionReport {
             val integrity = when {
                 md5 == Md5Status.MISMATCH -> Finding("Integrity", "Decoded audio does not match the file's MD5", Confidence.CONFIRMED, true, listOf("STREAMINFO MD5 mismatch"))
+                problems.isNotEmpty() -> Finding("Integrity", "Damaged", Confidence.CONFIRMED, true, problems)
                 total > 0 && decoded != total -> Finding("Integrity", "Length differs from the declared length", Confidence.CONFIRMED, true, listOf("declared $total samples, decoded $decoded"))
+                containerOnly -> Finding("Integrity", "Complete decode and structural checks passed; no embedded checksum available", Confidence.CONFIRMED, false,
+                    listOf("container structure valid", "length as declared", "WAV and AIFF carry no checksum"))
                 md5 == Md5Status.VERIFIED -> Finding("Integrity", "Intact", Confidence.CONFIRMED, false, listOf("every frame CRC passed", "decoded audio matches the MD5", "length as declared"))
                 else -> Finding("Integrity", "Frames intact (the file has no MD5)", Confidence.CONFIRMED, false, listOf("every frame CRC passed", "no MD5 stored by the encoder"))
             }

@@ -103,7 +103,10 @@ class LibraryTagEditor(
             md.digest().joinToString("") { "%02x".format(it) }
         }
         library.db.transaction {
-            q.setFileContent(sha, file.length(), file.lastModified(), fileId)
+            // If the edit made this file byte-identical to another library file, it becomes its duplicate.
+            val owner = library.db.filesQueries.fileBySha(sha).executeAsOneOrNull()?.takeIf { it.id != fileId }
+            q.setFileContent(if (owner == null) sha else null, file.length(), file.lastModified(), fileId)
+            if (owner != null) library.db.filesQueries.markDuplicate(owner.id, fileId)
             q.setRewriteState("DB_COMMITTED", null, 0, null, clock(), id)
         }
     }

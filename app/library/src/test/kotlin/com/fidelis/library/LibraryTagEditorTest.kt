@@ -77,7 +77,9 @@ class LibraryTagEditorTest {
     /** A crash at each journal state, then reconciliation on the next start. */
     @Test fun crashAtEachStateReconciles() {
         for ((i, state) in listOf("PREPARED", "TEMP_VERIFIED", "FILE_REPLACED").withIndex()) {
-            val (f, id) = scanned("c$i.wav")
+            val f = wav("c$i.wav", frames = 2000 + i)
+            lib.scan(FileEntries.walk(root))
+            val id = idOf(lib, f)
             val before = sha(f)
             val ed = LibraryTagEditor(lib, OpenFileRegistry(), crashAfter = { if (it == state) throw LibraryTagEditor.SimulatedCrash() })
             assertFailsWith<LibraryTagEditor.SimulatedCrash> { ed.edit(id, f, tags) }

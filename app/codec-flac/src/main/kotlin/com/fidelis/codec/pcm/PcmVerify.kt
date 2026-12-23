@@ -29,7 +29,7 @@ object PcmVerify {
         else -> null      // DSD: not part of PCM identity
     }
 
-    fun verify(dec: TrackDecoder, withMd5: Boolean = false): VerificationResult {
+    fun verify(dec: TrackDecoder, withMd5: Boolean = false, observer: ((com.fidelis.codec.flac.Frame) -> Unit)? = null): VerificationResult {
         val isFlac = dec is FlacDecoder
         val problems = mutableListOf<String>()
         (dec as? PcmTrack)?.let { problems += it.problems }
@@ -43,6 +43,7 @@ object PcmVerify {
             while (true) {
                 val f = dec.decodeFrame() ?: break
                 hasher?.update(f.samples, f.blockSize)
+                observer?.invoke(f)
                 frames += f.blockSize
             }
         } catch (e: java.io.IOException) {

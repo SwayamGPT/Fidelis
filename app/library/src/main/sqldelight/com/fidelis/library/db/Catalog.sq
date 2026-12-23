@@ -99,6 +99,8 @@ DELETE FROM recordings WHERE id NOT IN (SELECT recording_id FROM release_tracks)
   AND id NOT IN (SELECT recording_id FROM track_identifiers WHERE manually_confirmed = 1);
 
 -- Variants ----------------------------------------------------------------------------------
+variantById:
+SELECT * FROM mastering_variants WHERE id = ?;
 variantFor:
 SELECT * FROM mastering_variants WHERE recording_id = ? AND label = ?;
 insertVariant:
