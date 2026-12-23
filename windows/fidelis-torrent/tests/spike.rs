@@ -194,12 +194,13 @@ fn magnet_metadata_passes_fidelis_checks_before_librqbit_decodes_it() {
 fn c_abi_contract() {
     let t = tempfile::tempdir().unwrap();
     let root = CString::new(t.path().join("p").to_string_lossy().as_bytes()).unwrap();
+    let state = CString::new(t.path().join("s").to_string_lossy().as_bytes()).unwrap();
     let threads = || std::fs::read_dir("/proc/self/task").map(|d| d.count()).unwrap_or(0);
     let baseline = threads();
     let mut h = 99u64;
-    assert_eq!(unsafe { ft_session_new(root.as_ptr(), 0, &mut h) }, FT_OK);
+    assert_eq!(unsafe { ft_session_new(state.as_ptr(), root.as_ptr(), 0, std::ptr::null(), &mut h) }, FT_OK);
     let mut h2 = 7u64;
-    assert_eq!(unsafe { ft_session_new(root.as_ptr(), 0, &mut h2) }, FT_E_DUPLICATE, "one session per process");
+    assert_eq!(unsafe { ft_session_new(state.as_ptr(), root.as_ptr(), 0, std::ptr::null(), &mut h2) }, FT_E_DUPLICATE, "one session per process");
     assert_eq!(h2, 0, "outputs are set to their failure value on entry");
     let msg = ft_last_error_message();
     assert!(!msg.ptr.is_null() && unsafe { *msg.ptr.add(msg.len) } == 0, "NUL-terminated");
@@ -216,11 +217,14 @@ fn c_abi_contract() {
     assert_eq!(ft_shutdown(h), FT_OK, "double shutdown is OK");
     assert_eq!(unsafe { ft_status_json(h, 1, &mut out) }, FT_E_SHUT_DOWN);
     let mut id = 5u64;
-    assert_eq!(unsafe { ft_add_torrent(h, root.as_ptr(), std::ptr::null(), 0, &mut id) }, FT_E_SHUT_DOWN);
+    assert_eq!(unsafe { ft_add_torrent(h, root.as_ptr(), std::ptr::null(), 0, std::ptr::null(), 0, &mut id) }, FT_E_SHUT_DOWN);
     std::thread::sleep(Duration::from_millis(300));
     if baseline > 0 { assert!(threads() <= baseline + 1, "no orphaned runtime threads ({} → {})", baseline, threads()); }
+    let mut fh: FtFileHandle = 5;
+    assert_eq!(unsafe { ft_open_file(h, 1, 0, &mut fh) }, FT_E_SHUT_DOWN);
+    assert_eq!(fh, FT_INVALID_FILE, "a failed open leaves the invalid sentinel, never 0");
     let mut h3 = 0u64;
-    assert_eq!(unsafe { ft_session_new(root.as_ptr(), 0, &mut h3) }, FT_OK, "a new session after shutdown");
+    assert_eq!(unsafe { ft_session_new(state.as_ptr(), root.as_ptr(), 0, std::ptr::null(), &mut h3) }, FT_OK, "a new session after shutdown");
     assert_ne!(h3, h);
     assert_eq!(ft_shutdown(h3), FT_OK);
     assert_eq!(live_buffers(), 0);
@@ -326,4 +330,101 @@ fn the_network_policy_is_enforced_inside_librqbit() {
     let r = e.add_magnet("p2", &magnet, None, vec![seeder.addr()]);
     assert!(r.is_err(), "metadata cannot come from a refused peer");
     fidelis_torrent::policy::set_test_loopback(true);
+}
+
+/// The whole path through the C ABI: session with the test policy, add, transfer, metadata, groups,
+/// a fresh handle of a completed file (ft_open_file), copied through the handle only; the handle stays
+/// valid after ft_remove and ft_shutdown. Also: the release-only refusal of the loopback field.
+#[test]
+fn a_transfer_through_the_c_abi_ends_with_an_owned_file_handle() {
+    let t = tempfile::tempdir().unwrap();
+    let (src, files) = source(&t.path().join("src"));
+    let (tor, _) = torrent_bytes(&src);
+    let seeder = Seeder::new(&t.path().join("src"), &tor);
+    let root = CString::new(t.path().join("p").to_string_lossy().as_bytes()).unwrap();
+    let state = CString::new(t.path().join("s").to_string_lossy().as_bytes()).unwrap();
+    let pol = CString::new(r#"{"allow_loopback": true, "dht": false, "trackers": false}"#).unwrap();
+    let mut h = 0u64;
+    assert_eq!(unsafe { ft_session_new(state.as_ptr(), root.as_ptr(), 0, pol.as_ptr(), &mut h) }, FT_OK);
+    let group = CString::new("abi").unwrap();
+    let mut id = 0u64;
+    assert_eq!(unsafe { ft_add_torrent(h, group.as_ptr(), tor.as_ptr(), tor.len(), std::ptr::null(), 0, &mut id) }, FT_OK);
+    let peer = CString::new(seeder.addr().to_string()).unwrap();
+    let r = unsafe { ft_add_peer(h, id, peer.as_ptr()) };
+    if r != FT_OK { let m = ft_last_error_message(); let s = String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(m.ptr, m.len) }).to_string(); ft_buf_free(m); ft_shutdown(h); panic!("ft_add_peer: {r} {s}"); }
+    let json = |f: unsafe extern "C" fn(u64, u64, *mut FtBuf) -> i32| -> serde_json::Value {
+        let mut b = FtBuf::EMPTY;
+        assert_eq!(unsafe { f(h, id, &mut b) }, FT_OK);
+        let v = serde_json::from_slice(unsafe { std::slice::from_raw_parts(b.ptr, b.len) }).unwrap();
+        ft_buf_free(b);
+        v
+    };
+    let end = std::time::Instant::now() + Duration::from_secs(60);
+    while json(ft_status_json)["finished"] != serde_json::Value::Bool(true) {
+        assert!(std::time::Instant::now() < end, "transfer timed out");
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    let meta = json(ft_metadata_json);
+    let idx = meta["files"].as_array().unwrap().iter().position(|f| f["path"] == "Album/01 a.flac").unwrap() as u32;
+    let mut groups = FtBuf::EMPTY;
+    assert_eq!(unsafe { ft_list_groups_json(h, &mut groups) }, FT_OK);
+    let g: serde_json::Value = serde_json::from_slice(unsafe { std::slice::from_raw_parts(groups.ptr, groups.len) }).unwrap();
+    ft_buf_free(groups);
+    assert_eq!(g[0]["group"], "abi");
+    let mut fh: FtFileHandle = FT_INVALID_FILE;
+    assert_eq!(unsafe { ft_open_file(h, id, idx, &mut fh) }, FT_OK);
+    assert_ne!(fh, FT_INVALID_FILE);
+    let mut bad: FtFileHandle = 3;
+    assert_eq!(unsafe { ft_open_file(h, id, 99, &mut bad) }, FT_E_INVALID_ARG);
+    assert_eq!(bad, FT_INVALID_FILE);
+    assert_eq!(ft_remove(h, id, false), FT_OK);
+    assert_eq!(ft_shutdown(h), FT_OK);
+    // The handle is the caller's: it still reads the file after remove and shutdown.
+    #[cfg(unix)] let mut f = { use std::os::unix::io::FromRawFd; unsafe { std::fs::File::from_raw_fd(fh) } };
+    #[cfg(windows)] let mut f = { use std::os::windows::io::FromRawHandle; unsafe { std::fs::File::from_raw_handle(fh as _) } };
+    let mut got = vec![];
+    std::io::Read::read_to_end(&mut f, &mut got).unwrap();
+    assert_eq!(got, files[0].1, "copied through the handle only");
+    assert_eq!(live_buffers(), 0);
+}
+
+/// Windows: the same race with a directory junction (no privilege needed); nothing lands outside.
+#[cfg(windows)]
+#[test]
+fn junction_swap_race_never_escapes_the_root() {
+    use cap_std::fs::Dir;
+    let t = tempfile::tempdir().unwrap();
+    let root_p = t.path().join("root"); let outside = t.path().join("outside");
+    std::fs::create_dir_all(&root_p).unwrap(); std::fs::create_dir_all(&outside).unwrap();
+    let root = Dir::open_ambient_dir(&root_p, cap_std::ambient_authority()).unwrap();
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let made = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+    let attacker = { let stop = stop.clone(); let made = made.clone(); let rp = root_p.clone(); let out = outside.clone(); std::thread::spawn(move || {
+        while !stop.load(Ordering::Relaxed) {
+            let a = rp.join("a");
+            let _ = std::fs::remove_dir_all(&a); let _ = std::fs::remove_dir(&a);
+            let ok = std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).arg(&a).arg(&out)
+                .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().map(|s| s.success()).unwrap_or(false);
+            if ok { made.fetch_add(1, Ordering::Relaxed); }
+            std::thread::yield_now();
+            let _ = std::fs::remove_dir(&a);
+        }
+    }) };
+    for i in 0..1500 { let _ = open_under(&root, &["a".into(), "b".into(), format!("f{i}")], Mode::New); }
+    stop.store(true, Ordering::Relaxed); attacker.join().unwrap();
+    assert!(made.load(Ordering::Relaxed) > 10, "the attacker created junctions");
+    assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0, "nothing ever landed outside the root");
+}
+
+/// The C header and the Rust constants agree (Kotlin's FtError is checked against the same header).
+#[test]
+fn the_c_header_matches_the_codes() {
+    let h = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/include/fidelis_torrent.h")).unwrap();
+    let code = |n: &str| -> i32 { h.lines().find(|l| l.starts_with(&format!("#define {n} "))).unwrap().split_whitespace().nth(2).unwrap().parse().unwrap() };
+    for (n, v) in [("FT_OK", FT_OK), ("FT_E_INVALID_HANDLE", FT_E_INVALID_HANDLE), ("FT_E_SHUT_DOWN", FT_E_SHUT_DOWN), ("FT_E_INVALID_ARG", FT_E_INVALID_ARG),
+        ("FT_E_PANIC", FT_E_PANIC), ("FT_E_IO", FT_E_IO), ("FT_E_NO_SPACE", FT_E_NO_SPACE), ("FT_E_BAD_TORRENT", FT_E_BAD_TORRENT),
+        ("FT_E_DUPLICATE", FT_E_DUPLICATE), ("FT_E_UNSAFE_PATH", FT_E_UNSAFE_PATH), ("FT_E_RESOURCE", FT_E_RESOURCE),
+        ("FT_E_NOT_FOUND", FT_E_NOT_FOUND), ("FT_E_NOT_COMPLETE", FT_E_NOT_COMPLETE)] {
+        assert_eq!(code(n), v, "{n}");
+    }
 }

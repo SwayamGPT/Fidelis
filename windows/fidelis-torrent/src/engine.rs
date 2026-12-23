@@ -31,7 +31,12 @@ pub struct Engine {
     session: Arc<Session>,
     root: Arc<Dir>,
     limit: parking_lot::Mutex<Option<u32>>,
+    groups: parking_lot::Mutex<std::collections::HashMap<usize, Group>>,
 }
+
+/// What Fidelis knows about one added torrent: its group, selection and validated file paths.
+#[derive(Clone)]
+pub struct Group { pub group: String, pub selected: Option<Vec<usize>>, pub paths: Vec<Vec<String>>, pub lengths: Vec<u64> }
 
 /// The validator librqbit calls (FIDELIS PATCH) with raw, hash-verified peer metadata before decoding it.
 fn validate_peer_metadata(raw: &[u8]) -> anyhow::Result<()> {
@@ -73,7 +78,7 @@ impl Engine {
             disable_local_service_discovery: !opts.policy.allow_lan,
             ..Default::default()
         }))?;
-        Ok(Self { rt: Some(rt), session, root, limit: parking_lot::Mutex::new(None) })
+        Ok(Self { rt: Some(rt), session, root, limit: parking_lot::Mutex::new(None), groups: Default::default() })
     }
 
     pub fn listen_addr(&self) -> Option<SocketAddr> { self.session.listen_addr() }
@@ -113,10 +118,99 @@ impl Engine {
         };
         let resp = self.rt().block_on(async { tokio::time::timeout(Duration::from_secs(60), self.session.add_torrent(add, Some(opts))).await })
             .context("timed out adding the torrent")??;
-        match resp {
-            AddTorrentResponse::Added(id, _) | AddTorrentResponse::AlreadyManaged(id, _) => Ok(id),
+        let id = match resp {
+            AddTorrentResponse::Added(id, _) | AddTorrentResponse::AlreadyManaged(id, _) => id,
             AddTorrentResponse::ListOnly(_) => bail!("unexpected list-only response"),
+        };
+        // Record the group with the paths Fidelis validated (from the raw info bytes).
+        let h = self.session.get(id.into()).context("torrent vanished")?;
+        if let Some(m) = h.metadata.load_full() {
+            let s = check_info(&m.info_bytes, Budget::default()).map_err(|e| anyhow::anyhow!("FT_E_BAD_TORRENT: {e}"))?;
+            let paths = paths::validate(&s.files).map_err(|e| anyhow::anyhow!("FT_E_UNSAFE_PATH: {e}"))?;
+            self.groups.lock().insert(id, Group { group: group.to_string(), selected: h.only_files(), paths, lengths: s.files.iter().map(|f| f.length).collect() });
         }
+        Ok(id)
+    }
+
+    fn group(&self, id: usize) -> anyhow::Result<Group> { self.groups.lock().get(&id).cloned().context("FT_E_NOT_FOUND") }
+
+    /// The torrent's files as Fidelis validated them, with the current selection.
+    pub fn metadata_json(&self, id: usize) -> anyhow::Result<String> {
+        let g = self.group(id)?;
+        let files: Vec<_> = g.paths.iter().enumerate().map(|(i, p)| serde_json::json!({
+            "index": i, "path": p.join("/"), "length": g.lengths[i],
+            "selected": g.selected.as_ref().map(|s| s.contains(&i)).unwrap_or(true),
+        })).collect();
+        Ok(serde_json::json!({ "group": g.group, "files": files }).to_string())
+    }
+
+    /// Changes the selection: the torrent is re-added (resume) so newly selected files get their
+    /// real path; bytes kept only in `parts/` are fetched again where needed.
+    pub fn select_files(&self, id: usize, selected: Vec<usize>) -> anyhow::Result<usize> {
+        let g = self.group(id)?;
+        let h = self.session.get(id.into()).context("FT_E_NOT_FOUND")?;
+        let m = h.metadata.load_full().context("no metadata yet")?;
+        let torrent = if m.torrent_bytes.is_empty() { [b"d4:info".as_slice(), &m.info_bytes, b"e"].concat() } else { m.torrent_bytes.to_vec() };
+        self.rt().block_on(self.session.delete(id.into(), false))?;
+        self.groups.lock().remove(&id);
+        self.add_torrent(&g.group, &torrent, Some(selected), Mode::Resume, vec![])
+    }
+
+    /// Adds a known peer to a running torrent; the network policy still decides.
+    pub fn add_peer(&self, id: usize, addr: SocketAddr) -> anyhow::Result<()> {
+        let h = self.session.get(id.into()).context("FT_E_NOT_FOUND")?;
+        // A freshly added torrent checks its pieces first; wait (bounded) until it is live.
+        let end = std::time::Instant::now() + Duration::from_secs(10);
+        let live = loop {
+            if let Some(l) = h.live() { break l; }
+            if h.is_paused() || std::time::Instant::now() > end { bail!("the torrent is not running"); }
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        live.add_peer_if_not_seen(addr)?;
+        Ok(())
+    }
+
+    pub fn pause(&self, id: usize) -> anyhow::Result<()> {
+        let h = self.session.get(id.into()).context("FT_E_NOT_FOUND")?;
+        if !h.is_paused() { self.rt().block_on(self.session.pause(&h))?; }
+        Ok(())
+    }
+
+    pub fn resume(&self, id: usize) -> anyhow::Result<()> {
+        let h = self.session.get(id.into()).context("FT_E_NOT_FOUND")?;
+        if h.is_paused() { self.rt().block_on(self.session.unpause(&h))?; }
+        Ok(())
+    }
+
+    /// Seeding off = paused once complete; on = running. (On Android, seeding only while Fidelis is open.)
+    pub fn set_seeding(&self, id: usize, on: bool) -> anyhow::Result<()> { if on { self.resume(id) } else { self.pause(id) } }
+
+    /// Session-wide limits in bytes per second (0 = unlimited).
+    pub fn set_limits(&self, down_bps: u32, up_bps: u32) {
+        self.session.ratelimits.set_download_bps(std::num::NonZeroU32::new(down_bps));
+        self.session.ratelimits.set_upload_bps(std::num::NonZeroU32::new(up_bps));
+    }
+
+    pub fn list_groups_json(&self) -> String {
+        let groups = self.groups.lock().clone();
+        let list: Vec<_> = groups.iter().map(|(id, g)| {
+            let h = self.session.get((*id).into());
+            serde_json::json!({ "group": g.group, "torrent_id": id, "dir_name": format!("g-{}", g.group),
+                "info_hash": h.as_ref().map(|h| h.info_hash().as_string()), "state": h.as_ref().map(|h| if h.is_paused() { "paused" } else { "live" }).unwrap_or("missing") })
+        }).collect();
+        serde_json::Value::Array(list).to_string()
+    }
+
+    /// A new, independent, read-only handle of a **completed** selected file, opened through the
+    /// group's directory handle (no-follow, regular file, one link). The caller owns it.
+    pub fn open_file(&self, id: usize, index: usize) -> anyhow::Result<std::fs::File> {
+        let g = self.group(id)?;
+        if index >= g.paths.len() { bail!("FT_E_INVALID_ARG: no file {index}"); }
+        if !g.selected.as_ref().map(|s| s.contains(&index)).unwrap_or(true) { bail!("FT_E_NOT_COMPLETE: file {index} is not selected"); }
+        let h = self.session.get(id.into()).context("FT_E_NOT_FOUND")?;
+        let done = h.stats().file_progress.get(index).copied().unwrap_or(0) == g.lengths[index];
+        if !done { bail!("FT_E_NOT_COMPLETE: file {index} is not complete"); }
+        crate::storage::open_existing_readonly(&self.root, &format!("g-{}", g.group), &g.paths[index])
     }
 
     pub fn wait_completed(&self, id: usize, timeout: Duration) -> anyhow::Result<()> {
@@ -148,8 +242,13 @@ impl Engine {
         Ok(())
     }
 
-    pub fn remove(&self, id: usize) -> anyhow::Result<()> {
-        self.rt().block_on(self.session.delete(id.into(), false))
+    /// Removes a torrent; with [delete_payload] its private group directory is removed too
+    /// (through the root handle; links inside are removed, never followed).
+    pub fn remove(&self, id: usize, delete_payload: bool) -> anyhow::Result<()> {
+        let g = self.groups.lock().remove(&id);
+        self.rt().block_on(self.session.delete(id.into(), false))?;
+        if delete_payload { if let Some(g) = g { let _ = self.root.remove_dir_all(format!("g-{}", g.group)); } }
+        Ok(())
     }
 
     /// Blocks while it stops every torrent and joins the runtime. Never call on a UI thread.

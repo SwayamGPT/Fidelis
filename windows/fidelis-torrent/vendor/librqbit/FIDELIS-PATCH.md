@@ -18,3 +18,8 @@ Nothing else is modified. The original licence is in LICENSE.
   hosts resolve only to addresses the tracker filter allows; the connection uses exactly those).
 - `src/session.rs`: the HTTP client uses `PolicyResolver` and a redirect policy (at most 5, http(s)
   only, literal-IP targets checked).
+
+## Visibility (third change)
+
+- `src/torrent_state/live/mod.rs`: `add_peer_if_not_seen` is `pub` (was `pub(crate)`), so Fidelis can
+  add a known peer; every connection still passes `PEER_FILTER`.
