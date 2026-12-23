@@ -87,6 +87,27 @@ pub use error::{Error, Result};
 pub use api::Api;
 // FIDELIS PATCH: the metadata budget and validator for peer-supplied (magnet) metadata.
 pub use peer_info_reader::{MAX_METADATA_SIZE, METADATA_VALIDATOR};
+
+/// FIDELIS PATCH: the peer address policy, called for every outgoing connection and every incoming
+/// one (before its handshake is read). `incoming` tells which. An error refuses the peer.
+pub static PEER_FILTER: std::sync::OnceLock<fn(std::net::SocketAddr, bool) -> std::result::Result<(), String>> = std::sync::OnceLock::new();
+pub use tracker_comms::{TRACKER_ADDR_FILTER, tracker_addr_allowed};
+
+/// FIDELIS PATCH: resolves tracker hosts and keeps only the addresses the policy allows.
+pub(crate) struct PolicyResolver;
+impl reqwest::dns::Resolve for PolicyResolver {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        let host = name.as_str().to_owned();
+        Box::pin(async move {
+            let addrs: Vec<std::net::SocketAddr> = tokio::net::lookup_host((host.as_str(), 0)).await?
+                .filter(|a| tracker_comms::tracker_addr_allowed(*a)).collect();
+            if addrs.is_empty() {
+                return Err(Box::<dyn std::error::Error + Send + Sync>::from(format!("no allowed address for {host}")));
+            }
+            Ok(Box::new(addrs.into_iter()) as reqwest::dns::Addrs)
+        })
+    }
+}
 pub use api_error::{ApiError, WithStatus, WithStatusError};
 pub use create_torrent_file::{CreateTorrentOptions, CreateTorrentResult, create_torrent};
 pub use dht;

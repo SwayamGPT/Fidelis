@@ -725,8 +725,20 @@ impl Session {
                     b
                 };
 
+                // FIDELIS PATCH: tracker hosts resolve through the policy (the connection uses only the
+                // returned, approved addresses); at most 5 redirects, literal-IP redirects checked too.
                 builder
                     .user_agent(&client_name_and_version)
+                    .dns_resolver(std::sync::Arc::new(crate::PolicyResolver))
+                    .redirect(reqwest::redirect::Policy::custom(|attempt| {
+                        if attempt.previous().len() >= 5 { return attempt.error("too many redirects"); }
+                        let u = attempt.url();
+                        if !matches!(u.scheme(), "http" | "https") { return attempt.error("redirect to a non-HTTP scheme"); }
+                        let port = u.port_or_known_default().unwrap_or(0);
+                        let lit: Option<std::net::IpAddr> = match u.host() { Some(url::Host::Ipv4(a)) => Some(a.into()), Some(url::Host::Ipv6(a)) => Some(a.into()), _ => None };
+                        if let Some(ip) = lit { if !tracker_comms::tracker_addr_allowed((ip, port).into()) { return attempt.error("redirect target refused by policy"); } }
+                        attempt.follow()
+                    }))
                     .build()
                     .context("error building HTTP(S) client")?
             };
@@ -920,6 +932,13 @@ impl Session {
             .read_write_timeout
             .unwrap_or_else(|| Duration::from_secs(10));
 
+        // FIDELIS PATCH: the same policy for incoming peers, before any protocol bytes are read.
+        if let Some(f) = crate::PEER_FILTER.get() {
+            if let Err(why) = f(addr, true) {
+                self.stats.counters.blocked_incoming.fetch_add(1, Ordering::Relaxed);
+                bail!("incoming peer {addr} refused by policy: {why}");
+            }
+        }
         let incoming_ip = addr.ip();
         if self.blocklist.has(incoming_ip) {
             self.stats

@@ -34,13 +34,18 @@ Pinned: Rust 1.97.0 (`rust-toolchain.toml`), librqbit **=9.1.0**, `Cargo.lock` c
      the whole session on hosts without IPv6; it now falls back to IPv4.
 2. **Session persistence** in librqbit refuses custom storage. Fidelis does not need it: it journals
    each group itself and re-adds it on start (`Mode::Resume`); librqbit then rechecks every piece.
-3. **Network policy** (plan: peer and tracker address rules, LAN switch): librqbit has no per-peer
-   address hook, and it always tries local service discovery. This needs either librqbit's IP
-   allow/block lists or a further small patch. **Open item before the torrent feature can ship.**
+3. **Network policy: enforced (third small patch).** `PEER_FILTER` runs on every outgoing connect and
+   every incoming accept before the handshake; `TRACKER_ADDR_FILTER` on UDP tracker addresses and,
+   through a resolver on the HTTP client, on HTTP tracker hosts (connections use only approved
+   addresses; redirects at most 5, literal IPs checked). Local discovery is off unless LAN peers are
+   allowed. A loopback exception exists only behind the `test-policy` feature, which release builds
+   never enable. `the_network_policy_is_enforced_inside_librqbit`: refusing a peer stops a live
+   transfer and blocks magnet metadata; `policy::tests` cover the classifier (IPv4-mapped/compatible
+   IPv6 unwrapped) and the port rules.
 4. The spike listens on 127.0.0.1 only and runs without DHT; production binding is a later step.
 
 ## Verdict so far
 
 Every item that can be proven in CI passes on Linux and Windows, and the Android library builds.
-The gate stays **open** until the Windows handle bridge and the junction race are done and the
-network policy has an enforcement point; loading the `.so` on a phone is the user's release check. Steps 1–6 (WAV/AIFF, identity, format-aware Soulseek) do not depend on this.
+The gate stays **open** until the Windows handle bridge and the junction race are done; loading the
+`.so` on a phone is the user's release check. Steps 1–6 (WAV/AIFF, identity, format-aware Soulseek) do not depend on this.

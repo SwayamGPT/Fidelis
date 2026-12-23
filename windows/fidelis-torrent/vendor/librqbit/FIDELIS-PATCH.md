@@ -10,3 +10,11 @@ This is librqbit 9.1.0 (Apache-2.0, https://github.com/ikatson/rqbit) with one m
 - `src/lib.rs`: re-exports those two items.
 
 Nothing else is modified. The original licence is in LICENSE.
+
+## Network policy hooks (second change)
+
+- `src/lib.rs`: `PEER_FILTER` (called for every outgoing connection in `stream_connect.rs` and every
+  incoming one in `session.rs`, before any protocol bytes are read) and `PolicyResolver` (HTTP tracker
+  hosts resolve only to addresses the tracker filter allows; the connection uses exactly those).
+- `src/session.rs`: the HTTP client uses `PolicyResolver` and a redirect policy (at most 5, http(s)
+  only, literal-IP targets checked).

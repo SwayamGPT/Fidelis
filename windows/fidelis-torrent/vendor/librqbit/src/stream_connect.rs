@@ -220,6 +220,13 @@ impl StreamConnector {
             )));
         }
 
+        // FIDELIS PATCH: the peer address policy applies to every outgoing connection.
+        if let Some(f) = crate::PEER_FILTER.get() {
+            if let Err(why) = f(addr, false) {
+                return Err(Error::Anyhow(anyhow::anyhow!("peer {addr} refused by policy: {why}")));
+            }
+        }
+
         if self.ipv4_only && addr.is_ipv6() {
             return Err(Error::Anyhow(anyhow::anyhow!(
                 "ipv6 disabled, skipping connection to {}",

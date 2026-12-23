@@ -13,9 +13,17 @@ use std::sync::Arc;
 use std::time::Duration;
 
 pub struct EngineOptions {
-    /// None = no DHT (tests, and until the network policy hooks are in).
     pub dht: bool,
     pub listen_port: Option<u16>,
+    /// Trackers on (production) or off (isolated tests).
+    pub trackers: bool,
+    pub policy: crate::policy::Policy,
+}
+
+impl EngineOptions {
+    pub fn production(listen_port: Option<u16>, allow_lan: bool) -> Self {
+        EngineOptions { dht: true, listen_port, trackers: true, policy: crate::policy::Policy::production(allow_lan) }
+    }
 }
 
 pub struct Engine {
@@ -33,6 +41,9 @@ fn validate_peer_metadata(raw: &[u8]) -> anyhow::Result<()> {
     Ok(())
 }
 
+static TRACKERS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+fn self_trackers(on: bool) { TRACKERS.store(on, std::sync::atomic::Ordering::Relaxed); }
+
 /// How many peer metadata blobs passed through Fidelis' validator (observable by tests).
 pub static METADATA_CHECKS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
@@ -40,6 +51,8 @@ impl Engine {
     pub fn new(payload_root: &Path, opts: EngineOptions) -> anyhow::Result<Self> {
         librqbit::MAX_METADATA_SIZE.store(Budget::default().info_bytes as u32, std::sync::atomic::Ordering::Relaxed);
         let _ = librqbit::METADATA_VALIDATOR.set(validate_peer_metadata);
+        crate::policy::install(opts.policy);
+        self_trackers(opts.trackers);
         std::fs::create_dir_all(payload_root)?;
         let root = Arc::new(Dir::open_ambient_dir(payload_root, cap_std::ambient_authority()).context("opening the payload root")?);
         let rt = tokio::runtime::Builder::new_multi_thread().enable_all().worker_threads(2).thread_name("fidelis-torrent").build()?;
@@ -55,7 +68,9 @@ impl Engine {
             listen: Some(listen),
             fastresume: false,
             ipv4_only: true,
-            disable_trackers: true,
+            disable_trackers: !opts.trackers,
+            // Local peer discovery (multicast) only with "Allow LAN peers".
+            disable_local_service_discovery: !opts.policy.allow_lan,
             ..Default::default()
         }))?;
         Ok(Self { rt: Some(rt), session, root, limit: parking_lot::Mutex::new(None) })
@@ -91,7 +106,7 @@ impl Engine {
             storage_factory: Some(factory.boxed()),
             only_files: selected,
             initial_peers: if peers.is_empty() { None } else { Some(peers) },
-            disable_trackers: true,
+            disable_trackers: !TRACKERS.load(std::sync::atomic::Ordering::Relaxed),
             overwrite: true,
             ratelimits: librqbit::limits::LimitsConfig { download_bps: self.limit.lock().and_then(std::num::NonZeroU32::new), upload_bps: None },
             ..Default::default()
@@ -113,6 +128,24 @@ impl Engine {
     pub fn status_json(&self, id: usize) -> anyhow::Result<String> {
         let h = self.session.get(id.into()).context("FT_E_NOT_FOUND")?;
         Ok(serde_json::to_string(&h.stats())?)
+    }
+
+    /// Changes "Allow LAN peers". Turning it off drops every connection the new policy refuses
+    /// (each torrent is paused and resumed; reconnections go through the policy again).
+    pub fn set_lan(&self, on: bool) -> anyhow::Result<()> {
+        crate::policy::set_lan(on);
+        self.reapply_policy()
+    }
+
+    /// Drops and re-establishes every torrent's connections under the current policy.
+    pub fn reapply_policy(&self) -> anyhow::Result<()> {
+        let handles: Vec<_> = self.session.with_torrents(|it| it.map(|(_, h)| h.clone()).collect());
+        for h in handles {
+            if h.is_paused() { continue; }
+            self.rt().block_on(self.session.pause(&h))?;
+            self.rt().block_on(self.session.unpause(&h))?;
+        }
+        Ok(())
     }
 
     pub fn remove(&self, id: usize) -> anyhow::Result<()> {

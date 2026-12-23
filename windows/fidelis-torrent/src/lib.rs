@@ -6,4 +6,5 @@ pub mod bencode;
 pub mod engine;
 pub mod ffi;
 pub mod paths;
+pub mod policy;
 pub mod storage;

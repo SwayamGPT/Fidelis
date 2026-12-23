@@ -25,7 +25,12 @@ bytes = "1"
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = ["Win32_Storage_FileSystem", "Win32_Foundation"] }
 
+[features]
+# Test builds only: the loopback exception for isolated fixtures. Never enabled for a release build.
+test-policy = []
+
 [dev-dependencies]
+fidelis-torrent = { path = ".", features = ["test-policy"] }
 tempfile = "3"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 

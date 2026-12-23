@@ -102,6 +102,15 @@ enum UdpTrackerResolveResult {
     Two(SocketAddrV4, SocketAddrV6),
 }
 
+/// FIDELIS PATCH: every tracker address (UDP, HTTP, literal or resolved, after redirects) must pass
+/// this filter before a socket is connected to it. The connection then uses exactly that address.
+pub static TRACKER_ADDR_FILTER: std::sync::OnceLock<fn(SocketAddr) -> bool> = std::sync::OnceLock::new();
+
+/// FIDELIS PATCH: true when [addr] may be contacted as a tracker.
+pub fn tracker_addr_allowed(addr: SocketAddr) -> bool {
+    TRACKER_ADDR_FILTER.get().map(|f| f(addr)).unwrap_or(true)
+}
+
 async fn udp_tracker_to_socket_addrs(
     host: url::Host<&str>,
     port: u16,
@@ -116,6 +125,7 @@ async fn udp_tracker_to_socket_addrs(
                 .await
                 .with_context(|| format!("error looking up hostname {name}"))?
             {
+                if !tracker_addr_allowed(addr) { continue; } // FIDELIS PATCH
                 match (v4, v6, addr) {
                     (None, _, SocketAddr::V4(addr)) => v4 = Some(addr),
                     (_, None, SocketAddr::V6(addr)) => v6 = Some(addr),
@@ -131,8 +141,14 @@ async fn udp_tracker_to_socket_addrs(
             trace!(?res, "resolved");
             res
         }
-        url::Host::Ipv4(addr) => UdpTrackerResolveResult::One((addr, port).into()),
-        url::Host::Ipv6(addr) => UdpTrackerResolveResult::One((addr, port).into()),
+        url::Host::Ipv4(addr) => {
+            if !tracker_addr_allowed((addr, port).into()) { anyhow::bail!("tracker address refused by policy"); } // FIDELIS PATCH
+            UdpTrackerResolveResult::One((addr, port).into())
+        }
+        url::Host::Ipv6(addr) => {
+            if !tracker_addr_allowed((addr, port).into()) { anyhow::bail!("tracker address refused by policy"); } // FIDELIS PATCH
+            UdpTrackerResolveResult::One((addr, port).into())
+        }
     };
     Ok(res)
 }
@@ -290,6 +306,12 @@ impl TrackerComms {
         }
         url.set_query(Some(&queries));
 
+        // FIDELIS PATCH: a literal-IP tracker URL bypasses DNS, so it is checked here.
+        if let Some(h) = url.host() {
+            let port = url.port_or_known_default().unwrap_or(0);
+            let lit: Option<std::net::IpAddr> = match h { url::Host::Ipv4(a) => Some(a.into()), url::Host::Ipv6(a) => Some(a.into()), _ => None };
+            if let Some(ip) = lit { if port == 0 || !tracker_addr_allowed((ip, port).into()) { anyhow::bail!("tracker address refused by policy"); } }
+        }
         let response: reqwest::Response = self.reqwest_client.get(url).send().await?;
         if !response.status().is_success() {
             anyhow::bail!("tracker responded with {:?}", response.status());

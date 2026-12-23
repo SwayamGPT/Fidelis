@@ -666,6 +666,7 @@ dependencies = [
  "cap-fs-ext",
  "cap-std",
  "caseless",
+ "fidelis-torrent",
  "librqbit",
  "parking_lot 0.12.5",
  "serde_json",

@@ -96,7 +96,7 @@ pub unsafe extern "C" fn ft_session_new(payload_root: *const c_char, listen_port
         let Some(root) = (unsafe { cstr(payload_root) }) else { set_error("payload_root is NULL or not UTF-8".into()); return FT_E_INVALID_ARG; };
         let _l = lifecycle().lock();
         if sessions().lock().values().any(|s| s.engine.is_some()) { set_error("a session is already live".into()); return FT_E_DUPLICATE; }
-        match Engine::new(std::path::Path::new(root), EngineOptions { dht: false, listen_port: if listen_port == 0 { None } else { Some(listen_port) } }) {
+        match Engine::new(std::path::Path::new(root), EngineOptions::production(if listen_port == 0 { None } else { Some(listen_port) }, false)) {
             Ok(e) => {
                 let generation = NEXT_GEN.fetch_add(1, Ordering::Relaxed);
                 let slot = generation; // one slot per generation: an old id can never refer to a new session

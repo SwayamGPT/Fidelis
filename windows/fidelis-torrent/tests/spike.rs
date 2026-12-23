@@ -58,7 +58,7 @@ fn walk(p: &Path) -> Vec<PathBuf> {
 
 fn trace() { let _ = tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::from_default_env()).with_test_writer().try_init(); }
 
-fn engine(dir: &Path) -> Engine { Engine::new(dir, EngineOptions { dht: false, listen_port: None }).unwrap() }
+fn engine(dir: &Path) -> Engine { Engine::new(dir, EngineOptions { dht: false, listen_port: None, trackers: false, policy: fidelis_torrent::policy::Policy::for_tests() }).unwrap() }
 
 #[test]
 fn selective_download_resume_corruption_and_seeding() {
@@ -303,4 +303,27 @@ fn resume_after_the_process_is_killed() {
     assert_eq!(std::fs::read(&a).unwrap(), files[0].1);
     let rss = std::fs::read_to_string("/proc/self/status").ok().and_then(|s| s.lines().find(|l| l.starts_with("VmHWM")).map(|l| l.to_string()));
     println!("SPIKE: peak RSS of the test process after the resumed transfer: {rss:?}");
+}
+
+/// The policy runs inside librqbit: refusing loopback stops a live transfer (existing connections are
+/// dropped) and a magnet cannot fetch metadata from a refused peer.
+#[test]
+fn the_network_policy_is_enforced_inside_librqbit() {
+    let t = tempfile::tempdir().unwrap();
+    let (src, _) = source(&t.path().join("src"));
+    let (tor, magnet) = torrent_bytes(&src);
+    let seeder = Seeder::new(&t.path().join("src"), &tor);
+    let e = engine(&t.path().join("payload"));
+    let id = e.add_torrent_limited("p1", &tor, None, Mode::New, vec![seeder.addr()], Some(32 * 1024)).unwrap();
+    std::thread::sleep(Duration::from_millis(1500));
+    fidelis_torrent::policy::set_test_loopback(false);
+    e.reapply_policy().unwrap();
+    let progress = || { let v: serde_json::Value = serde_json::from_str(&e.status_json(id).unwrap()).unwrap(); v["progress_bytes"].as_u64().unwrap() };
+    std::thread::sleep(Duration::from_millis(800));
+    let a = progress();
+    std::thread::sleep(Duration::from_millis(2500));
+    assert_eq!(a, progress(), "no bytes arrive once the policy refuses the peer");
+    let r = e.add_magnet("p2", &magnet, None, vec![seeder.addr()]);
+    assert!(r.is_err(), "metadata cannot come from a refused peer");
+    fidelis_torrent::policy::set_test_loopback(true);
 }
