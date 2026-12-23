@@ -58,7 +58,7 @@ data class TorrentUi(
 data class TorrentRow(val groupId: String, val title: String, val progress: Float, val downBps: Long?, val upBps: Long?, val peers: Int?,
                       val seeding: Boolean, val paused: Boolean, val queued: Boolean, val complete: Boolean, val files: Int)
 
-data class TorrentResult(val title: String, val indexer: String, val size: Long?, val seeders: Int?, val audioCategory: Boolean, val result: com.fidelis.torrent.discovery.DiscoveryResult)
+data class TorrentResult(val title: String, val indexer: String, val size: Long?, val seeders: Int?, val audioCategory: Boolean, val result: com.fidelis.torrent.discovery.DiscoveryResult, val licence: String? = null)
 
 /**
  * Soulseek on this PC through the built-in client (no slskd, no hub): search, album downloads
@@ -79,7 +79,7 @@ class DesktopAcquisition(private val configDir: File, private val musicDir: () -
     @Volatile private var acquirer: Acquirer? = null
     private val prefs = java.util.prefs.Preferences.userRoot().node("fidelis/downloads")
     @Volatile private var torrent: com.fidelis.torrent.TorrentService? = null
-    private val torrentSources = java.util.concurrent.ConcurrentHashMap<String, com.fidelis.torrent.discovery.TorznabSource>()
+    private val torrentSources = java.util.concurrent.ConcurrentHashMap<String, com.fidelis.torrent.discovery.DiscoverySource>()
     private val space = com.fidelis.acquisition.SpaceLedger(reserveOf = { _state.value.torrent.settings.reserveGb * 1024L * 1024 * 1024 })
     private val payloadRoot get() = File(System.getenv("LOCALAPPDATA")?.let { File(it, "Fidelis") } ?: configDir, "torrents")
     @Volatile private var search: LiveSearch? = null
@@ -189,7 +189,7 @@ class DesktopAcquisition(private val configDir: File, private val musicDir: () -
     private fun startTorrents() {
         if (torrent != null) return
         torrent = runCatching {
-            com.fidelis.torrent.TorrentService(library.db, File(configDir, "torrent-state"), payloadRoot, _state.value.torrent.settings, apiKey = ::indexerKey)
+            com.fidelis.torrent.TorrentService(library.db, File(configDir, "torrent-state"), payloadRoot, _state.value.torrent.settings, apiKey = ::indexerKey, allowLossy = { _state.value.settings.allowLossy })
         }.onFailure { e -> update { it.copy(torrent = it.torrent.copy(running = false, error = "BitTorrent could not start: ${e.message}")) } }.getOrNull()
         update { it.copy(torrent = it.torrent.copy(running = torrent != null, error = if (torrent != null) null else it.torrent.error)) }
     }
@@ -255,7 +255,7 @@ class DesktopAcquisition(private val configDir: File, private val musicDir: () -
                 kotlinx.coroutines.runBlocking {
                     t.search(com.fidelis.torrent.discovery.MusicQuery(null, null, q.trim())).collect { (src, r) ->
                         torrentSources[src.displayName] = src
-                        found += TorrentResult(r.title, src.displayName, r.size, r.seeders, r.relevance == com.fidelis.torrent.discovery.Relevance.AUDIO, r)
+                        found += TorrentResult(r.title, src.displayName, r.size, r.seeders, r.relevance == com.fidelis.torrent.discovery.Relevance.AUDIO, r, r.licence)
                         update { it.copy(torrent = it.torrent.copy(results = found.sortedByDescending { x -> x.seeders ?: 0 })) }
                     }
                 }

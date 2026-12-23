@@ -33,7 +33,12 @@ data class DiscoveryResult(
     val files: List<String>?,
     val relevance: Relevance,
     val provenance: Provenance,
+    /** The content licence, where the source states one (Internet Archive items). */
+    val licence: String? = null,
 )
+
+/** A source whose results are fetched as `.torrent` files through its own safe client. */
+interface TorrentFetcher { fun fetchTorrent(url: String): ByteArray }
 
 data class Provenance(val source: String, val resultId: String?, val infoHash: String?)
 

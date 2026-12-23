@@ -25,6 +25,7 @@ class SafeHttp(
     private val configuredLocal: Boolean,
     private val resolver: (String) -> List<InetAddress> = { InetAddress.getAllByName(it).toList() },
     timeoutSeconds: Long = 20,
+    private val userAgent: String = "Fidelis",
 ) {
     class Refused(message: String) : IOException(message)
 
@@ -63,7 +64,7 @@ class SafeHttp(
             }
             val sameOrigin = origin(u) == origin
             val target = if (sameOrigin) u else u.newBuilder().apply { secretParams.forEach { removeAllQueryParameters(it) } }.build()
-            val rb = Request.Builder().url(target).header("User-Agent", "Fidelis")
+            val rb = Request.Builder().url(target).header("User-Agent", userAgent)
             if (sameOrigin) headers.forEach { (k, v) -> rb.header(k, v) }
             client.newCall(rb.build()).execute().use { r ->
                 if (r.isRedirect) {

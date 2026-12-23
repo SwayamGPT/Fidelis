@@ -31,7 +31,7 @@ class TorrentShotTest {
                 FidelisTheme(t) {
                     Box(Modifier.fillMaxSize().fxBackground().padding(8.dp)) {
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            AddSheetCard(sheet, true, { _, _ -> }, {})
+                            AddSheetCard(sheet, true, sheet.preselected(listOf("FLAC", "WAV", "AIFF"), false), { _, _ -> }, {})
                             GroupRow(TorrentRow("a", "Another Album", 0.42f, 1_200_000, 30_000, 7, true, false, false, false, 9), {}, {})
                             GroupRow(TorrentRow("b", "Done Album", 1f, 0, 50_000, 3, true, false, false, true, 12), {}, {})
                         }

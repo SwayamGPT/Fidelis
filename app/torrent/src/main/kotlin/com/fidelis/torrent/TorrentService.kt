@@ -37,6 +37,8 @@ data class TorrentSettings(
     val reserveGb: Int = 2,
     /** The one-time notice (IP address visible to peers; only download what you have the right to) was shown. */
     val noticeAccepted: Boolean = false,
+    /** The built-in source: the Internet Archive's free, legal music. */
+    val archiveEnabled: Boolean = true,
 ) {
     @Serializable
     data class Indexer(val name: String, val url: String, val keyRef: String? = null, val insecureHttpConfirmed: Boolean = false)
@@ -53,6 +55,21 @@ data class TorrentSettings(
 data class AddSheet(val groupId: String, val title: String?, val files: List<TorrentFile>) {
     val selectable get() = files.filter { RelevanceFilter.selectable(it.path) }
     val audio get() = files.filter { RelevanceFilter.ext(it.path) in RelevanceFilter.AUDIO }
+
+    /**
+     * What is ticked when the sheet opens: the audio files of the best format present, by the user's
+     * format order (an Internet Archive torrent holds every format of an item: FLAC and MP3 copies).
+     * Lossy files only when no lossless format is present and lossy is allowed.
+     */
+    fun preselected(order: List<String>, allowLossy: Boolean): Set<Int> {
+        val byCodec = audio.groupBy { com.fidelis.codec.flac.AudioFormats.byExtension(RelevanceFilter.ext(it.path))?.codec }
+        val best = order.firstOrNull { byCodec.containsKey(it) } ?: byCodec.keys.filterNotNull().firstOrNull()
+        return when {
+            best != null -> byCodec.getValue(best).map { it.index }.toSet()
+            allowLossy -> audio.map { it.index }.toSet()
+            else -> emptySet()
+        }
+    }
 }
 
 /**
@@ -67,6 +84,10 @@ class TorrentService(
     settings: TorrentSettings,
     /** Reads an indexer's API key from the platform store (DPAPI / Android Keystore). */
     private val apiKey: (String) -> String? = { null },
+    /** Lossy as a last resort (Settings → Downloads): lets lossy-only Archive items through. */
+    private val allowLossy: () -> Boolean = { false },
+    /** The built-in Internet Archive source (tests point it at a fixture server). */
+    private val archiveSource: () -> com.fidelis.torrent.discovery.ArchiveSource = { com.fidelis.torrent.discovery.ArchiveSource(allowLossy = allowLossy) },
     private val openEngine: (TorrentSettings) -> TorrentEngine = { s ->
         JnaTorrentEngine.open(stateDir, payloadRoot, s.port, TorrentNetworkPolicy(allowLan = s.allowLan))
     },
@@ -109,8 +130,8 @@ class TorrentService(
     }
 
     /** A discovery result chosen by the user: its `.torrent` is fetched safely, or its magnet used. */
-    fun addResult(r: DiscoveryResult, source: TorznabSource?): AddSheet = when {
-        r.torrentUrl != null && source != null -> addTorrentFile(source.fetchTorrent(r.torrentUrl), r.title)
+    fun addResult(r: DiscoveryResult, source: com.fidelis.torrent.discovery.DiscoverySource?): AddSheet = when {
+        r.torrentUrl != null && source is com.fidelis.torrent.discovery.TorrentFetcher -> addTorrentFile(source.fetchTorrent(r.torrentUrl), r.title)
         r.magnet != null -> addMagnet(r.magnet)
         else -> throw IllegalArgumentException("this result has no link")
     }
@@ -141,13 +162,19 @@ class TorrentService(
         })
     }
 
-    fun sources(): List<TorznabSource> = settings.indexers.mapNotNull { i ->
+    /** Every enabled source: the Internet Archive (built in) and the user's Torznab indexers. */
+    fun sources(): List<com.fidelis.torrent.discovery.DiscoverySource> = listOfNotNull(if (settings.archiveEnabled) archive() else null) + torznab()
+
+    private val archiveOnce by lazy { archiveSource() }
+    private fun archive() = archiveOnce
+
+    private fun torznab(): List<TorznabSource> = settings.indexers.mapNotNull { i ->
         runCatching { TorznabSource(TorznabConfig(i.name, i.url, i.keyRef?.let(apiKey), i.insecureHttpConfirmed)) }.getOrNull()
     }
 
     /** Every configured indexer at once; each result keeps its provenance. */
     @OptIn(kotlinx.coroutines.FlowPreview::class)
-    fun search(q: MusicQuery): Flow<Pair<TorznabSource, DiscoveryResult>> {
+    fun search(q: MusicQuery): Flow<Pair<com.fidelis.torrent.discovery.DiscoverySource, DiscoveryResult>> {
         val s = sources()
         if (s.isEmpty()) return emptyFlow()
         return s.asFlow().map { src -> src.search(q).map { src to it } }.flattenMerge()

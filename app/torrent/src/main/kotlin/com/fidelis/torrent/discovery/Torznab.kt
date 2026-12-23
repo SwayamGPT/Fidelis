@@ -30,7 +30,7 @@ class TorznabSource(
     private val config: TorznabConfig,
     resolver: (String) -> List<InetAddress> = { InetAddress.getAllByName(it).toList() },
     private val fetchFiles: Boolean = true,
-) : DiscoverySource {
+) : DiscoverySource, TorrentFetcher {
     private val base: HttpUrl = runCatching { config.url.toHttpUrl() }.getOrElse { throw TorznabException("not an http(s) URL", TorznabException.Kind.CONFIG) }
     /** Whether the configured host itself resolves to a local address (then it may stay local). */
     private val configuredLocal: Boolean = runCatching { resolver(base.host).all { AddressPolicy.classify(it) != AddressPolicy.Class.PUBLIC } }.getOrDefault(false)
@@ -100,7 +100,7 @@ class TorznabSource(
     }.flowOn(Dispatchers.IO)
 
     /** Downloads a result's `.torrent` (2 MB cap) through the same safe client. */
-    fun fetchTorrent(url: String): ByteArray {
+    override fun fetchTorrent(url: String): ByteArray {
         val u = runCatching { url.toHttpUrl() }.getOrElse { throw TorznabException("not an http(s) link", TorznabException.Kind.BAD_RESPONSE) }
         val r = try { http.get(u, TORRENT_LIMIT) } catch (e: java.io.IOException) { throw TorznabException(SafeHttp.redact(e.message ?: "network error"), TorznabException.Kind.NETWORK) }
         if (r.code == 404 || r.code == 410) throw TorznabException("the link has expired", TorznabException.Kind.NETWORK)

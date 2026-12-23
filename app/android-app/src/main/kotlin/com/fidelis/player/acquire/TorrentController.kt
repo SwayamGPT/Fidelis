@@ -12,7 +12,6 @@ import com.fidelis.torrent.TorrentSettings
 import com.fidelis.torrent.discovery.DiscoveryResult
 import com.fidelis.torrent.discovery.MusicQuery
 import com.fidelis.torrent.discovery.Relevance
-import com.fidelis.torrent.discovery.TorznabSource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -24,7 +23,7 @@ import java.io.File
 import java.io.FileInputStream
 
 data class TorrentRowUi(val groupId: String, val title: String, val progress: Float, val peers: Int?, val seeding: Boolean, val complete: Boolean, val files: Int)
-data class TorrentResultUi(val title: String, val indexer: String, val size: Long?, val seeders: Int?, val audioCategory: Boolean, val result: DiscoveryResult)
+data class TorrentResultUi(val title: String, val indexer: String, val size: Long?, val seeders: Int?, val audioCategory: Boolean, val result: DiscoveryResult, val licence: String? = null)
 
 data class TorrentUiState(
     val available: Boolean = false,
@@ -52,7 +51,7 @@ object TorrentController {
     val ui: StateFlow<TorrentUiState> = _ui
     private lateinit var app: Context
     @Volatile var service: TorrentService? = null; private set
-    private val sources = HashMap<String, TorznabSource>()
+    private val sources = HashMap<String, com.fidelis.torrent.discovery.DiscoverySource>()
     @Volatile private var foreground = false
     @Volatile private var jobRunning = false
 
@@ -74,7 +73,7 @@ object TorrentController {
         if (service != null) return
         service = runCatching {
             val st = _ui.value.settings
-            TorrentService(com.fidelis.player.library.LocalLibrary.get(app).db, File(app.filesDir, "torrent-state"), payloadRoot, st, apiKey = ::key,
+            TorrentService(com.fidelis.player.library.LocalLibrary.get(app).db, File(app.filesDir, "torrent-state"), payloadRoot, st, apiKey = ::key, allowLossy = { AcquireController.ui.value.settings.allowLossy },
                 openEngine = { s -> JniTorrentEngine.open(File(app.filesDir, "torrent-state"), payloadRoot, s.port, TorrentNetworkPolicy(allowLan = s.allowLan), ::adopt) })
         }.onFailure { e -> _ui.update { it.copy(error = "BitTorrent could not start: ${e.message}") } }.getOrNull()
         _ui.update { it.copy(running = service != null) }
@@ -155,7 +154,7 @@ object TorrentController {
             runCatching {
                 t.search(MusicQuery(null, null, q.trim())).collect { (src, r) ->
                     synchronized(sources) { sources[src.displayName] = src }
-                    found += TorrentResultUi(r.title, src.displayName, r.size, r.seeders, r.relevance == Relevance.AUDIO, r)
+                    found += TorrentResultUi(r.title, src.displayName, r.size, r.seeders, r.relevance == Relevance.AUDIO, r, r.licence)
                     _ui.update { it.copy(results = found.sortedByDescending { x -> x.seeders ?: 0 }) }
                 }
             }.onFailure { e -> _ui.update { it.copy(error = com.fidelis.torrent.discovery.SafeHttp.redact(e.message ?: "search failed")) } }

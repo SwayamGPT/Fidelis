@@ -88,6 +88,9 @@ fun TorrentSettingsUi(app: DesktopApp) {
     }
     t.error?.let { Text(it, color = Fx.c.error, style = MaterialTheme.typography.bodySmall) }
     if (!s.enabled) return
+    SettingRow("Search the Internet Archive", "Free, legal music: live recordings bands allow to be shared, netlabels, Creative Commons and public domain. Each result shows its licence.") {
+        Switch(s.archiveEnabled, { v -> set { it.copy(archiveEnabled = v) } })
+    }
     SettingRow("Seed new torrents", "Seeding reads the original download, never your library copy. Each torrent has its own switch.") { Switch(s.seedByDefault, { v -> set { it.copy(seedByDefault = v) } }) }
     SettingRow("Download limit", null) { Choice(s.downloadLimitKBps, listOf(0, 512, 1024, 4096, 16384), { if (it == 0) "Unlimited" else "$it KB/s" }) { v -> set { it.copy(downloadLimitKBps = v) } } }
     SettingRow("Upload limit", null) { Choice(s.uploadLimitKBps, listOf(0, 128, 512, 1024, 4096), { if (it == 0) "Unlimited" else "$it KB/s" }) { v -> set { it.copy(uploadLimitKBps = v) } } }
@@ -98,7 +101,7 @@ fun TorrentSettingsUi(app: DesktopApp) {
         TextButton(onClick = { port.toIntOrNull()?.takeIf { it in 0..65535 }?.let { p -> set { it.copy(port = p) } } }) { Text("Apply") }
     }
     SettingRow("Space kept free on each drive", null) { Choice(s.reserveGb, listOf(1, 2, 5, 10, 20), { "$it GB" }) { v -> set { it.copy(reserveGb = v) } } }
-    SettingRow("Torznab indexers", "Your own Jackett, Prowlarr or other Torznab endpoints. Nothing is bundled. API keys are kept encrypted (DPAPI).") {}
+    SettingRow("Torznab indexers", "Optional: your own Jackett, Prowlarr or other Torznab endpoints. API keys are kept encrypted (DPAPI).") {}
     s.indexers.forEachIndexed { i, ix ->
         var result by remember(ix) { mutableStateOf<String?>(null) }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

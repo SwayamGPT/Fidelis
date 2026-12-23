@@ -65,10 +65,10 @@ fun TorrentPage(app: DesktopApp, openSettings: () -> Unit) {
                         d.file?.let { app.acquire.openTorrentFile(java.io.File(d.directory, it)) }
                     }, shape = Fx.shape(8)) { Text("Open .torrent…") }
                 }
-                if (t.settings.indexers.isNotEmpty()) {
+                if (t.settings.archiveEnabled || t.settings.indexers.isNotEmpty()) {
                     var q by remember { mutableStateOf("") }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(q, { q = it }, label = { Text("Search your indexers (artist, album)") }, singleLine = true, modifier = Modifier.weight(1f))
+                        OutlinedTextField(q, { q = it }, label = { Text(if (t.settings.indexers.isEmpty()) "Search the Internet Archive (artist, album)" else "Search the Internet Archive and your indexers") }, singleLine = true, modifier = Modifier.weight(1f))
                         OutlinedButton(enabled = q.trim().length >= 2 && !t.searching, onClick = { app.acquire.searchTorrents(q) }, shape = Fx.shape(8)) { Text(if (t.searching) "Searching…" else "Search") }
                     }
                 }
@@ -76,14 +76,14 @@ fun TorrentPage(app: DesktopApp, openSettings: () -> Unit) {
                 t.error?.let { Text(it, color = Fx.c.error, style = MaterialTheme.typography.bodySmall) }
             }
         }
-        t.sheet?.let { sheet -> item { AddSheetCard(sheet, t.settings.seedByDefault, { picked, seed -> app.acquire.pickTorrentFiles(sheet, picked, seed) }, { app.acquire.cancelSheet() }) } }
+        t.sheet?.let { sheet -> item { AddSheetCard(sheet, t.settings.seedByDefault, sheet.preselected(acq.settings.formatPolicy.order, acq.settings.allowLossy), { picked, seed -> app.acquire.pickTorrentFiles(sheet, picked, seed) }, { app.acquire.cancelSheet() }) } }
         if (t.results.isNotEmpty()) {
             item { Text("RESULTS · music only", style = MaterialTheme.typography.labelSmall, color = Fx.c.textTertiary, modifier = Modifier.padding(pad, 16.dp, pad, 4.dp)) }
             items(t.results, key = { it.indexer + "|" + (it.result.provenance.resultId ?: it.title) }) { r ->
                 Row(Modifier.padding(horizontal = pad, vertical = 4.dp).widthIn(max = 900.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(r.title, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(listOfNotNull(r.indexer, r.size?.let { mb(it) }, r.seeders?.let { "$it seeders" }, if (r.audioCategory) null else "category unknown · audio files found").joinToString(" · "),
+                        Text(listOfNotNull(r.indexer, r.licence, r.size?.let { mb(it) }, r.seeders?.let { "$it seeders" }, if (r.audioCategory) null else "category unknown · audio files found").joinToString(" · "),
                             style = MaterialTheme.typography.bodySmall, color = Fx.c.textSecondary)
                     }
                     TextButton(onClick = { app.acquire.addResult(r) }) { Text("Choose files") }
@@ -97,8 +97,8 @@ fun TorrentPage(app: DesktopApp, openSettings: () -> Unit) {
 }
 
 @Composable
-internal fun AddSheetCard(sheet: AddSheet, seedDefault: Boolean, onPick: (Set<Int>, Boolean) -> Unit, onCancel: () -> Unit) {
-    var picked by remember(sheet.groupId) { mutableStateOf(sheet.audio.map { it.index }.toSet()) }
+internal fun AddSheetCard(sheet: AddSheet, seedDefault: Boolean, initial: Set<Int>, onPick: (Set<Int>, Boolean) -> Unit, onCancel: () -> Unit) {
+    var picked by remember(sheet.groupId) { mutableStateOf(initial) }
     var seed by remember(sheet.groupId) { mutableStateOf(seedDefault) }
     Column(Modifier.padding(Fx.t.spacing.page.dp, 12.dp).widthIn(max = 900.dp).fillMaxWidth().fxCard(Fx.shape(14), high = true).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)) {

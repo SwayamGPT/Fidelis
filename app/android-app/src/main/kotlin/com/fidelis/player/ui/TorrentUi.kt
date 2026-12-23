@@ -102,6 +102,7 @@ fun TorrentPreferences() {
     }
     t.error?.let { Text(it, color = Fx.c.error, style = MaterialTheme.typography.bodySmall) }
     if (!s.enabled) return
+    Row2("Search the Internet Archive", "Free, legal music (live recordings bands allow to be shared, netlabels, Creative Commons, public domain); each result shows its licence.") { Switch(s.archiveEnabled, { v -> set { it.copy(archiveEnabled = v) } }) }
     Row2("Seed new torrents", "Only while Fidelis is open or a transfer is running; Android does not allow seeding in the background indefinitely.") { Switch(s.seedByDefault, { v -> set { it.copy(seedByDefault = v) } }) }
     Row2("Use mobile data", "Off: torrent transfers wait for Wi-Fi.") { Switch(s.mobileData, { v -> set { it.copy(mobileData = v) } }) }
     Row2("Allow LAN peers", null) { Switch(s.allowLan, { v -> set { it.copy(allowLan = v) } }) }
@@ -154,9 +155,9 @@ fun TorrentSection() {
             OutlinedButton(enabled = magnet.startsWith("magnet:?"), onClick = { TorrentController.addMagnet(magnet); magnet = "" }) { Text("Add") }
             OutlinedButton(onClick = { open.launch("application/x-bittorrent") }) { Text("Open .torrent") }
         }
-        if (t.settings.indexers.isNotEmpty()) {
+        if (t.settings.archiveEnabled || t.settings.indexers.isNotEmpty()) {
             var q by remember { mutableStateOf("") }
-            OutlinedTextField(q, { q = it }, label = { Text("Search your indexers") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(q, { q = it }, label = { Text("Search the Internet Archive" + if (t.settings.indexers.isEmpty()) "" else " and your indexers") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             OutlinedButton(enabled = q.trim().length >= 2 && !t.searching, onClick = { TorrentController.search(q) }) { Text(if (t.searching) "Searching…" else "Search") }
         }
         t.busy?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Fx.c.textSecondary) }
@@ -165,13 +166,14 @@ fun TorrentSection() {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(r.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(listOfNotNull(r.indexer, r.size?.let(::size), r.seeders?.let { "$it seeders" }).joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = Fx.c.textSecondary)
+                    Text(listOfNotNull(r.indexer, r.licence, r.size?.let(::size), r.seeders?.let { "$it seeders" }).joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = Fx.c.textSecondary)
                 }
                 TextButton(onClick = { TorrentController.addResult(r) }) { Text("Files") }
             }
         }
         t.sheet?.let { sheet ->
-            var picked by remember(sheet.groupId) { mutableStateOf(sheet.audio.map { it.index }.toSet()) }
+            val acqUi by AcquireController.ui.collectAsState()
+            var picked by remember(sheet.groupId) { mutableStateOf(sheet.preselected(acqUi.settings.formatPolicy.order, acqUi.settings.allowLossy)) }
             var seed by remember(sheet.groupId) { mutableStateOf(t.settings.seedByDefault) }
             Text(sheet.title ?: "Add torrent", style = MaterialTheme.typography.titleSmall)
             Text("Only audio files can be picked; folder artwork becomes the cover. Your IP address is visible to peers.", style = MaterialTheme.typography.bodySmall, color = Fx.c.textSecondary)
