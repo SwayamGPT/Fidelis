@@ -1,0 +1,93 @@
+name: Torrent engine (feasibility gate)
+
+on:
+  push:
+    branches: ["**"]
+    paths: ["windows/fidelis-torrent/**", ".github/workflows/torrent.yml"]
+  pull_request:
+    paths: ["windows/fidelis-torrent/**", ".github/workflows/torrent.yml"]
+  workflow_dispatch:
+
+concurrency:
+  group: torrent-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_LOG: librqbit=warn
+
+defaults:
+  run:
+    working-directory: windows/fidelis-torrent
+
+jobs:
+  linux:
+    name: Spike tests on Linux (transfers, paths, race, hard links, metadata hook, C ABI)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: windows/fidelis-torrent
+      - name: cargo test (the pinned toolchain comes from rust-toolchain.toml)
+        run: cargo test --test spike -- --test-threads=1 --nocapture
+
+  windows:
+    name: Native x86_64-pc-windows-msvc build and tests
+    runs-on: windows-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: windows/fidelis-torrent
+      - name: Build the DLL (release)
+        run: cargo build --release --target x86_64-pc-windows-msvc
+      - name: Spike tests on Windows
+        run: cargo test --target x86_64-pc-windows-msvc --test spike -- --test-threads=1 --nocapture
+      - name: Check the exported C ABI
+        shell: pwsh
+        run: |
+          $dll = "target/x86_64-pc-windows-msvc/release/fidelis_torrent.dll"
+          if (-not (Test-Path $dll)) { throw "DLL missing" }
+          $db = Get-ChildItem "${env:ProgramFiles}\Microsoft Visual Studio" -Recurse -Filter dumpbin.exe -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match 'Hostx64\\x64' } | Select-Object -First 1
+          if (-not $db) { throw "dumpbin not found" }
+          $exports = & $db.FullName /exports $dll | Out-String
+          foreach ($f in "ft_session_new","ft_shutdown","ft_add_torrent","ft_status_json","ft_last_error_message","ft_buf_free") {
+            if ($exports -notmatch $f) { throw "export $f missing" }
+          }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: fidelis_torrent-windows-x86_64
+          path: windows/fidelis-torrent/target/x86_64-pc-windows-msvc/release/fidelis_torrent.dll
+
+  android:
+    name: Android arm64-v8a cross-build (cargo-ndk)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: windows/fidelis-torrent
+      - name: Toolchain target and cargo-ndk
+        run: |
+          rustup target add aarch64-linux-android
+          cargo install cargo-ndk --locked
+      - name: Build libfidelis_torrent.so
+        env:
+          ANDROID_NDK_HOME: ${{ env.ANDROID_NDK_LATEST_HOME }}
+        run: cargo ndk -t arm64-v8a --platform 34 build --release
+      - name: Check the shared object
+        run: |
+          so=target/aarch64-linux-android/release/libfidelis_torrent.so
+          file "$so"
+          nm -D --defined-only "$so" | grep -E "ft_(session_new|shutdown|add_torrent|status_json|last_error_message|buf_free)$"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: libfidelis_torrent-android-arm64
+          path: windows/fidelis-torrent/target/aarch64-linux-android/release/libfidelis_torrent.so

@@ -1,0 +1,306 @@
+//! The feasibility spike's evidence (plan step 7). Real transfers over loopback with locally made
+//! torrents of known payloads; Fidelis storage on the downloading side.
+
+use fidelis_torrent::bencode::{check_info, check_torrent, Budget};
+use fidelis_torrent::engine::{Engine, EngineOptions, METADATA_CHECKS};
+use fidelis_torrent::ffi::*;
+use fidelis_torrent::paths::{self, PathError};
+use fidelis_torrent::storage::{open_under, Mode};
+use std::ffi::CString;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
+use std::time::Duration;
+
+fn rnd(n: usize, seed: u64) -> Vec<u8> {
+    let mut x = seed.wrapping_mul(0x9E3779B97F4A7C15) | 1;
+    (0..n).map(|_| { x ^= x << 13; x ^= x >> 7; x ^= x << 17; x as u8 }).collect()
+}
+
+/// Album/01 a.flac (300 KB), Album/02 b.flac (500 KB), Album/cover.jpg (40 KB), 16 KiB pieces.
+fn source(dir: &Path) -> (PathBuf, Vec<(String, Vec<u8>)>) {
+    let root = dir.join("Album");
+    std::fs::create_dir_all(&root).unwrap();
+    let files = vec![("01 a.flac".to_string(), rnd(300_001, 1)), ("02 b.flac".to_string(), rnd(500_003, 2)), ("cover.jpg".to_string(), rnd(40_000, 3))];
+    for (n, b) in &files { std::fs::write(root.join(n), b).unwrap(); }
+    (root, files)
+}
+
+fn torrent_bytes(root: &Path) -> (Vec<u8>, String) {
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let r = rt.block_on(async { librqbit::create_torrent(root, librqbit::CreateTorrentOptions { name: Some("Album"), trackers: vec![], piece_length: Some(16384) },
+        &librqbit::spawn_utils::BlockingSpawner::new(2)).await }).unwrap();
+    (r.as_bytes().unwrap().to_vec(), r.as_magnet().to_string())
+}
+
+/// A plain librqbit seeder (its own filesystem storage) over the source files.
+struct Seeder { rt: tokio::runtime::Runtime, session: std::sync::Arc<librqbit::Session> }
+impl Seeder {
+    fn new(dir: &Path, torrent: &[u8]) -> Seeder {
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+        let session = rt.block_on(librqbit::Session::new_with_opts(dir.to_path_buf(), librqbit::SessionOptions {
+            dht: None, persistence: None, fastresume: false, ipv4_only: true, disable_trackers: true,
+            listen: Some(librqbit::ListenerOptions { mode: librqbit::ListenerMode::TcpOnly, listen_addr: "127.0.0.1:0".parse().unwrap(), enable_upnp_port_forwarding: false, ..Default::default() }),
+            ..Default::default() })).unwrap();
+        rt.block_on(session.add_torrent(librqbit::AddTorrent::TorrentFileBytes(torrent.to_vec().into()),
+            Some(librqbit::AddTorrentOptions { output_folder: Some(dir.join("Album").to_string_lossy().into()), overwrite: true, disable_trackers: true, ..Default::default() }))).unwrap();
+        std::thread::sleep(Duration::from_millis(500));
+        Seeder { rt, session }
+    }
+    fn addr(&self) -> std::net::SocketAddr { self.session.listen_addr().unwrap() }
+}
+impl Drop for Seeder { fn drop(&mut self) { self.rt.block_on(self.session.stop()); } }
+
+fn walk(p: &Path) -> Vec<PathBuf> {
+    let mut out = vec![];
+    if let Ok(rd) = std::fs::read_dir(p) { for e in rd.flatten() { let q = e.path(); if q.is_dir() { out.extend(walk(&q)); } else { out.push(q); } } }
+    out
+}
+
+fn trace() { let _ = tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::from_default_env()).with_test_writer().try_init(); }
+
+fn engine(dir: &Path) -> Engine { Engine::new(dir, EngineOptions { dht: false, listen_port: None }).unwrap() }
+
+#[test]
+fn selective_download_resume_corruption_and_seeding() {
+    trace();
+    let t = tempfile::tempdir().unwrap();
+    let (src, files) = source(&t.path().join("src"));
+    let (tor, _) = torrent_bytes(&src);
+    let seeder = Seeder::new(&t.path().join("src"), &tor);
+    let payload = t.path().join("payload");
+
+    // 1. Select two of the three files, by name (the torrent's own file order).
+    let names: Vec<String> = check_torrent(&tor, Budget::default()).unwrap().files.iter().map(|f| String::from_utf8(f.path.last().unwrap().clone()).unwrap()).collect();
+    let idx = |n: &str| names.iter().position(|x| x == n).unwrap();
+    let sel = vec![idx("01 a.flac"), idx("cover.jpg")];
+    let unsel = idx("02 b.flac");
+    let e = engine(&payload);
+    let id = e.add_torrent("g1", &tor, Some(sel.clone()), Mode::New, vec![seeder.addr()]).unwrap();
+    e.wait_completed(id, Duration::from_secs(60)).unwrap();
+    let group = payload.join("g-g1");
+    assert_eq!(std::fs::read(group.join("Album/01 a.flac")).unwrap(), files[0].1);
+    assert_eq!(std::fs::read(group.join("Album/cover.jpg")).unwrap(), files[2].1);
+    assert!(!group.join("Album/02 b.flac").exists(), "an unselected file never appears under its real name");
+    assert!(group.join(format!("parts/{unsel}")).exists(), "boundary bytes of the unselected file are kept in parts/");
+    let parts: Vec<_> = std::fs::read_dir(group.join("parts")).map(|r| r.flatten().map(|e| e.file_name()).collect()).unwrap_or_default();
+    println!("SPIKE: boundary bytes of unselected files stored in parts/: {parts:?}");
+    let overhead: u64 = std::fs::read_dir(group.join("parts")).map(|r| r.flatten().map(|e| e.metadata().unwrap().len()).sum()).unwrap_or(0);
+    println!("SPIKE: partial-piece overhead (apparent size) = {overhead} bytes");
+
+    // 2. Seeding from Fidelis storage: a third party downloads everything we have from us.
+    let e2dir = t.path().join("payload2");
+    let e2 = engine(&e2dir);
+    let id2 = e2.add_torrent("g2", &tor, Some(sel.clone()), Mode::New, vec![e.listen_addr().unwrap()]).unwrap();
+    drop(seeder); // only our engine has the data now
+    e2.wait_completed(id2, Duration::from_secs(60)).unwrap();
+    assert_eq!(std::fs::read(e2dir.join("g-g2/Album/01 a.flac")).unwrap(), files[0].1, "peers can fetch every selected piece from us");
+
+    // 3. Resume after the process went away: the same group re-added, nothing from the network.
+    drop(e);
+    let e = engine(&payload);
+    let id = e.add_torrent("g1", &tor, Some(sel.clone()), Mode::Resume, vec![]).unwrap();
+    e.wait_completed(id, Duration::from_secs(30)).unwrap();
+
+    // 4. A corrupted piece is detected on resume and fetched again.
+    drop(e);
+    let f = group.join("Album/01 a.flac");
+    let mut b = std::fs::read(&f).unwrap(); b[100_000] ^= 0xFF; std::fs::write(&f, &b).unwrap();
+    let seeder = Seeder::new(&t.path().join("src"), &tor);
+    let e = engine(&payload);
+    let id = e.add_torrent("g1", &tor, Some(sel.clone()), Mode::Resume, vec![seeder.addr()]).unwrap();
+    e.wait_completed(id, Duration::from_secs(60)).unwrap();
+    assert_eq!(std::fs::read(&f).unwrap(), files[0].1, "the corrupted piece was re-fetched");
+    drop(e2);
+}
+
+/// Hand-made torrent with hostile names: nothing may be written anywhere.
+fn hostile(name: &str) -> Vec<u8> {
+    let info = format!("d5:filesld6:lengthi16384e4:pathl{}:{}eee4:name5:Album12:piece lengthi16384e6:pieces20:{}e", name.len(), name, "x".repeat(20));
+    format!("d4:info{info}e").into_bytes()
+}
+
+#[test]
+fn hostile_paths_are_refused_before_any_write() {
+    let t = tempfile::tempdir().unwrap();
+    let payload = t.path().join("payload");
+    let e = engine(&payload);
+    for (i, n) in ["..", "a:b", "CON.txt", "COM¹", "x.", "a\\b", "C:x", "", "aux"].iter().enumerate() {
+        let err = e.add_torrent(&format!("h{i}"), &hostile(n), None, Mode::New, vec![]).unwrap_err();
+        assert!(format!("{err:#}").contains("FT_E_UNSAFE_PATH") || format!("{err:#}").contains("FT_E_BAD_TORRENT"), "{n}: {err:#}");
+    }
+    assert_eq!(std::fs::read_dir(&payload).unwrap().count(), 0, "no write at all for rejected torrents");
+}
+
+#[cfg(unix)]
+#[test]
+fn directory_swap_race_never_escapes_the_root() {
+    use cap_std::fs::Dir;
+    let t = tempfile::tempdir().unwrap();
+    let root_p = t.path().join("root"); let outside = t.path().join("outside");
+    std::fs::create_dir_all(&root_p).unwrap(); std::fs::create_dir_all(&outside).unwrap();
+    let root = Dir::open_ambient_dir(&root_p, cap_std::ambient_authority()).unwrap();
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let attacker = { let stop = stop.clone(); let rp = root_p.clone(); let out = outside.clone(); std::thread::spawn(move || {
+        while !stop.load(Ordering::Relaxed) {
+            let a = rp.join("a");
+            let _ = std::fs::remove_dir_all(&a); let _ = std::fs::remove_file(&a);
+            let _ = std::os::unix::fs::symlink(&out, &a);
+            std::thread::yield_now();
+            let _ = std::fs::remove_file(&a);
+        }
+    }) };
+    for i in 0..3000 {
+        let _ = open_under(&root, &["a".into(), "b".into(), format!("f{i}")], Mode::New);
+    }
+    stop.store(true, Ordering::Relaxed); attacker.join().unwrap();
+    assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0, "nothing ever landed outside the root");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_hard_link_to_an_outside_file_is_never_written() {
+    use cap_std::fs::Dir;
+    let t = tempfile::tempdir().unwrap();
+    let root_p = t.path().join("root"); std::fs::create_dir_all(root_p.join("a")).unwrap();
+    let outside = t.path().join("secret"); std::fs::write(&outside, b"keep me").unwrap();
+    std::fs::hard_link(&outside, root_p.join("a/f")).unwrap();
+    let root = Dir::open_ambient_dir(&root_p, cap_std::ambient_authority()).unwrap();
+    assert!(open_under(&root, &["a".into(), "f".into()], Mode::Resume).is_err());
+    assert!(open_under(&root, &["a".into(), "f".into()], Mode::New).is_err(), "a new task refuses any existing entry");
+    assert_eq!(std::fs::read(&outside).unwrap(), b"keep me");
+}
+
+#[test]
+fn magnet_metadata_passes_fidelis_checks_before_librqbit_decodes_it() {
+    let t = tempfile::tempdir().unwrap();
+    let (src, _) = source(&t.path().join("src"));
+    let (tor, magnet) = torrent_bytes(&src);
+    let seeder = Seeder::new(&t.path().join("src"), &tor);
+    let e = engine(&t.path().join("payload"));
+    // Over budget: the announced size is refused before any buffer is allocated; the validator never runs.
+    librqbit::MAX_METADATA_SIZE.store(64, Ordering::Relaxed);
+    let before = METADATA_CHECKS.load(Ordering::Relaxed);
+    let over = std::thread::scope(|s| s.spawn(|| e.add_magnet("m1", &magnet, None, vec![seeder.addr()])).join().unwrap());
+    assert!(over.is_err(), "over-budget metadata never resolves");
+    assert_eq!(METADATA_CHECKS.load(Ordering::Relaxed), before);
+    // Within budget: the raw bytes reach Fidelis' validator first, then librqbit decodes them.
+    librqbit::MAX_METADATA_SIZE.store(Budget::default().info_bytes as u32, Ordering::Relaxed);
+    let id = e.add_magnet("m2", &magnet, Some(vec![2]), vec![seeder.addr()]).unwrap();
+    assert!(METADATA_CHECKS.load(Ordering::Relaxed) > before, "the validator saw the raw metadata");
+    e.wait_completed(id, Duration::from_secs(60)).unwrap();
+}
+
+#[test]
+fn c_abi_contract() {
+    let t = tempfile::tempdir().unwrap();
+    let root = CString::new(t.path().join("p").to_string_lossy().as_bytes()).unwrap();
+    let threads = || std::fs::read_dir("/proc/self/task").map(|d| d.count()).unwrap_or(0);
+    let baseline = threads();
+    let mut h = 99u64;
+    assert_eq!(unsafe { ft_session_new(root.as_ptr(), 0, &mut h) }, FT_OK);
+    let mut h2 = 7u64;
+    assert_eq!(unsafe { ft_session_new(root.as_ptr(), 0, &mut h2) }, FT_E_DUPLICATE, "one session per process");
+    assert_eq!(h2, 0, "outputs are set to their failure value on entry");
+    let msg = ft_last_error_message();
+    assert!(!msg.ptr.is_null() && unsafe { *msg.ptr.add(msg.len) } == 0, "NUL-terminated");
+    ft_buf_free(msg);
+    let before = DOUBLE_FREES.load(Ordering::Relaxed);
+    ft_buf_free(msg); // a second free before reuse is detected, never dereferenced
+    assert_eq!(DOUBLE_FREES.load(Ordering::Relaxed), before + 1);
+    ft_buf_free(FtBuf { ptr: std::ptr::null_mut(), len: 0 });
+    let mut out = FtBuf { ptr: 1 as *mut u8, len: 9 };
+    assert_eq!(unsafe { ft_status_json(h, 42, &mut out) }, FT_E_NOT_FOUND);
+    assert!(out.ptr.is_null() && out.len == 0);
+    assert_eq!(unsafe { ft_status_json(h ^ (1 << 40), 1, &mut out) }, FT_E_INVALID_HANDLE, "a forged generation is refused");
+    assert_eq!(ft_shutdown(h), FT_OK);
+    assert_eq!(ft_shutdown(h), FT_OK, "double shutdown is OK");
+    assert_eq!(unsafe { ft_status_json(h, 1, &mut out) }, FT_E_SHUT_DOWN);
+    let mut id = 5u64;
+    assert_eq!(unsafe { ft_add_torrent(h, root.as_ptr(), std::ptr::null(), 0, &mut id) }, FT_E_SHUT_DOWN);
+    std::thread::sleep(Duration::from_millis(300));
+    if baseline > 0 { assert!(threads() <= baseline + 1, "no orphaned runtime threads ({} → {})", baseline, threads()); }
+    let mut h3 = 0u64;
+    assert_eq!(unsafe { ft_session_new(root.as_ptr(), 0, &mut h3) }, FT_OK, "a new session after shutdown");
+    assert_ne!(h3, h);
+    assert_eq!(ft_shutdown(h3), FT_OK);
+    assert_eq!(live_buffers(), 0);
+}
+
+#[test]
+fn metadata_budget() {
+    let b = Budget::default();
+    let deep = format!("{}i1e{}", "l".repeat(40), "e".repeat(40));
+    assert!(check_info(deep.as_bytes(), b).unwrap_err().0.contains("nesting"));
+    assert!(check_info(b"d12:piece lengthi1000e4:name1:x6:lengthi1e6:pieces20:xxxxxxxxxxxxxxxxxxxxe", b).unwrap_err().0.contains("piece length"));
+    // info within its limit, total metadata (v2 piece layers) over budget
+    let layers = format!("d4:info{}12:piece layersd32:{}{}:{}ee", "d6:lengthi16384e4:name1:x12:piece lengthi16384e6:pieces20:xxxxxxxxxxxxxxxxxxxxe",
+        "k".repeat(32), (4 << 20) + 1, "z".repeat((4 << 20) + 1));
+    assert!(check_torrent(layers.as_bytes(), b).unwrap_err().0.contains("piece layers"));
+    let many = format!("d5:filesl{}e4:name1:x12:piece lengthi16384e6:pieces0:e", "d6:lengthi0e4:pathl1:aee".repeat(10_001));
+    assert!(check_info(many.as_bytes(), b).unwrap_err().0.contains("files"));
+    let mut tight = b; tight.max_elements = 10;
+    assert!(check_info(many.as_bytes(), tight).unwrap_err().0.contains("elements"));
+}
+
+#[test]
+fn path_rules() {
+    use fidelis_torrent::bencode::RawFile;
+    fn f(p: &[&str]) -> RawFile { RawFile { path: p.iter().map(|s| s.as_bytes().to_vec()).collect(), path_utf8: None, length: 1, padding: false } }
+    assert!(paths::validate(&[f(&["A", "song.flac"])]).is_ok());
+    for bad in [vec!["A", ".."], vec!["A", "x:y"], vec!["A", "NUL.flac"], vec!["A", "LPT²"], vec!["A", "x "], vec!["C:", "x"]] {
+        assert!(paths::validate(&[f(&bad)]).is_err(), "{bad:?}");
+    }
+    for (a, b) in [("Ǆ", "ǅ"), ("STRASSE", "straße"), ("Song.flac", "song.FLAC"), ("e\u{301}", "\u{e9}")] {
+        assert!(matches!(paths::validate(&[f(&["A", a]), f(&["A", b])]), Err(PathError::Collision(_))), "{a} vs {b}");
+    }
+    // a file named like a folder
+    assert!(matches!(paths::validate(&[f(&["A", "x"]), f(&["A", "X", "y"])]), Err(PathError::Collision(_))));
+    // non-UTF-8 and inconsistent representations
+    let bad = RawFile { path: vec![b"A".to_vec(), vec![0xff, 0xfe]], path_utf8: None, length: 1, padding: false };
+    assert!(paths::validate(&[bad]).is_err());
+    let incons = RawFile { path: vec![b"A".to_vec(), b"one".to_vec()], path_utf8: Some(vec![b"A".to_vec(), b"two".to_vec()]), length: 1, padding: false };
+    assert!(format!("{}", paths::validate(&[incons]).unwrap_err()).contains("inconsistent"));
+}
+
+/// The child half of the kill test: downloads slowly until it is killed.
+#[test]
+#[ignore]
+fn child_download_until_killed() {
+    let Ok(dir) = std::env::var("SPIKE_CHILD_DIR") else { return };
+    let dir = PathBuf::from(dir);
+    let tor = std::fs::read(dir.join("t.torrent")).unwrap();
+    let peer: std::net::SocketAddr = std::env::var("SPIKE_CHILD_PEER").unwrap().parse().unwrap();
+    let e = engine(&dir.join("payload"));
+    e.add_torrent_limited("k1", &tor, None, Mode::New, vec![peer], Some(64 * 1024)).unwrap();
+    std::thread::sleep(Duration::from_secs(120));
+}
+
+/// Resume after the process is killed (SIGKILL / TerminateProcess): the re-added group completes,
+/// and the payload is byte-exact.
+#[test]
+fn resume_after_the_process_is_killed() {
+    let t = tempfile::tempdir().unwrap();
+    let (src, files) = source(&t.path().join("src"));
+    let (tor, _) = torrent_bytes(&src);
+    std::fs::write(t.path().join("t.torrent"), &tor).unwrap();
+    let seeder = Seeder::new(&t.path().join("src"), &tor);
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "child_download_until_killed", "--ignored", "--nocapture"])
+        .env("SPIKE_CHILD_DIR", t.path()).env("SPIKE_CHILD_PEER", seeder.addr().to_string())
+        .spawn().unwrap();
+    let a = t.path().join("payload/g-k1/Album/01 a.flac");
+    let end = std::time::Instant::now() + Duration::from_secs(60);
+    // Kill it mid-transfer: some bytes written, not all.
+    while std::time::Instant::now() < end {
+        let have: u64 = walk(&t.path().join("payload")).iter().filter_map(|p| std::fs::metadata(p).ok()).map(|m| m.len()).sum();
+        if have > 0 { std::thread::sleep(Duration::from_millis(1500)); break; }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    child.kill().unwrap(); child.wait().unwrap();
+    let e = engine(&t.path().join("payload"));
+    let id = e.add_torrent("k1", &tor, None, Mode::Resume, vec![seeder.addr()]).unwrap();
+    e.wait_completed(id, Duration::from_secs(60)).unwrap();
+    assert_eq!(std::fs::read(&a).unwrap(), files[0].1);
+    let rss = std::fs::read_to_string("/proc/self/status").ok().and_then(|s| s.lines().find(|l| l.starts_with("VmHWM")).map(|l| l.to_string()));
+    println!("SPIKE: peak RSS of the test process after the resumed transfer: {rss:?}");
+}
