@@ -249,6 +249,11 @@ object Id3Writer {
             val vs = n[key] ?: continue
             frame(frames, id, byteArrayOf(1) + utf16(vs.joinToString("/")))
         }
+        // Every other key (MusicBrainz ids, the import id, ...) as a TXXX frame: description, then value.
+        for ((key, vs) in n) {
+            if (key in FRAMES.keys || key == "COMMENT" || key == "COPYRIGHT") continue
+            for (v in vs) frame(frames, "TXXX", byteArrayOf(1) + utf16(key) + v.toByteArray(Charsets.UTF_16LE) + byteArrayOf(0, 0))
+        }
         cover?.let { (img, mime) -> frame(frames, "APIC", byteArrayOf(0) + mime.toByteArray(Charsets.ISO_8859_1) + byteArrayOf(0, 3, 0) + img) }
         if (frames.size() == 0) return null
         val size = frames.size()

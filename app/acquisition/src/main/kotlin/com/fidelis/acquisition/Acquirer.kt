@@ -51,7 +51,7 @@ data class AlbumHit(
     }
 
     companion object {
-        val AUDIO = setOf("flac", "wav", "aiff", "aif", "ape", "wv", "alac", "m4a", "mp3", "ogg", "opus", "aac", "wma")
+        val AUDIO = setOf("flac", "wav", "wave", "aiff", "aif", "aifc", "ape", "wv", "alac", "m4a", "mp3", "ogg", "opus", "aac", "wma")
         val IMAGES = setOf("jpg", "jpeg", "png")
         /** cover/folder/front first (in the album folder before subfolders), else the largest image. */
         fun bestCover(files: List<FileInfo>): FileInfo? {
@@ -68,7 +68,8 @@ data class AlbumHit(
             if (tracks.isEmpty()) return@mapNotNull null
             val g = PathGuess.parse(tracks.first().path)
             val cover = bestCover(files)
-            val lossless = tracks.all { it.extension == "flac" }
+            // Lossless means every track is in a lossless codec (mixed FLAC/WAV/AIFF albums count).
+            val lossless = tracks.all { com.fidelis.codec.flac.AudioFormats.isLossless(it.extension) == true }
             val speedPts = min(30.0, r.uploadSpeed / 100_000.0)   // 3 MB/s and up: full marks
             val score = ((if (r.slotFree) 30 else 0) + speedPts - min(20.0, r.queueLength.toDouble()) +
                 (if (lossless) 20 else 0) + (if ((tracks.mapNotNull { it.bitDepth }.maxOrNull() ?: 0) >= 24) 5 else 0) + min(15, tracks.size * 2))
@@ -164,7 +165,8 @@ class Acquirer(
                 .takeIf { it.size > files.size }?.let { files = it.sortedBy { f -> f.path.lowercase() } }
             cover = cover ?: AlbumHit.bestCover(inFolder)
         }
-        val flacs = files.filter { it.extension == "flac" }
+        // Per track: every file the format policy accepts (a mixed-format album is allowed).
+        val flacs = files.filter { f -> engine.formatPolicy().refusal(FormatClaim.of(f.extension, f.bitDepth, f.sampleRate)) == null }
         val coverDownload = cover?.takeIf { it.size <= 16L shl 20 }?.let { img ->
             val dest = File(coversDir, network.localFile(hit.user, img.path).name)
             if (dest.isFile && dest.length() == img.size) null to dest else client.download(hit.user, img.path, img.size, dest) to dest

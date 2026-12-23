@@ -19,6 +19,8 @@ data class Candidate(
     val score: Double,
     val breakdown: Map<String, Double>,
     val manualReview: List<String>,
+    /** What the file claims (codec, tier); checked against the actual file after download. */
+    val claim: FormatClaim = FormatClaim("FLAC", true, null, null),
 )
 
 data class Rejection(val username: String, val filename: String, val reason: String)
@@ -26,9 +28,12 @@ data class Rejection(val username: String, val filename: String, val reason: Str
 data class RankResult(val candidates: List<Candidate>, val rejected: List<Rejection>)
 
 /**
- * Two-stage matching from docs/architecture.md:
- *  1. hard checks (FLAC container, not locked, artist present, title present, duration window);
- *  2. weighted ranking: identity 65, release 15, integrity 10, format 5, availability 5.
+ * Two-stage matching from docs/architecture.md. Before download, from claims only:
+ *  1. hard checks (format policy, not locked, artist present, title present, duration window);
+ *  2. ordering: identity first, then the claimed quality tier, then the format preference (a
+ *     tie-breaker within a tier), then availability and size plausibility.
+ * The displayed score is identity 65, release 15, integrity 10, quality 5, availability 5.
+ * After download the actual file is re-checked; claims are never promoted to facts.
  * Candidates that need a human (live versions, duration far off but unknown) are flagged.
  */
 object Ranking {
@@ -45,7 +50,7 @@ object Ranking {
 
     private val liveMarkers = setOf("live", "concert", "unplugged", "session", "sessions", "demo", "acoustic", "remix", "rehearsal")
 
-    fun rank(responses: List<SearchResponse>, q: TrackQuery): RankResult {
+    fun rank(responses: List<SearchResponse>, q: TrackQuery, policy: FormatPreferencePolicy = FormatPreferencePolicy.DEFAULT): RankResult {
         val out = mutableListOf<Candidate>()
         val rejected = mutableListOf<Rejection>()
         val artistT = tokens(q.artist)
@@ -54,7 +59,9 @@ object Ranking {
         for (r in responses) for (f in r.files) {
             fun reject(why: String) { rejected += Rejection(r.username, f.filename, why) }
             val ext = (f.extension?.takeIf { it.isNotBlank() } ?: f.filename.substringAfterLast('.', "")).lowercase().trimStart('.')
-            if (ext != "flac") { reject("not FLAC ($ext)"); continue }
+            val claim = FormatClaim.of(ext, f.bitDepth, f.sampleRate)
+            val refused = policy.refusal(claim)
+            if (refused != null) { reject(refused); continue }
             if (f.isLocked) { reject("locked"); continue }
             if (f.size <= 0) { reject("empty"); continue }
             val pathT = tokens(f.filename)
@@ -81,10 +88,13 @@ object Ranking {
             val release = 15 * (if (Regex("^\\d{1,2}[ ._-]").containsMatchIn(f.filename.split('\\', '/').last())) 0.7 else 0.3) +
                 (if (dirName.isNotEmpty() && artistT.any { it in tokens(dirName) }) 4.5 else 0.0)
             // Integrity before download: plausible size for the duration (catches truncated or fake files).
-            val integrity = 10 * plausibleSize(f)
-            val format = 5 * when {
-                (f.bitDepth ?: 16) >= 24 -> 1.0
-                else -> 0.8
+            val integrity = 10 * plausibility(claim.codec, f.size, f.length, f.bitDepth, f.sampleRate)
+            val format = 5 * when (claim.tier) {
+                QualityTier.T1, QualityTier.T2 -> 1.0
+                QualityTier.T3 -> 0.8
+                QualityTier.T3L, QualityTier.T4 -> 0.6
+                QualityTier.T5 -> 0.2
+                QualityTier.T6 -> 0.1
             }
             val availability = 5 * (
                 (if (r.hasFreeUploadSlot) 0.6 else 0.0) +
@@ -92,22 +102,23 @@ object Ranking {
                     0.15 / (1 + r.queueLength)
                 )
             val b = linkedMapOf("identity" to identity, "release" to min(15.0, release), "integrity" to integrity, "format" to format, "availability" to availability)
-            out += Candidate(r.username, f, r.hasFreeUploadSlot, r.queueLength, r.uploadSpeed, b.values.sum(), b, review)
+            out += Candidate(r.username, f, r.hasFreeUploadSlot, r.queueLength, r.uploadSpeed, b.values.sum(), b, review, claim)
         }
-        return RankResult(out.sortedByDescending { it.score }, rejected)
+        return RankResult(out.sortedWith(order(policy)), rejected)
     }
 
+    /**
+     * Identity (in 5-point bands, so noise does not decide), then the quality tier, then the format
+     * preference within the tier, then within-tier precision (bits, then rate), then the rest of the score.
+     */
+    fun order(policy: FormatPreferencePolicy): Comparator<Candidate> =
+        compareByDescending<Candidate> { Math.floor(((it.breakdown["identity"] ?: 0.0) + (it.breakdown["release"] ?: 0.0)) / 5.0) }
+            .thenBy { it.claim.tier.ordinal }
+            .thenBy { policy.preferenceIndex(it.claim.codec) }
+            .thenByDescending { it.claim.bits ?: 0 }
+            .thenByDescending { it.claim.rate ?: 0 }
+            .thenByDescending { it.score }
+
     /** 1.0 when the file size fits lossless audio of its reported duration, lower when implausible. */
-    fun plausibleSize(f: SearchFile): Double {
-        val len = f.length ?: return 0.5
-        if (len <= 0) return 0.0
-        val bitsPerSec = f.size * 8.0 / len
-        // FLAC 16/44.1 stereo is typically 600..1100 kbps; hi-res up to ~5000+.
-        return when {
-            bitsPerSec < 250_000 -> 0.0   // too small for lossless: likely a lossy transcode or truncated
-            bitsPerSec < 400_000 -> 0.4
-            bitsPerSec > 12_000_000 -> 0.3
-            else -> 1.0
-        }
-    }
+    fun plausibleSize(f: SearchFile): Double = plausibility(FormatClaim.of(f.extension ?: f.filename.substringAfterLast('.', ""), f.bitDepth, f.sampleRate).codec, f.size, f.length, f.bitDepth, f.sampleRate)
 }

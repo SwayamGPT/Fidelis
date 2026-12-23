@@ -1,10 +1,17 @@
 package com.fidelis.acquisition
 
+import com.fidelis.acquisition.provider.AttemptId
+import com.fidelis.acquisition.provider.LookupResult
+import com.fidelis.acquisition.provider.PayloadLostException
+import com.fidelis.acquisition.provider.ResolvedCandidate
+import com.fidelis.acquisition.provider.SoulseekProvider
+import com.fidelis.acquisition.provider.TaskId
+import com.fidelis.acquisition.provider.TerminalRecord
+import com.fidelis.acquisition.provider.TransferEvent
 import com.fidelis.codec.flac.ChannelSource
-import com.fidelis.codec.flac.FlacDecoder
+import com.fidelis.codec.flac.Decoders
 import com.fidelis.codec.flac.FlacFormatException
 import com.fidelis.codec.flac.FlacTagWriter
-import com.fidelis.codec.flac.Md5Status
 import com.fidelis.hub.api.CandidateDto
 import com.fidelis.hub.api.DownloadDto
 import com.fidelis.library.FileEntry
@@ -40,7 +47,16 @@ data class EngineConfig(
     val inspectPolicy: com.fidelis.library.inspect.InspectPolicy = com.fidelis.library.inspect.InspectPolicy.DEFAULT,
     /** Read at each verification when set (a setting the user can change while running). */
     val inspectPolicyOf: (() -> com.fidelis.library.inspect.InspectPolicy)? = null,
+    /** Which formats are accepted and in what order (per track). Read at each search when set. */
+    val formatPolicy: FormatPreferencePolicy = FormatPreferencePolicy.DEFAULT,
+    val formatPolicyOf: (() -> FormatPreferencePolicy)? = null,
 )
+
+/** One tag rewrite at a time across the app: at most one `.part` exists (the space model relies on it). */
+object TagPermit
+
+/** Serialises "is this file already in the library? then promote and insert". */
+object CommitLock
 
 /** Persisted per-download engine state (downloads.work). */
 @Serializable
@@ -71,6 +87,10 @@ data class Work(
     /** The inspection's label and findings (text) once verified. */
     val quality: String? = null,
     val inspection: String? = null,
+    /** The coordinator's current attempt number, journalled before the provider is asked (0 = none yet). */
+    val attemptNo: Int = 0,
+    /** Set when the provider's record is ahead of ours: the task waits instead of guessing. */
+    val needsReconciliation: String? = null,
 )
 
 /** A file the user picked from search results. */
@@ -102,6 +122,8 @@ data class StoredCandidate(
     val sampleRate: Int? = null,
     val lengthSec: Int? = null,
     val review: List<String> = emptyList(),
+    /** Claimed codec (FLAC, WAV, AIFF); the actual file decides after download. */
+    val codec: String? = null,
 )
 
 /**
@@ -128,12 +150,18 @@ class AcquisitionEngine(
         this(library, SlskdNetwork(slskd, cfg.slskdDownloads), identity, cfg, FileImportSink(cfg.musicDir), clock)
 
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = false }
+    /** Soulseek behind the provider boundary: its attempt records are the source of truth for transfers. */
+    val provider = SoulseekProvider(library.db, net, clock)
+    private val steps get() = library.db.acquisitionQueries
     private var publish: (DownloadDto) -> Unit = {}
     private var exec: ScheduledExecutorService? = null
     @Volatile private var slskdStatus = "starting"
     override val status get() = slskdStatus
 
     val stagingDir get() = File(cfg.musicDir, ".fidelis-staging")
+
+    /** The format policy in force now. */
+    fun formatPolicy(): FormatPreferencePolicy = cfg.formatPolicyOf?.invoke() ?: cfg.formatPolicy
 
     override fun start(publish: (DownloadDto) -> Unit) {
         this.publish = publish
@@ -154,10 +182,10 @@ class AcquisitionEngine(
         val d = q.downloadById(id).executeAsOneOrNull() ?: return false
         if (d.state in States.TERMINAL) return true
         val w = work(d)
-        w.selected?.let { sel -> w.candidates.firstOrNull { it.id == sel } }?.let { c ->
-            runCatching { net.cancel(c.user, c.filename) }
-        }
+        runCatching { provider.cancel(TaskId(d.id)) }
         w.staging?.let { File(it).delete() }
+        steps.importStep(d.id).executeAsOneOrNull()?.staging_path?.let { File(it).delete() }
+        steps.deleteImportStep(d.id)
         transition(d.id, States.REJECTED, "cancelled")
         return true
     }
@@ -167,7 +195,7 @@ class AcquisitionEngine(
         if (d.state != States.AWAITING_SELECTION) return null
         val w = work(d)
         if (w.candidates.none { it.id == candidateId }) return null
-        save(d.id, w.copy(selected = candidateId, enqueuedAt = null))
+        save(d.id, w.copy(selected = candidateId, enqueuedAt = null, attemptNo = w.attemptNo + 1))
         transition(d.id, States.DOWNLOADING, null)
         return get(id)
     }
@@ -227,8 +255,9 @@ class AcquisitionEngine(
         val id = java.util.UUID.randomUUID().toString()
         val now = clock()
         q.insertDownload(id, States.DOWNLOADING, p.artist ?: g.artist, p.title ?: g.title, p.album ?: g.album, null, p.lengthSec?.let { it * 1000L }, deviceId, now, now)
-        save(id, Work(candidates = listOf(StoredCandidate("c0", p.user, p.path, p.size, 100.0, p.bitDepth, p.sampleRate, p.lengthSec)),
-            selected = "c0", picked = true, cover = p.cover?.path, coverPending = p.coverPending && p.cover == null, size = p.size, trackNumber = p.trackNumber ?: g.track))
+        save(id, Work(candidates = listOf(StoredCandidate("c0", p.user, p.path, p.size, 100.0, p.bitDepth, p.sampleRate, p.lengthSec,
+                codec = FormatClaim.of(p.path.substringAfterLast('.', ""), p.bitDepth, p.sampleRate).codec)),
+            selected = "c0", picked = true, attemptNo = 1, cover = p.cover?.path, coverPending = p.coverPending && p.cover == null, size = p.size, trackNumber = p.trackNumber ?: g.track))
         return get(id)!!.also { publish(it) }
     }
 
@@ -246,7 +275,7 @@ class AcquisitionEngine(
         paused = true
         for (d in q.activeDownloads().executeAsList().filter { it.state == States.DOWNLOADING }) {
             val w = work(d)
-            selected(w)?.let { c -> runCatching { net.cancel(c.user, c.filename) } }
+            runCatching { provider.pause(TaskId(d.id)) }
             save(d.id, w.copy(enqueuedAt = null))
             q.setDownloadState(States.DOWNLOADING, reason, clock(), d.id)
             publish(dto(q.downloadById(d.id).executeAsOne()))
@@ -299,45 +328,67 @@ class AcquisitionEngine(
         if (!net.isSearchComplete(w.searchId!!)) return
         val responses = net.searchResponses(w.searchId!!)
         runCatching { net.deleteSearch(w.searchId!!) }
-        val ranked = Ranking.rank(responses, query).candidates
+        val policy = cfg.formatPolicyOf?.invoke() ?: cfg.formatPolicy
+        val ranked = Ranking.rank(responses, query, policy).candidates
             .filter { "${it.username}|${it.file.filename}" !in w.failedCandidates }
             .take(cfg.maxCandidates)
-            .mapIndexed { i, c -> StoredCandidate("c$i", c.username, c.file.filename, c.file.size, Math.round(c.score * 10) / 10.0, c.file.bitDepth, c.file.sampleRate, c.file.length, c.manualReview) }
+            .mapIndexed { i, c -> StoredCandidate("c$i", c.username, c.file.filename, c.file.size, Math.round(c.score * 10) / 10.0, c.file.bitDepth, c.file.sampleRate, c.file.length, c.manualReview, c.claim.codec) }
         w = w.copy(searchId = null, candidates = ranked)
-        if (ranked.isEmpty()) { save(d.id, w); retryOrEnd(d, States.NOT_FOUND, "no acceptable FLAC found"); return }
+        if (ranked.isEmpty()) { save(d.id, w); retryOrEnd(d, States.NOT_FOUND, "no acceptable lossless file found"); return }
         transition(d.id, States.CANDIDATES_FOUND, null)
         val best = ranked.first()
         val clear = best.score >= cfg.autoSelectScore && best.review.isEmpty() && (ranked.getOrNull(1)?.let { best.score - it.score >= 0 } ?: true)
-        if (clear) { save(d.id, w.copy(selected = best.id, enqueuedAt = null)); transition(d.id, States.DOWNLOADING, null) }
+        if (clear) { save(d.id, w.copy(selected = best.id, enqueuedAt = null, attemptNo = w.attemptNo + 1)); transition(d.id, States.DOWNLOADING, null) }
         else { save(d.id, w); transition(d.id, States.AWAITING_SELECTION, null) }
     }
 
     private fun selected(w: Work) = w.candidates.firstOrNull { it.id == w.selected }
 
+    /**
+     * The coordinator's attempt number `c` is journalled before the provider is asked; the provider's
+     * own record (`lookup`, attempt `p`) is the source of truth for the transfer:
+     * p == c → follow it; p < c → start attempt c (idempotent); p > c → never guess: wait.
+     */
     private fun download(d: Downloads) {
-        val w = work(d)
+        var w = work(d)
         val c = selected(w) ?: return nextCandidate(d, w, "no candidate selected")
+        if (w.attemptNo == 0) { w = w.copy(attemptNo = 1); save(d.id, w) }
+        val task = TaskId(d.id)
+        val attempt = AttemptId(task, w.attemptNo)
         val now = clock()
-        if (w.enqueuedAt == null) {
-            net.enqueue(c.user, c.filename, c.size)
-            save(d.id, w.copy(enqueuedAt = now, lastProgressAt = now, lastBytes = 0)); return
-        }
-        val t = net.transfer(c.user, c.filename)
-        if (t == null) {
-            // The transfer was lost (e.g. the app restarted): ask again.
-            if (now - w.enqueuedAt > 30_000) save(d.id, w.copy(enqueuedAt = null))
-            return
-        }
+        val lk = provider.lookup(task)
         when {
-            t.succeeded && t.localFile != null -> {
-                journal(d.id, "downloaded", t.localFile.path)
-                transition(d.id, States.VERIFYING, null)
+            lk is LookupResult.Unavailable -> { q.setDownloadState(d.state, "needs reconciliation: ${lk.reason}", now, d.id); return }
+            lk.attemptNumber > w.attemptNo -> {
+                if (w.needsReconciliation == null) { save(d.id, w.copy(needsReconciliation = "provider attempt ${lk.attemptNumber} is ahead of ${w.attemptNo}")) }
+                q.setDownloadState(d.state, "needs reconciliation", now, d.id); return
             }
-            t.completed -> nextCandidate(d, w, "transfer ${t.state}")
-            t.bytes > w.lastBytes -> { save(d.id, w.copy(lastBytes = t.bytes, lastProgressAt = now)); if (d.error != t.state) q.setDownloadState(d.state, null, now, d.id) }
-            // Waiting in the sender's queue is not a stall; only a transfer that stopped moving is.
-            w.lastBytes > 0 && now - (w.lastProgressAt ?: now) > cfg.stallTimeoutMs -> { runCatching { net.cancel(c.user, c.filename) }; nextCandidate(d, w, "stalled") }
-            else -> if (d.error != t.state && w.lastBytes == 0L) q.setDownloadState(d.state, t.state, now, d.id)
+            lk.attemptNumber < w.attemptNo -> {
+                provider.download(task, attempt, ResolvedCandidate(c.user, c.filename, c.size, c.filename.substringAfterLast('.', "")))
+                save(d.id, w.copy(enqueuedAt = now, lastProgressAt = now, lastBytes = 0)); return
+            }
+            lk is LookupResult.Starting -> { provider.reattach(task, attempt); return }
+            lk is LookupResult.Finished -> when (val t = lk.terminal) {
+                is TerminalRecord.Completed -> {
+                    // The CAS: exactly one import starts per completed attempt; replays find it started.
+                    steps.startImport(d.id, w.attemptNo.toLong(), now)
+                    journal(d.id, "downloaded", "attempt ${w.attemptNo}")
+                    transition(d.id, States.VERIFYING, null)
+                }
+                is TerminalRecord.Failed -> nextCandidate(d, w, t.error.message)
+                TerminalRecord.Cancelled -> nextCandidate(d, w, "transfer cancelled")
+            }
+            else -> {
+                val e = provider.progress(task)
+                val bytes = (e as? TransferEvent.Progress)?.bytes ?: 0L
+                val label = when (e) { is TransferEvent.Queued -> e.position?.let { "queued (#$it)" } ?: "queued"; is TransferEvent.Progress -> null; else -> null }
+                when {
+                    bytes > w.lastBytes -> { save(d.id, w.copy(lastBytes = bytes, lastProgressAt = now)); if (d.error != null) q.setDownloadState(d.state, null, now, d.id) }
+                    // Waiting in the sender's queue is not a stall; only a transfer that stopped moving is.
+                    w.lastBytes > 0 && now - (w.lastProgressAt ?: now) > cfg.stallTimeoutMs -> { runCatching { provider.cancel(task) }; nextCandidate(d, w, "stalled") }
+                    else -> if (label != null && d.error != label && w.lastBytes == 0L) q.setDownloadState(d.state, label, now, d.id)
+                }
+            }
         }
     }
 
@@ -345,7 +396,7 @@ class AcquisitionEngine(
         val failed = w.failedCandidates + listOfNotNull(selected(w)?.let { "${it.user}|${it.filename}" })
         val next = w.candidates.firstOrNull { "${it.user}|${it.filename}" !in failed && it.score >= cfg.autoSelectScore && it.review.isEmpty() }
         if (next != null) {
-            save(d.id, w.copy(selected = next.id, failedCandidates = failed, enqueuedAt = null))
+            save(d.id, w.copy(selected = next.id, failedCandidates = failed, enqueuedAt = null, attemptNo = w.attemptNo + 1))
             q.setDownloadState(States.DOWNLOADING, "previous source failed: $why", clock(), d.id)
             publish(dto(q.downloadById(d.id).executeAsOne()))
         } else {
@@ -354,35 +405,112 @@ class AcquisitionEngine(
         }
     }
 
-    private fun downloadedFile(d: Downloads): File? = q.journalOf(d.id).executeAsList().lastOrNull { it.step == "downloaded" }?.detail?.let(::File)
+    private fun stagingFor(id: String, ext: String) = File(stagingDir, "$id.$ext")
 
-    /** Full decode of the downloaded file: frame CRCs and STREAMINFO MD5, plus duration agreement. */
+    /**
+     * Import journal, part 1 (`PREPARED → COPIED → VERIFIED`). The completed file is read only
+     * through the provider's validated handle and copied into staging while its SHA-256 and size
+     * are measured; then the copy is verified as audio. Every step checks the actual files.
+     */
     private fun verify(d: Downloads) {
-        val w = work(d)
-        val f = downloadedFile(d)
-        if (f == null || !f.isFile) return nextCandidate(d, w, "downloaded file missing")
+        var w = work(d)
+        val st = steps.importStep(d.id).executeAsOneOrNull() ?: run { transition(d.id, States.DOWNLOADING, null); return }
+        when (st.state) {
+            "VERIFIED" -> { transition(d.id, States.METADATA_MATCHING, null); return }
+            "TAGGED", "PROMOTED" -> { transition(d.id, States.IMPORTING, null); return }
+            "DB_COMMITTED" -> { transition(d.id, States.IMPORTING, null); return }
+        }
+        val task = TaskId(d.id)
+        if (st.state == "PREPARED") {
+            st.staging_path?.let { File(it).delete() }
+            stagingDir.mkdirs()
+            val part = File(stagingDir, "${d.id}.part")
+            val src = try { provider.openCompleted(task, AttemptId(task, st.attempt_no.toInt())) } catch (e: PayloadLostException) {
+                // The provider rewrote its record to Failed(PAYLOAD_LOST): fetch again as a new attempt.
+                steps.deleteImportStep(d.id)
+                save(d.id, w.copy(attemptNo = w.attemptNo + 1, enqueuedAt = null, lastBytes = 0))
+                q.setDownloadState(States.DOWNLOADING, "the downloaded file was lost; fetching it again", clock(), d.id)
+                return
+            }
+            val sha = java.security.MessageDigest.getInstance("SHA-256")
+            var copied = 0L
+            src.use { s ->
+                java.nio.channels.FileChannel.open(part.toPath(), java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.TRUNCATE_EXISTING,
+                    java.nio.file.StandardOpenOption.WRITE).use { out ->
+                    val buf = java.nio.ByteBuffer.allocate(1 shl 16)
+                    while (true) {
+                        buf.clear(); val n = s.channel.read(buf); if (n < 0) break
+                        buf.flip(); sha.update(buf.array(), 0, n); copied += n
+                        while (buf.hasRemaining()) out.write(buf)
+                    }
+                    out.force(true)
+                }
+                if (copied != s.size) { part.delete(); q.setDownloadState(d.state, "copy was short; retrying", clock(), d.id); return }
+            }
+            val kind = ChannelSource.open(part).use { Decoders.sniff(it) }
+            val ext = when (kind) { Decoders.Kind.FLAC -> "flac"; Decoders.Kind.WAV -> "wav"; Decoders.Kind.AIFF -> "aiff"; else -> null }
+            if (ext == null) { part.delete(); return reject(d, w, "not a supported lossless audio file") }
+            val staged = stagingFor(d.id, ext)
+            Files.move(part.toPath(), staged.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            steps.setImportStep("COPIED", staged.path, null, sha.digest().joinToString("") { "%02x".format(it) }, null, null, null, 0, clock(), d.id)
+        }
+        val cur = steps.importStep(d.id).executeAsOne()
+        val staged = cur.staging_path?.let(::File)?.takeIf { it.isFile } ?: run {
+            steps.resetImportStep("PREPARED", clock(), d.id); return
+        }
+        // COPIED: the staging copy must still be the bytes that were copied.
+        if (fileSha(staged) != cur.transfer_sha256) { staged.delete(); steps.resetImportStep("PREPARED", clock(), d.id); return }
         val c = selected(w)
-        if (c != null && f.length() != c.size) return reject(d, w, f, "size ${f.length()} differs from advertised ${c.size}")
-        // Full decode (frame CRCs, MD5, length) plus the authenticity inspection, in one pass.
-        val report = ChannelSource.open(f).use { com.fidelis.library.inspect.Inspector.inspect(it) }
-        (cfg.inspectPolicyOf?.invoke() ?: cfg.inspectPolicy).rejects(report)?.let { return reject(d, w, f, it) }
-        val durationMs = try { FlacDecoder(ChannelSource.open(f)).use { it.info.durationMs } } catch (e: FlacFormatException) { 0L }
-        save(d.id, w.copy(quality = report.chip, inspection = report.toText()))
+        if (c != null && staged.length() != c.size) return reject(d, w, "size ${staged.length()} differs from advertised ${c.size}")
+        // One decode: integrity, the canonical identity and the source assessment.
+        val (pcm, report) = ChannelSource.open(staged).use { s -> Decoders.open(s).use { dec ->
+            val session = com.fidelis.library.inspect.Inspector.Session(dec.info, dec is com.fidelis.codec.pcm.PcmTrack)
+            val r = com.fidelis.codec.pcm.PcmVerify.verify(dec, observer = session::add)
+            r to session.finish(dec.md5Status, r.problems)
+        } }
+        if (pcm.operationalError != null) { q.setDownloadState(d.state, "verification interrupted: ${pcm.operationalError}", clock(), d.id); return }
+        val ident = pcm.pcmIdentity
+        if (!pcm.verified || ident == null) return reject(d, w, "damaged: " + pcm.problems.joinToString("; ").ifEmpty { "incomplete decode" })
+        (cfg.inspectPolicyOf?.invoke() ?: cfg.inspectPolicy).rejects(report)?.let { return reject(d, w, it) }
+        // The actual format, not the claim, must be one the policy accepts.
+        val policy = cfg.formatPolicyOf?.invoke() ?: cfg.formatPolicy
+        val actual = ident.format
+        val codec = when (staged.extension) { "flac" -> "FLAC"; "wav" -> "WAV"; else -> "AIFF" }
+        policy.refusal(FormatClaim(codec, true, actual.validBits, actual.sampleRate))?.let { return reject(d, w, "actual file: $it") }
+        val durationMs = ident.frames * 1000 / actual.sampleRate
+        w = w.copy(quality = report.chip, inspection = report.toText()); save(d.id, w)
         journal(d.id, "inspected", report.code)
         val expect = w.identity?.lengthMs ?: d.duration_ms
-        if (expect != null && kotlin.math.abs(expect - durationMs) > 3000) return reject(d, w, f, "duration ${durationMs / 1000}s, expected ${expect / 1000}s")
+        if (expect != null && kotlin.math.abs(expect - durationMs) > 3000) return reject(d, w, "duration ${durationMs / 1000}s, expected ${expect / 1000}s")
+        steps.setImportStep("VERIFIED", null, null, null, ident.sha256Hex, null, null, 0, clock(), d.id)
         journal(d.id, "verified", "duration=$durationMs")
         transition(d.id, States.METADATA_MATCHING, null)
     }
 
-    private fun reject(d: Downloads, w: Work, f: File, why: String) {
-        f.delete()
+    private fun fileSha(f: File): String = f.inputStream().use { input ->
+        val md = java.security.MessageDigest.getInstance("SHA-256"); val buf = ByteArray(1 shl 16)
+        while (true) { val r = input.read(buf); if (r <= 0) break; md.update(buf, 0, r) }
+        md.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    /** The source is unusable: discard staging and the provider's copy, then try the next candidate. */
+    private fun reject(d: Downloads, w: Work, why: String) {
+        steps.importStep(d.id).executeAsOneOrNull()?.staging_path?.let { File(it).delete() }
+        steps.deleteImportStep(d.id)
+        runCatching { provider.release(TaskId(d.id)) }
         nextCandidate(d, w, why)
     }
 
-    /** Copies into staging (same volume as the library) and writes the identity's tags there. */
+    /**
+     * Import journal, part 2 (`VERIFIED → TAGGED`): identity, cover, then the tags, written in
+     * staging under the global tag permit. The audio identity must survive tagging unchanged;
+     * `file_sha256` is taken from the final, tagged file.
+     */
     private fun metadata(d: Downloads) {
         var w = work(d)
+        val st = steps.importStep(d.id).executeAsOneOrNull() ?: run { transition(d.id, States.DOWNLOADING, null); return }
+        if (st.state == "TAGGED" || st.state == "PROMOTED" || st.state == "DB_COMMITTED") { transition(d.id, States.IMPORTING, null); return }
+        if (st.state != "VERIFIED") { transition(d.id, States.VERIFYING, null); return }
         if (!w.identityTried) {
             val id = runCatching { identity?.resolve(d.artist, d.title, d.duration_ms, d.mb_recording_id) }.getOrNull()
             w = w.copy(identity = id, identityTried = true); save(d.id, w)
@@ -401,24 +529,32 @@ class AcquisitionEngine(
                 w = w.copy(cover = f?.path ?: w.cover, caaTried = true); save(d.id, w)
             }
         }
-        val src = downloadedFile(d) ?: return fail(d, "downloaded file missing")
-        stagingDir.mkdirs()
-        val staged = File(stagingDir, "${d.id}.flac")
-        if (!staged.isFile) {
-            val tmp = File(stagingDir, "${d.id}.part")
-            Files.copy(src.toPath(), tmp.toPath(), StandardCopyOption.REPLACE_EXISTING)
-            Files.move(tmp.toPath(), staged.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-        }
+        val staged = st.staging_path?.let(::File)?.takeIf { it.isFile } ?: run { steps.resetImportStep("PREPARED", clock(), d.id); transition(d.id, States.VERIFYING, "staging lost; copying again"); return }
         val cover = w.cover?.let(::File)?.takeIf { it.isFile && it.length() in 1..(16L shl 20) }?.let { f ->
             val b = f.readBytes()
             // PNG files start with 0x89 'P' 'N' 'G'; everything else we embed is JPEG.
             b to (if (b.size > 4 && b[0] == 0x89.toByte() && b[1] == 'P'.code.toByte()) "image/png" else "image/jpeg")
         }
         if (w.picked && w.ownTags.isEmpty()) {
-            val own = runCatching { FlacDecoder(ChannelSource.open(staged)).use { it.comments?.tags } }.getOrNull().orEmpty()
+            val own = runCatching { ChannelSource.open(staged).use { s -> Decoders.open(s).use { it.comments?.tags } } }.getOrNull().orEmpty()
             if (own.isNotEmpty()) { w = w.copy(ownTags = own); save(d.id, w) }
         }
-        FlacTagWriter.rewrite(staged, tags(d, w), frontCover = cover)
+        val tags = tags(d, w)
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest((tags.toSortedMap().toString() + "|cover=" + (cover?.first?.size ?: 0)).toByteArray()).joinToString("") { "%02x".format(it) }
+        steps.setImportStep("VERIFIED", null, null, null, null, digest, null, 0, clock(), d.id)
+        synchronized(TagPermit) {
+            // Recovery only: when this exact tag set was already journalled (a crash after the rewrite),
+            // a file whose tags read back as intended is recognised as done. A first pass always writes.
+            val done = st.tags_digest == digest && com.fidelis.codec.tags.ContainerTagWriter.tagsApplied(staged, tags)
+            if (!done) {
+                if (staged.extension == "flac") FlacTagWriter.rewrite(staged, tags, frontCover = cover)
+                else com.fidelis.codec.tags.ContainerTagWriter.rewrite(staged, tags, frontCover = cover)
+            }
+        }
+        // The audio must be exactly what was verified.
+        val after = com.fidelis.codec.tags.ContainerTagWriter.pcmSha256(staged)
+        if (after != st.pcm_sha256) return fail(d, "tagging changed the audio (identity ${after ?: "lost"}); import stopped")
+        steps.setImportStep("TAGGED", null, null, null, null, null, fileSha(staged), 0, clock(), d.id)
         save(d.id, w.copy(staging = staged.path))
         journal(d.id, "metadata", w.identity?.source ?: "request")
         transition(d.id, States.IMPORTING, null)
@@ -453,8 +589,8 @@ class AcquisitionEngine(
         put("FIDELIS_IMPORT_ID", listOf(d.id))
     }
 
-    /** Deterministic placement: <Album artist>/<Album (Year)>/<NN> <Title>.flac */
-    fun placement(d: Downloads, id: Identity?): Placement {
+    /** Deterministic placement: <Album artist>/<Album (Year)>/<NN> <Title>.<ext> (the source's own container). */
+    fun placement(d: Downloads, id: Identity?, ext: String = "flac"): Placement {
         fun clean(s: String) = s.replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "_").trim().trimEnd('.').take(120).ifBlank { "_" }
         val w = work(d)
         fun own(k: String) = if (id == null) w.ownTags[k]?.firstOrNull()?.takeIf { it.isNotBlank() } else null
@@ -463,30 +599,69 @@ class AcquisitionEngine(
         val album = (id?.album ?: own("ALBUM") ?: d.album)?.let { a -> clean(a + (year?.let { " ($it)" } ?: "")) } ?: "Singles"
         val num = (id?.trackNumber ?: own("TRACKNUMBER")?.substringBefore('/')?.trim()?.toIntOrNull() ?: w.trackNumber)?.let { "%02d ".format(it) } ?: ""
         val disc = (id?.disc ?: own("DISCNUMBER")?.substringBefore('/')?.trim()?.toIntOrNull())?.takeIf { it > 1 }?.let { "$it-" } ?: ""
-        return Placement(artist, album, "$disc$num${clean(id?.title ?: own("TITLE") ?: d.title)}.flac")
+        return Placement(artist, album, "$disc$num${clean(id?.title ?: own("TITLE") ?: d.title)}.$ext")
     }
 
+    /**
+     * Import journal, part 3 (`TAGGED → PROMOTED → DB_COMMITTED`). Under the commit lock: a file
+     * whose `file_sha256` is already in the library is linked, not imported twice; otherwise it is
+     * promoted atomically and catalogued. Then the provider releases its own copy.
+     */
     private fun import(d: Downloads) {
         val w = work(d)
-        val steps = q.journalOf(d.id).executeAsList().associate { it.step to it.detail }
-        var key = steps["promoted"]
-        if (key == null) {
-            val staged = w.staging?.let(::File)?.takeIf { it.isFile } ?: run { transition(d.id, States.METADATA_MATCHING, "staging lost; redoing metadata"); return }
-            key = sink.promote(staged, placement(d, w.identity), d.id)
-            journal(d.id, "promoted", key)
-        }
-        if ("committed" !in steps) {
-            val entry = sink.entry(key) ?: run { fail(d, "imported file vanished"); return }
-            library.scan(sequenceOf(entry), markMissing = false)
-            libraryIndex = null
-            library.db.filesQueries.fileByPath(entry.path).executeAsOneOrNull()?.let { library.db.filesQueries.setAuthenticity("CLAIMED_LOSSLESS", it.id) }
-            journal(d.id, "committed", entry.path)
+        val st = steps.importStep(d.id).executeAsOneOrNull() ?: run { transition(d.id, States.DOWNLOADING, null); return }
+        if (st.state == "VERIFIED") { transition(d.id, States.METADATA_MATCHING, null); return }
+        if (st.state == "PREPARED" || st.state == "COPIED") { transition(d.id, States.VERIFYING, null); return }
+        val files = library.db.filesQueries
+        synchronized(CommitLock) {
+            if (st.state == "TAGGED") {
+                val staged = st.staging_path?.let(::File)?.takeIf { it.isFile } ?: run {
+                    // A crash right after the move: the final file is there with the journalled hash → finish the commit.
+                    val ext = st.staging_path?.substringAfterLast('.', "flac") ?: "flac"
+                    val moved = sink.existing(placement(d, w.identity, ext))?.takeIf { k -> sink.entry(k) != null && runCatching { fileSha(File(k)) }.getOrNull() == st.file_sha256 }
+                    if (moved != null) {
+                        steps.setImportStep("PROMOTED", null, moved, null, null, null, null, 0, clock(), d.id)
+                        journal(d.id, "promoted", moved)
+                    } else {
+                        steps.setImportStep("VERIFIED", null, null, null, null, null, null, 0, clock(), d.id)
+                        transition(d.id, States.METADATA_MATCHING, "staging lost; redoing metadata"); return
+                    }
+                    File(moved)
+                }
+                if (steps.importStep(d.id).executeAsOne().state == "TAGGED") {
+                if (fileSha(staged) != st.file_sha256) { steps.setImportStep("VERIFIED", null, null, null, null, null, null, 0, clock(), d.id); transition(d.id, States.METADATA_MATCHING, "staging changed; tagging again"); return }
+                val existing = files.fileBySha(st.file_sha256!!).executeAsOneOrNull()
+                if (existing != null) {
+                    staged.delete()
+                    steps.setImportStep("PROMOTED", null, existing.path, null, null, null, null, 1, clock(), d.id)
+                } else {
+                    val key = sink.promote(staged, placement(d, w.identity, staged.extension), d.id)
+                    steps.setImportStep("PROMOTED", null, key, null, null, null, null, 0, clock(), d.id)
+                    journal(d.id, "promoted", key)
+                }
+                }
+            }
+            val cur = steps.importStep(d.id).executeAsOne()
+            if (cur.state == "PROMOTED") {
+                if (cur.linked == 0L) {
+                    val entry = sink.entry(cur.final_key!!) ?: run { fail(d, "imported file vanished"); return }
+                    library.scan(sequenceOf(entry), markMissing = false)
+                    libraryIndex = null
+                    files.fileByPath(entry.path).executeAsOneOrNull()?.let { row ->
+                        files.setAuthenticity("CLAIMED_LOSSLESS", row.id)
+                        val owner = files.fileBySha(cur.file_sha256!!).executeAsOneOrNull()?.takeIf { it.id != row.id }
+                        if (owner == null) library.db.tagRewritesQueries.setFileContent(cur.file_sha256, row.file_size, row.modified_at, row.id)
+                        else files.markDuplicate(owner.id, row.id)
+                    }
+                    journal(d.id, "committed", entry.path)
+                } else journal(d.id, "committed", "linked to ${cur.final_key}")
+                steps.setImportStep("DB_COMMITTED", null, null, null, null, null, null, cur.linked, clock(), d.id)
+            }
         }
         journal(d.id, "complete", null)
         File(stagingDir, "${d.id}.cover").delete()
-        // Clean up the network side: the downloaded copy and the transfer record.
-        downloadedFile(d)?.delete()
-        selected(w)?.let { c -> runCatching { net.cancel(c.user, c.filename, remove = true) } }
+        // handed_over: the provider releases its own copy and transfer record.
+        runCatching { provider.release(TaskId(d.id)) }
         transition(d.id, States.AVAILABLE, null)
     }
 
@@ -498,8 +673,10 @@ class AcquisitionEngine(
         val active = q.activeDownloads().executeAsList().map { it.id }.toSet()
         stagingDir.listFiles()?.forEach { f ->
             val id = f.name.substringBefore('.')
-            if (id !in active) f.delete() else if (f.name.endsWith(".part")) f.delete()
+            // Half-written copies and tag rewrites are always discarded; the journal step redoes them.
+            if (id !in active || f.name.endsWith(".part") || f.name.endsWith(".fidelis-part")) f.delete()
         }
+        // The step handlers then compare each import_steps row with the actual files and continue.
     }
 
     // ---- helpers ---------------------------------------------------------------------------------

@@ -128,7 +128,7 @@ class EngineTest {
         val e = engine(emptyList(), emptyMap(), retry = listOf(60_000))
         val d = e.request(DownloadRequest("Nobody", "Nothing"), "phone")
         val retried = e.runUntil(d.id) { it.attempts == 1 }
-        assertEquals(States.SEARCHING, retried.state); assertEquals("no acceptable FLAC found", retried.error)
+        assertEquals(States.SEARCHING, retried.state); assertEquals("no acceptable lossless file found", retried.error)
         assertTrue(lib.db.acquisitionQueries.downloadById(d.id).executeAsOne().next_attempt_at!! > System.currentTimeMillis())
         // Retry is due now: the second miss is final.
         lib.driver.execute(null, "UPDATE downloads SET next_attempt_at = 0 WHERE id = '${d.id}'", 0)

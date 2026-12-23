@@ -18,6 +18,7 @@ dependencies {
     api(project(":soulseek"))
     testImplementation("app.cash.sqldelight:sqlite-driver:2.0.2")
     testImplementation(testFixtures(project(":soulseek")))
+    api("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.9.0")
     testImplementation(kotlin("test"))
     testImplementation("junit:junit:4.13.2")
 }
