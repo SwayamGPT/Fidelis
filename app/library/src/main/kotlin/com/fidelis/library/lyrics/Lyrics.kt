@@ -38,6 +38,8 @@ object Lrc {
     private val timeTag = Regex("""\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?]""")
     private val wordTag = Regex("""<(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?>""")
     private val metaTag = Regex("""^\[([a-zA-Z]+):(.*)]\s*$""")
+    /** A singer marker of extended LRC ("v1:", "v2:" at the start of the text): not part of the lyrics. */
+    private val voice = Regex("^\\s*v\\d{1,2}:\\s*", RegexOption.IGNORE_CASE)
 
     private fun ms(m: MatchResult): Long {
         val min = m.groupValues[1].toLong(); val sec = m.groupValues[2].toLong()
@@ -58,8 +60,8 @@ object Lrc {
                 continue
             }
             val tags = generateSequence(timeTag.find(line)) { m -> if (m.range.first == m.range.last + 1) null else timeTag.find(line, m.range.last + 1)?.takeIf { it.range.first == m.range.last + 1 } }.toList()
-            if (tags.isEmpty()) { if (line.isNotBlank() && !line.trim().startsWith("[")) plain += LyricLine(null, line.trim()); continue }
-            val body = line.substring(tags.last().range.last + 1)
+            if (tags.isEmpty()) { if (line.isNotBlank() && !line.trim().startsWith("[")) plain += LyricLine(null, line.trim().replaceFirst(voice, "")); continue }
+            val body = line.substring(tags.last().range.last + 1).replaceFirst(voice, "")
             val words = wordTag.findAll(body).toList()
             val cleanText = body.replace(wordTag, "").trim()
             val wordList = words.mapIndexed { i, m ->

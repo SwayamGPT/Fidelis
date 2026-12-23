@@ -61,4 +61,11 @@ class LyricsTimingTest {
         val w = Lrc.parse("[00:20.00]Word <00:21.00>by <00:22.00>word").lines.single().words
         kotlin.test.assertEquals(listOf("Word", "by", "word"), w.map { it.text }); kotlin.test.assertEquals(20_000L, w.first().startMs)
     }
+
+    /** Extended LRC singer markers ("v1:") are not shown as lyrics. */
+    @Test fun voiceMarkersAreStripped() {
+        val l = Lrc.parse("[00:01.00]v1:Man, it's a crisis\n[00:02.00]v2: I'm a loser, babe\n[00:03.00]Plain line")
+        kotlin.test.assertEquals(listOf("Man, it's a crisis", "I'm a loser, babe", "Plain line"), l.lines.map { it.text })
+        kotlin.test.assertEquals(listOf("Only words"), Lrc.parse("v1:Only words").lines.map { it.text })
+    }
 }

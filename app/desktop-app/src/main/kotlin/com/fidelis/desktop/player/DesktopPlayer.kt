@@ -266,9 +266,9 @@ class DesktopPlayer(
         val u = _ui.value
         if (u.queue.isEmpty()) { playQueue(tracks, 0); return }
         originalQueue = originalQueue + tracks
-        apply(u.queue.take(u.index + 1) + tracks + u.queue.drop(u.index + 1))
+        playback.insertNext(tracks.map { it.toQueueItem() }) // placed by the engine, after the track it is actually playing
     }
-    fun addToQueue(tracks: List<DesktopTrack>) { val u = _ui.value; if (u.queue.isEmpty()) playQueue(tracks, 0) else { originalQueue = originalQueue + tracks; apply(u.queue + tracks) } }
+    fun addToQueue(tracks: List<DesktopTrack>) { val u = _ui.value; if (u.queue.isEmpty()) playQueue(tracks, 0) else { originalQueue = originalQueue + tracks; playback.append(tracks.map { it.toQueueItem() }) } }
     fun removeFromQueue(i: Int) { val u = _ui.value; if (i != u.index && i in u.queue.indices) apply(u.queue.filterIndexed { k, _ -> k != i }) }
     fun moveInQueue(from: Int, to: Int) { val q = _ui.value.queue.toMutableList(); if (from in q.indices && to in q.indices) { q.add(to, q.removeAt(from)); apply(q) } }
 

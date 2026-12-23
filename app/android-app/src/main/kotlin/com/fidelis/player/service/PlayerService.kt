@@ -276,14 +276,14 @@ class PlayerService : Service() {
         val u = _ui.value
         if (u.queue.isEmpty()) { playQueue(items, 0); return }
         originalQueue = com.fidelis.playback.QueueOrder.playNext(originalQueue, originalQueue.indexOfFirst { it.id == u.queue.getOrNull(u.index)?.id }, items)
-        engine.replaceQueue(com.fidelis.playback.QueueOrder.playNext(u.queue, u.index, items))
+        engine.insertNext(items) // placed by the engine, after the track it is actually playing
     }
 
     fun addToQueue(items: List<QueueItem>) {
         val u = _ui.value
         if (u.queue.isEmpty()) { playQueue(items, 0); return }
         originalQueue = originalQueue + items
-        engine.replaceQueue(u.queue + items)
+        engine.append(items)
     }
 
     fun removeFromQueue(index: Int) {

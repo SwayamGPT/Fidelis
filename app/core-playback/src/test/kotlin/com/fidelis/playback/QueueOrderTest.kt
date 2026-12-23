@@ -57,4 +57,35 @@ class QueueOrderTest {
         val levels = (0 until 4).map { t -> val off = (t * 22050 + 1000) * 4; (b[off].toInt() and 0xFF) or (b[off + 1].toInt() shl 8) }
         assertEquals(listOf(1000, 4000, 3000, 2000), levels.map { it / 1000 * 1000 })
     }
+
+    /** "Play next" and "Add to queue" are placed by the engine, after the track it is actually playing. */
+    @Test fun insertNextAndAppendFollowThePlayingTrack() {
+        fun track(v: Int, s: Double): ByteArray = ByteArrayOutputStream().also { FlacWriter.write(it, IntArray((44100 * s).toInt() * 2) { v + it % 3 }, 44100, 2, 16) }.toByteArray()
+        val files = List(3) { track(1000 * (it + 1), 1.0) }
+        val q = List(3) { i -> QueueItem("t$i", "T$i") { ByteArraySource(files[i]) } }
+        val x = track(7000, 0.5).let { f -> QueueItem("x", "X") { ByteArraySource(f) } }
+        val y = track(8000, 0.5).let { f -> QueueItem("y", "Y") { ByteArraySource(f) } }
+        val changes = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val states = java.util.concurrent.CopyOnWriteArrayList<PlayState>()
+        var lastQueue: List<QueueItem> = emptyList()
+        val l = object : PlaybackListener {
+            override fun onState(state: PlayState) { states += state }
+            override fun onTrackChanged(index: Int, item: QueueItem, plan: com.fidelis.audio.api.OutputPlan) { changes += item.id }
+            override fun onQueueChanged(items: List<QueueItem>, index: Int) { lastQueue = items }
+        }
+        PlaybackEngine(FakeSink(speed = 2.0), object : OutputNegotiator {
+            override fun plan(source: com.fidelis.audio.api.FormatSpec) = com.fidelis.audio.api.OutputPlan(com.fidelis.audio.api.OutputMode.BIT_PERFECT, source,
+                com.fidelis.audio.api.FormatSpec(source.sampleRate, PcmEncoding.PCM_16, source.channels, 16), com.fidelis.audio.api.MixerSelection.None("t"), "t")
+        }, l).use { e ->
+            e.setQueue(q, 1) // playing the second track
+            Thread.sleep(100)
+            e.insertNext(listOf(x))
+            e.append(listOf(y))
+            Thread.sleep(100)
+            assertEquals(listOf("t0", "t1", "x", "t2", "y"), lastQueue.map { it.id })
+            val until = System.currentTimeMillis() + 15_000
+            while (PlayState.ENDED !in states && System.currentTimeMillis() < until) Thread.sleep(20)
+        }
+        assertEquals(listOf("t1", "x", "t2", "y"), changes.toList())
+    }
 }

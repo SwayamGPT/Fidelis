@@ -88,6 +88,8 @@ class PlaybackEngine(
         data object Previous : Cmd
         data class Repeat(val mode: RepeatMode) : Cmd
         data class ReplaceQueue(val items: List<QueueItem>) : Cmd
+        data class InsertNext(val items: List<QueueItem>) : Cmd
+        data class Append(val items: List<QueueItem>) : Cmd
         data object Stop : Cmd
         data object Reopen : Cmd
         data object ReleaseOutput : Cmd
@@ -200,6 +202,14 @@ class PlaybackEngine(
      * through [PlaybackListener.onQueueChanged].
      */
     fun replaceQueue(items: List<QueueItem>) = cmds.put(Cmd.ReplaceQueue(items.toList()))
+    /**
+     * "Play next": inserts [items] right after the track playing now, as the engine itself knows it
+     * (a caller's copy of the index can be stale, which used to put the tracks before the current one,
+     * where they never played). Tracks already handed to the gapless pipeline stay first.
+     */
+    fun insertNext(items: List<QueueItem>) = cmds.put(Cmd.InsertNext(items.toList()))
+    /** "Add to queue": appends [items] to the engine's own queue. */
+    fun append(items: List<QueueItem>) = cmds.put(Cmd.Append(items.toList()))
     fun stop() = cmds.put(Cmd.Stop)
     /**
      * The output device changed: re-negotiate and reopen the sink, keep the position, stay
@@ -312,6 +322,9 @@ class PlaybackEngine(
         when {
             tt == null -> check(S.HOST_SUBMISSION, E.UNKNOWN, "this output does not report what it submits")
             sub == null -> check(S.HOST_SUBMISSION, E.UNKNOWN, "this output changes the samples before submitting them (see processing)")
+            // The engine's side was not counted for this segment (its counter restarted without the
+            // output's): nothing was compared, so nothing is claimed either way.
+            handed.bytes == 0L && sub.bytes > 0 -> check(S.HOST_SUBMISSION, E.UNKNOWN, "not evaluated in this segment (the engine's count restarted; %d bytes submitted)".format(sub.bytes))
             sub == handed -> check(S.HOST_SUBMISSION, E.VERIFIED, "the %d bytes submitted equal the bytes handed over (CRC32C %08x)".format(sub.bytes, sub.crc))
             else -> check(S.HOST_SUBMISSION, E.FAILED, "submitted %d bytes (CRC32C %08x), handed %d bytes (CRC32C %08x)".format(sub.bytes, sub.crc, handed.bytes, handed.crc))
         }
@@ -390,6 +403,11 @@ class PlaybackEngine(
             }
             is Cmd.Repeat -> repeat = c.mode
             is Cmd.ReplaceQueue -> replace(c.items)
+            is Cmd.InsertNext -> {
+                val cur = audibleIndex.takeIf { it in queue.indices } ?: decIndex.takeIf { it in queue.indices } ?: -1
+                replace(QueueOrder.playNext(queue, cur, c.items))
+            }
+            is Cmd.Append -> replace(queue + c.items)
             is Cmd.Report -> c.result.complete(runCatching { buildReport() }.getOrNull())
             Cmd.Stop -> { generation++; sink.pause(); sinkFlush(); closeDecoder(); boundaries.clear(); pendingNext = null; draining = false; eosSignalled = false; setState(PlayState.IDLE) }
             Cmd.ReleaseOutput -> if (state != PlayState.PLAYING && sinkFormat != null) {
