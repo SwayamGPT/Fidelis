@@ -20,7 +20,7 @@ class MediaStoreImportSink(private val ctx: Context) : ImportSink {
         val cr = ctx.contentResolver
         val values = ContentValues().apply {
             put(MediaStore.Audio.Media.DISPLAY_NAME, placement.fileName)
-            put(MediaStore.Audio.Media.MIME_TYPE, "audio/flac")
+            put(MediaStore.Audio.Media.MIME_TYPE, com.fidelis.codec.flac.AudioFormats.byExtension(placement.fileName.substringAfterLast('.', "flac"))?.mimeTypes?.first() ?: "audio/flac")
             put(MediaStore.Audio.Media.RELATIVE_PATH, "Music/Fidelis/${placement.artist}/${placement.album}/")
             put(MediaStore.Audio.Media.IS_PENDING, 1)
         }

@@ -7,10 +7,11 @@
 [![Acquisition](https://github.com/SwayamGPT/Fidelis/actions/workflows/acquisition.yml/badge.svg)](https://github.com/SwayamGPT/Fidelis/actions/workflows/acquisition.yml)
 [![Spotify Connect](https://github.com/SwayamGPT/Fidelis/actions/workflows/spotify.yml/badge.svg)](https://github.com/SwayamGPT/Fidelis/actions/workflows/spotify.yml)
 [![Windows audio engine](https://github.com/SwayamGPT/Fidelis/actions/workflows/windows.yml/badge.svg)](https://github.com/SwayamGPT/Fidelis/actions/workflows/windows.yml)
+[![Torrent engine](https://github.com/SwayamGPT/Fidelis/actions/workflows/torrent.yml/badge.svg)](https://github.com/SwayamGPT/Fidelis/actions/workflows/torrent.yml)
 
 **Your music. Your fidelity. Your library.**
 
-A local-first music platform for Android 14+ and Windows. Your own FLAC library plays bit-perfect through a USB DAC. Spotify is an optional remote-controlled fallback. A separate, user-started acquisition workflow (slskd) fills the library.
+A local-first music platform for Android 14+ and Windows. Your own lossless library (FLAC, WAV, AIFF) plays bit-perfect through a USB DAC. Spotify is an optional remote-controlled fallback. A user-started acquisition workflow fills the library: the built-in Soulseek client and, as an experimental option that is off by default, BitTorrent (magnets, `.torrent` files and your own Torznab indexers). Every acquired file is decoded in full and verified before it reaches the library, whatever its source.
 
 The architecture is frozen; see [`docs/architecture.md`](docs/architecture.md). Production code lives in [`app/`](app/README.md); Phase 0 spikes live apart from it, so experiments never become accidental architecture. Phases 0–8 and P0–P10 are implemented in software: the Android and Windows players, the library, the hub, the built-in Soulseek client, Spotify, phone ↔ hub sync, DSP/AutoEQ, Direct USB, the authenticity inspector, loudness and lyrics, network sources, DLNA casting and in-app updates are in `app/`.
 
@@ -22,23 +23,27 @@ The architecture is frozen; see [`docs/architecture.md`](docs/architecture.md). 
 .github/workflows/app.yml       CI: production build (tests, lint, player APK); signed player APK on v* tags
 .github/workflows/android.yml   CI: tests + lint + debug APK on every push; signed GitHub Release on v* tags
 .github/workflows/windows.yml   CI: Rust engine tests/clippy, C ABI smoke, JNA tests on Linux + Windows, spike zip
+.github/workflows/torrent.yml   CI: BitTorrent engine (Linux, native Windows MSVC, Android arm64), Kotlin provider over JNA
 .github/workflows/acquisition.yml   CI: slskd spike tests (ranking, journal, C1 against a fake slskd)
 .github/workflows/spotify.yml   CI: Spotify Connect spike tests (PKCE, Web API, D2 against a fake Spotify)
 docs/
   architecture.md           frozen architecture spec
+  canonical-pcm.md          Canonical PCM v1: the audio identity shared by FLAC, WAV and AIFF (with test vectors)
+  release-evidence/         per-release hardware evidence (template; nothing passes without evidence)
   spotify-policy-review.md  D3: what Fidelis may do with Spotify (quoted, dated)
   releasing.md              signing secrets, cutting a release, verifying downloads, in-app updates
   release-checklist.md      the release gate (CI and person checks)
   hardware-matrix.md        devices tested, with evidence; profiles in docs/hardware/
-  licenses.md               every dependency and its licence (checked by scripts/licence-audit.sh)
+  licenses.md               every dependency and its licence (scripts/licence-audit.sh, scripts/cargo-licence-audit.py)
   windows-asio.md           why Windows output is WASAPI exclusive, not ASIO
 app/                        production Gradle build (see app/README.md)
-  codec-flac/               own FLAC decoder with MD5-verified bit-exact output (+ DSF/DFF, DoP)
+  codec-flac/               own FLAC, WAV (RIFF/RF64/BW64) and AIFF/AIFC decoders, the format registry, Canonical PCM (+ DSF/DFF, DoP)
   audio-api/                output planning + verification model (shared Android/Windows)
   core-playback/            playback engine: gapless, crossfade, format changes, seek, device re-plan
   dsp/                      EQ/AutoEQ, resampler, dither, true-peak limiter (never called bit-perfect)
   library/                  library DB (SQLDelight), scanner, identity matching, verification, playlists
-  soulseek/, acquisition/   built-in Soulseek client; verified, journalled acquisition engine
+  soulseek/, acquisition/   built-in Soulseek client; verified, journalled, format-aware acquisition engine (provider API)
+  torrent/                  BitTorrent provider (experimental): engine binding (JNA/JNI), transfer groups, Torznab discovery
   netsource/                Subsonic, WebDAV/HTTP and SMB sources (original files only)
   cast/                     DLNA/UPnP casting with queue, volume and availability
   design/                   design system: tokens, 12 themes x light/dark, contrast checks (pure Kotlin)
@@ -61,6 +66,7 @@ reports/
   hardware-matrix.md        phones / DACs / PCs tested
 windows/                    Phase 0 Windows spike (see windows/README.md)
   fidelis-audio/            Rust WASAPI-exclusive engine + PCM buffer contract, C ABI 2 (fidelis_audio.dll; used by app/desktop-app)
+  fidelis-torrent/          Rust BitTorrent engine: pinned, vendored librqbit behind a C ABI; Fidelis-owned storage, path rules, network policy (SPIKE.md)
   jna-spike/                Kotlin/JVM control plane over JNA: FLAC decode, B1-B5 tests, CLI
 acquisition/                Phase 0 slskd spike (see acquisition/README.md)
   slskd-spike/              slskd REST client, two-stage ranking, import journal, C1 test CLI

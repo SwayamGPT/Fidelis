@@ -21,11 +21,37 @@ CREATE TABLE audio_files (
     identity_confidence REAL NOT NULL DEFAULT 0,
     suspicious_transcode TEXT,          -- NULL = not analysed; NONE | PADDED_BITS | ...
     source_authenticity TEXT NOT NULL DEFAULT 'UNKNOWN', -- UNKNOWN | CLAIMED_LOSSLESS | VERIFIED_FROM_TRUSTED_SOURCE
-    added_at INTEGER NOT NULL
+    added_at INTEGER NOT NULL,
+    -- v4 (formats release). content_sha256 is the file identity (file_sha256 in code).
+    codec TEXT NOT NULL DEFAULT 'FLAC',  -- FLAC | WAV | AIFF | DSD
+    pcm_sha256 TEXT,                     -- canonical PCM v1 digest (docs/canonical-pcm.md); NULL until verified
+    pcm_md5 TEXT,
+    pcm_format TEXT,                     -- derived from pcm_header, which is authoritative
+    pcm_header TEXT,                     -- hex; 64 digits (kinds 0-2) or 128 (kind 3), enforced by triggers
+    source_layout TEXT,                  -- as written in the file; reports only, never identity
+    verification_state TEXT NOT NULL DEFAULT 'PENDING', -- PENDING | VERIFIED | DAMAGED | NOT_APPLICABLE
+    last_verify_error TEXT,              -- a transient failure; the file stays PENDING
+    duplicate_of INTEGER REFERENCES audio_files(id) ON DELETE SET NULL
 );
 CREATE INDEX audio_files_variant ON audio_files(variant_id);
 CREATE INDEX audio_files_release_track ON audio_files(release_track_id);
 CREATE INDEX audio_files_md5 ON audio_files(streaminfo_md5);
+CREATE UNIQUE INDEX audio_files_file_sha ON audio_files(content_sha256);
+CREATE INDEX audio_files_pcm ON audio_files(pcm_sha256);
+-- The header length is fixed by its layout kind byte (hex offset 28): 32 bytes for kinds 0-2, 64 for kind 3.
+CREATE TRIGGER audio_files_header_insert BEFORE INSERT ON audio_files
+WHEN new.pcm_header IS NOT NULL AND (CASE
+    WHEN length(new.pcm_header) = 64 AND substr(new.pcm_header, 29, 2) IN ('00', '01', '02') THEN 0
+    WHEN length(new.pcm_header) = 128 AND substr(new.pcm_header, 29, 2) = '03' THEN 0
+    ELSE 1 END) = 1
+BEGIN SELECT RAISE(ABORT, 'pcm_header length does not match its layout kind'); END;
+CREATE TRIGGER audio_files_header_update BEFORE UPDATE OF pcm_header ON audio_files
+WHEN new.pcm_header IS NOT NULL AND (CASE
+    WHEN length(new.pcm_header) = 64 AND substr(new.pcm_header, 29, 2) IN ('00', '01', '02') THEN 0
+    WHEN length(new.pcm_header) = 128 AND substr(new.pcm_header, 29, 2) = '03' THEN 0
+    ELSE 1 END) = 1
+BEGIN SELECT RAISE(ABORT, 'pcm_header length does not match its layout kind'); END;
+
 
 fileByPath:
 SELECT * FROM audio_files WHERE path = ?;
@@ -35,12 +61,15 @@ allFilePaths:
 SELECT id, path, scan_state, file_size, modified_at FROM audio_files;
 insertFile:
 INSERT INTO audio_files(path, variant_id, release_track_id, file_size, modified_at, sample_rate, bits_per_sample,
-    channels, total_samples, streaminfo_md5, scan_state, metadata_source, identity_confidence, source_authenticity, added_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+    channels, total_samples, streaminfo_md5, scan_state, metadata_source, identity_confidence, source_authenticity, added_at,
+    codec, verification_state)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 updateFileScan:
 UPDATE audio_files SET variant_id = ?, release_track_id = ?, file_size = ?, modified_at = ?, sample_rate = ?,
     bits_per_sample = ?, channels = ?, total_samples = ?, streaminfo_md5 = ?, scan_state = ?, metadata_source = ?,
-    identity_confidence = ?, container_valid = NULL, suspicious_transcode = NULL, last_verified_at = NULL, content_sha256 = NULL
+    identity_confidence = ?, container_valid = NULL, suspicious_transcode = NULL, last_verified_at = NULL, content_sha256 = NULL,
+    codec = ?, verification_state = ?, pcm_sha256 = NULL, pcm_md5 = NULL, pcm_format = NULL, pcm_header = NULL,
+    source_layout = NULL, last_verify_error = NULL, duplicate_of = NULL
 WHERE id = ?;
 setScanState:
 UPDATE audio_files SET scan_state = ? WHERE id = ?;
@@ -53,7 +82,29 @@ UPDATE audio_files SET source_authenticity = ? WHERE id = ?;
 deleteFile:
 DELETE FROM audio_files WHERE id = ?;
 filesNeedingVerification:
-SELECT * FROM audio_files WHERE scan_state = 'OK' AND (container_valid IS NULL OR last_verified_at < ?) ORDER BY id LIMIT ?;
+SELECT * FROM audio_files WHERE scan_state = 'OK'
+  AND (verification_state = 'PENDING' OR container_valid IS NULL OR last_verified_at < ?) ORDER BY id LIMIT ?;
+
+-- Verification outcome (v4): one write per verified file.
+setIdentity:
+UPDATE audio_files SET verification_state = ?, pcm_sha256 = ?, pcm_md5 = ?, pcm_format = ?, pcm_header = ?,
+    source_layout = ?, last_verify_error = ? WHERE id = ?;
+setTransientError:
+UPDATE audio_files SET verification_state = 'PENDING', last_verify_error = ?, last_verified_at = ? WHERE id = ?;
+fileBySha:
+SELECT * FROM audio_files WHERE content_sha256 = ?;
+markDuplicate:
+UPDATE audio_files SET duplicate_of = ?, content_sha256 = NULL WHERE id = ?;
+-- Other verified files with exactly the same audio (identity), for merging into one variant.
+sameAudio:
+SELECT * FROM audio_files WHERE pcm_sha256 = ? AND pcm_format = ? AND verification_state = 'VERIFIED' AND id != ?;
+setVariant:
+UPDATE audio_files SET variant_id = ? WHERE id = ?;
+-- Same audio, different container or copy: the duplicates view.
+pcmDuplicateGroups:
+SELECT pcm_sha256, pcm_format, count(*) AS copies, group_concat(id) AS file_ids, group_concat(DISTINCT codec) AS codecs
+FROM audio_files WHERE pcm_sha256 IS NOT NULL AND verification_state = 'VERIFIED' AND scan_state = 'OK'
+GROUP BY pcm_sha256, pcm_format HAVING count(*) > 1;
 
 -- Files of one recording (all variants), best first: what the resolver chooses from.
 filesOfRecording:

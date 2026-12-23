@@ -99,6 +99,8 @@ DELETE FROM recordings WHERE id NOT IN (SELECT recording_id FROM release_tracks)
   AND id NOT IN (SELECT recording_id FROM track_identifiers WHERE manually_confirmed = 1);
 
 -- Variants ----------------------------------------------------------------------------------
+variantById:
+SELECT * FROM mastering_variants WHERE id = ?;
 variantFor:
 SELECT * FROM mastering_variants WHERE recording_id = ? AND label = ?;
 insertVariant:
@@ -146,7 +148,7 @@ DELETE FROM artists WHERE id NOT IN (SELECT artist_id FROM recordings) AND id NO
 tracksOfRelease:
 SELECT rt.id AS release_track_id, rt.disc, rt.position, rt.resolution,
        rec.id AS recording_id, rec.title, rec.duration_ms, a.name AS artist_name,
-       f.id AS file_id, f.path, f.sample_rate, f.bits_per_sample, f.channels, f.scan_state
+       f.id AS file_id, f.path, f.sample_rate, f.bits_per_sample, f.channels, f.scan_state, f.codec, f.verification_state
 FROM release_tracks rt
 JOIN recordings rec ON rec.id = rt.recording_id
 JOIN artists a ON a.id = rec.artist_id
@@ -173,7 +175,7 @@ SELECT last_insert_rowid();
 allTracks:
 SELECT f.id AS file_id, f.path, rec.id AS recording_id, rec.title, a.name AS artist_name,
        rel.id AS release_id, rel.title AS album, rt.disc, rt.position,
-       f.sample_rate, f.bits_per_sample, f.total_samples, f.suspicious_transcode AS quality_code
+       f.sample_rate, f.bits_per_sample, f.total_samples, f.suspicious_transcode AS quality_code, f.codec, f.verification_state
 FROM audio_files f
 JOIN mastering_variants v ON v.id = f.variant_id
 JOIN recordings rec ON rec.id = v.recording_id
@@ -198,7 +200,7 @@ SELECT * FROM releases WHERE id = ?;
 
 sharedTracks:
 SELECT f.path, f.file_size, f.sample_rate, f.bits_per_sample, f.total_samples, rec.title, a.name AS artist_name,
-       rel.title AS album, rel.year, rt.disc, rt.position
+       rel.title AS album, rel.year, rt.disc, rt.position, f.codec, f.verification_state
 FROM audio_files f
 JOIN mastering_variants v ON v.id = f.variant_id
 JOIN recordings rec ON rec.id = v.recording_id

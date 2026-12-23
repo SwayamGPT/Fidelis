@@ -245,7 +245,7 @@ private fun HiFiReadout(ui: PlayerUiState, onClick: () -> Unit) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("SOURCE", style = MaterialTheme.typography.labelSmall, color = Fx.c.textTertiary)
-                Text(ui.sourceLabel ?: src?.let { "FLAC ${it.sourceBits}-bit / ${khz(it.sampleRate)} kHz" } ?: "—", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text(ui.sourceLabel ?: src?.let { "${it.sourceBits}-bit / ${khz(it.sampleRate)} kHz" } ?: "—", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             }
             Column(Modifier.weight(1f)) {
                 Text("OUTPUT", style = MaterialTheme.typography.labelSmall, color = Fx.c.textTertiary)
@@ -353,10 +353,10 @@ private fun InspectDialog(item: com.fidelis.playback.QueueItem, onClose: () -> U
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
             runCatching {
                 item.open().use { src ->
-                    if (com.fidelis.codec.flac.Decoders.sniff(src) != com.fidelis.codec.flac.Decoders.Kind.FLAC) null
+                    if (com.fidelis.codec.flac.Decoders.sniff(src) !in com.fidelis.codec.flac.Decoders.PCM_KINDS) null
                     else com.fidelis.library.inspect.Inspector.inspect(src)
                 }
-            }.onSuccess { r -> if (r == null) failed = "Inspection covers FLAC files. DSD files have no checksum to verify." else report = r }
+            }.onSuccess { r -> if (r == null) failed = "Inspection covers PCM files (FLAC, WAV, AIFF). DSD is not inspected as PCM." else report = r }
              .onFailure { failed = it.message ?: "inspection failed" }
         }
     }

@@ -112,7 +112,7 @@ private fun Browse(sources: SourceManager, s: SourceConfig, path: List<RemoteEnt
     }
 }
 
-private fun audio(name: String, kind: String) = kind == "subsonic" || name.substringAfterLast('.').lowercase() in setOf("flac", "dsf", "dff")
+private fun audio(name: String, kind: String) = kind == "subsonic" || name.substringAfterLast('.').lowercase() in com.fidelis.codec.flac.AudioFormats.playableExtensions
 
 @Composable
 private fun AddSource(sources: SourceManager, done: () -> Unit) {

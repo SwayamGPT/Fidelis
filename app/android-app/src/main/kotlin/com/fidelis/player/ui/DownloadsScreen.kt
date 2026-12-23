@@ -40,6 +40,7 @@ fun DownloadsScreen(acq: AcquireUi, advanced: Boolean = false) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
         item { ScreenTitle("Downloads", if (acq.activeDownloads > 0) "${acq.activeDownloads} in progress" else null) }
         item { AccountCard(acq, advanced) }
+        item { TorrentSection() }
         if (list.isEmpty()) item {
             Text("Nothing downloaded yet. Find an album in Search; it lands in Music/Fidelis after a full decode and MD5 check.",
                 style = MaterialTheme.typography.bodyMedium, color = Fx.c.textSecondary, modifier = Modifier.padding(24.dp))
@@ -84,7 +85,7 @@ private fun label(d: DownloadDto): Pair<String, Color> = when (d.state) {
         d.error != null -> "Waiting: ${d.error}" to Fx.c.textSecondary
         else -> "Asking the sender" to Fx.c.textSecondary
     }
-    States.VERIFYING -> "Checking: full decode, frame CRCs, MD5" to Fx.c.onSurface
+    States.VERIFYING -> (if (d.format == null || d.format == "FLAC") "Checking: full decode, frame CRCs, MD5" else "Checking: full decode and structural checks") to Fx.c.onSurface
     States.METADATA_MATCHING -> ("Tagging" + (d.quality?.let { " · $it" } ?: "")) to Fx.c.onSurface
     States.IMPORTING -> "Adding to your library" to Fx.c.onSurface
     States.AVAILABLE -> ("In your library ✓" + (d.quality?.let { " · $it" } ?: "")) to
@@ -104,7 +105,7 @@ private fun DownloadRow(d: DownloadDto) {
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(d.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(listOfNotNull(d.artist, d.album).joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = Fx.c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(listOfNotNull(d.artist, d.album, if (d.provider == "torrent") "BitTorrent" else "Soulseek", d.format).joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = Fx.c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(text, style = MaterialTheme.typography.bodySmall, color = color, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
             if (active) TextButton(onClick = { AcquireController.cancel(d.id) }) { Text("Cancel", color = Fx.c.textSecondary) }

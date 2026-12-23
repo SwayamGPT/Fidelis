@@ -118,10 +118,11 @@ jobs:
             echo "| Windows release build | $(mark "$win") |"
             echo "| Audio suite: no RT allocation, sanitizers, drift/underruns, negotiation, claims vs evidence, measurements | $(mark "$audio") |"
             echo "| Hardware results documented | $profiles profile(s) in docs/hardware; check docs/hardware-matrix.md is current |"
-            if ./scripts/licence-audit.sh > /dev/null; then echo "| Licence audit | ✅ |"; else echo "| Licence audit | ❌ |"; fi
+            if ./scripts/licence-audit.sh > /dev/null && python3 scripts/cargo-licence-audit.py --check > /dev/null; then echo "| Licence audit (Gradle and Cargo) | ✅ |"; else echo "| Licence audit (Gradle and Cargo) | ❌ |"; fi
           } >> "$GITHUB_STEP_SUMMARY"
           if [ "$audio" != "success" ] && [ "$audio" != "" ]; then echo "::warning::Audio tests did not pass on this commit ($audio)."; fi
           ./scripts/licence-audit.sh
+          python3 scripts/cargo-licence-audit.py --check
 
       - name: Tag main
         env:

@@ -504,7 +504,7 @@ class PlaybackEngine(
             val dec = Decoders.open(item.open())
             val p = try { planFor(dec, negotiator) } catch (t: Throwable) { dec.close(); throw t }
             sourceLabels[item.id] = if (dec is com.fidelis.codec.dsd.DsdDecoder) "${dec.dsdName} · ${"%.4f".format(java.util.Locale.ROOT, dec.dsdRate / 1e6)} MHz"
-                else "FLAC ${dec.info.bitsPerSample}-bit / ${"%.1f".format(java.util.Locale.ROOT, dec.info.sampleRate / 1000.0).removeSuffix(".0")} kHz"
+                else "${dec.capabilities.codec} ${dec.info.bitsPerSample}-bit${if (dec.info.bitsPerSample <= 8) " (in 16)" else ""} / ${"%.1f".format(java.util.Locale.ROOT, dec.info.sampleRate / 1000.0).removeSuffix(".0")} kHz"
             if (p.trackFormat != sinkFormat) {
                 sink.open(p.trackFormat)
                 transportOpens++

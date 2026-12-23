@@ -54,3 +54,103 @@ setWork:
 UPDATE downloads SET work = ?, updated_at = ? WHERE id = ?;
 activeDownloads:
 SELECT * FROM downloads WHERE state NOT IN ('Available', 'NotFound', 'Rejected', 'Failed') ORDER BY created_at;
+
+-- v4: each provider's own durable record of its attempts (the source of truth for transfers).
+CREATE TABLE provider_tasks (
+    task_id TEXT NOT NULL,
+    attempt_no INTEGER NOT NULL,
+    provider TEXT NOT NULL,
+    provider_task_id TEXT NOT NULL,
+    state TEXT NOT NULL,                -- STARTING | RUNNING | FINISHED
+    terminal TEXT,                      -- JSON TerminalRecord once FINISHED
+    expected_size INTEGER NOT NULL,
+    local_path TEXT,                    -- where the provider keeps its copy (provider-owned)
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (task_id, attempt_no)
+);
+
+insertProviderTask:
+INSERT OR IGNORE INTO provider_tasks(task_id, attempt_no, provider, provider_task_id, state, terminal, expected_size, local_path, updated_at)
+VALUES (?, ?, ?, ?, 'STARTING', NULL, ?, ?, ?);
+providerTask:
+SELECT * FROM provider_tasks WHERE task_id = ? AND attempt_no = ?;
+latestProviderTask:
+SELECT * FROM provider_tasks WHERE task_id = ? ORDER BY attempt_no DESC LIMIT 1;
+setProviderTaskState:
+UPDATE provider_tasks SET state = ?, terminal = ?, updated_at = ? WHERE task_id = ? AND attempt_no = ?;
+setProviderLocalPath:
+UPDATE provider_tasks SET local_path = ?, updated_at = ? WHERE task_id = ? AND attempt_no = ?;
+touchProviderTask:
+UPDATE provider_tasks SET updated_at = ? WHERE task_id = ? AND attempt_no = ?;
+deleteProviderTasks:
+DELETE FROM provider_tasks WHERE task_id = ?;
+
+-- v4: the import journal shared by every provider. Two distinct hashes: transfer_sha256 (bytes as
+-- copied from the provider) and file_sha256 (the final file, after tagging).
+CREATE TABLE import_steps (
+    task_id TEXT PRIMARY KEY REFERENCES downloads(id) ON DELETE CASCADE,
+    attempt_no INTEGER NOT NULL,
+    state TEXT NOT NULL,                -- PREPARED | COPIED | VERIFIED | TAGGED | PROMOTED | DB_COMMITTED
+    staging_path TEXT,
+    final_key TEXT,
+    transfer_sha256 TEXT,
+    pcm_sha256 TEXT,
+    tags_digest TEXT,
+    file_sha256 TEXT,
+    linked INTEGER NOT NULL DEFAULT 0,  -- 1 = an identical file was already in the library
+    updated_at INTEGER NOT NULL
+);
+
+-- The CAS that makes a Completed event start exactly one import.
+startImport:
+INSERT OR IGNORE INTO import_steps(task_id, attempt_no, state, updated_at) VALUES (?, ?, 'PREPARED', ?);
+importStep:
+SELECT * FROM import_steps WHERE task_id = ?;
+setImportStep:
+UPDATE import_steps SET state = ?, staging_path = coalesce(?, staging_path), final_key = coalesce(?, final_key),
+    transfer_sha256 = coalesce(?, transfer_sha256), pcm_sha256 = coalesce(?, pcm_sha256), tags_digest = coalesce(?, tags_digest),
+    file_sha256 = coalesce(?, file_sha256), linked = ?, updated_at = ?
+WHERE task_id = ?;
+resetImportStep:
+UPDATE import_steps SET state = ?, staging_path = NULL, transfer_sha256 = NULL, pcm_sha256 = NULL, tags_digest = NULL,
+    file_sha256 = NULL, updated_at = ? WHERE task_id = ?;
+deleteImportStep:
+DELETE FROM import_steps WHERE task_id = ?;
+openImports:
+SELECT * FROM import_steps WHERE state != 'DB_COMMITTED';
+
+-- Torrent transfer groups (one per torrent): Fidelis' journal of what it asked the engine to hold.
+-- PREPARING → ENGINE_CREATED → ACTIVE; the engine itself keeps no state across restarts, so a group
+-- at ENGINE_CREATED or later is re-added (resume, every piece rechecked) from `torrent` on start.
+CREATE TABLE transfer_groups (
+    group_id TEXT PRIMARY KEY,          -- created by Fidelis first; also the payload directory key (g-<group_id>)
+    state TEXT NOT NULL,                -- PREPARING | ENGINE_CREATED | ACTIVE
+    info_hash TEXT,
+    torrent BLOB,                       -- the .torrent (or bencoded info) needed to re-add it
+    magnet TEXT,
+    title TEXT,
+    selection TEXT NOT NULL,            -- JSON array of selected file indexes
+    seeding INTEGER NOT NULL DEFAULT 0, -- the per-torrent switch (default from settings)
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+
+insertGroup:
+INSERT OR IGNORE INTO transfer_groups(group_id, state, info_hash, torrent, magnet, title, selection, seeding, created_at, updated_at)
+VALUES (?, 'PREPARING', NULL, ?, ?, ?, ?, ?, ?, ?);
+groupById:
+SELECT * FROM transfer_groups WHERE group_id = ?;
+allGroups:
+SELECT * FROM transfer_groups ORDER BY created_at;
+setGroupState:
+UPDATE transfer_groups SET state = ?, updated_at = ? WHERE group_id = ?;
+setGroupTorrent:
+UPDATE transfer_groups SET torrent = ?, info_hash = ?, title = ?, updated_at = ? WHERE group_id = ?;
+setGroupSelection:
+UPDATE transfer_groups SET selection = ?, updated_at = ? WHERE group_id = ?;
+setGroupSeeding:
+UPDATE transfer_groups SET seeding = ?, updated_at = ? WHERE group_id = ?;
+deleteGroup:
+DELETE FROM transfer_groups WHERE group_id = ?;
+providerTasksOfGroup:
+SELECT * FROM provider_tasks WHERE provider = 'torrent' AND provider_task_id LIKE ? || '|%';

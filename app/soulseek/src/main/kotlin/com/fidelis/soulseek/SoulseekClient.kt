@@ -585,7 +585,14 @@ class SoulseekClient(val config: SoulseekConfig) : Closeable {
         if (sharingEnabled) sendServer(Server.sharedFoldersFiles(shares.folderCount, shares.fileCount)) else sendServer(Server.sharedFoldersFiles(0, 0))
 
     val uploads: List<Upload> get() = activeUploads.toList() + synchronized(uploadQueue) { uploadQueue.toList() }
-    private fun slotFree() = sharingEnabled && activeUploads.size < config.uploadSlots
+    @Volatile private var uploadSlots = config.uploadSlots
+    /** Upload speed limit for all uploads together, bytes per second (0 = unlimited). */
+    @Volatile var uploadLimitBps: Long = 0; private set
+
+    /** Per-service controls: upload slots and the total upload speed limit. */
+    fun setUploadLimits(slots: Int, limitBps: Long) { uploadSlots = slots.coerceIn(0, 20); uploadLimitBps = limitBps.coerceAtLeast(0) }
+
+    private fun slotFree() = sharingEnabled && activeUploads.size < uploadSlots
 
     private fun onSearchRequest(user: String, token: Long, query: String) {
         if (!sharingEnabled || user == config.username || !allowSearch()) return
@@ -615,7 +622,7 @@ class SoulseekClient(val config: SoulseekConfig) : Closeable {
     private fun pumpUploads() {
         while (sharingEnabled && !stopped) {
             val u = synchronized(uploadQueue) {
-                if (activeUploads.size >= config.uploadSlots) return
+                if (activeUploads.size >= uploadSlots) return
                 // One active upload per user at a time, like other clients.
                 val next = uploadQueue.firstOrNull { q -> activeUploads.none { it.user == q.user } } ?: return
                 uploadQueue.remove(next); activeUploads += next; next
@@ -651,6 +658,14 @@ class SoulseekClient(val config: SoulseekConfig) : Closeable {
                         val n = input.read(buf, 0, minOf(buf.size.toLong(), e.info.size - sent).toInt())
                         if (n < 0) throw IOException("file shorter than shared size")
                         out.write(buf, 0, n); sent += n; u.bytes = sent
+                        // The limit is shared by every running upload.
+                        val limit = uploadLimitBps
+                        if (limit > 0) {
+                            val perUpload = (limit / activeUploads.size.coerceAtLeast(1)).coerceAtLeast(1)
+                            val due = started + (sent - offset) * 1000 / perUpload
+                            val wait = due - System.currentTimeMillis()
+                            if (wait > 0) Thread.sleep(minOf(wait, 2_000))
+                        }
                     }
                     out.flush()
                     val secs = ((System.currentTimeMillis() - started) / 1000.0).coerceAtLeast(0.1)

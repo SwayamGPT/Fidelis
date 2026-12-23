@@ -1,7 +1,6 @@
 package com.fidelis.acquisition
 
 import com.fidelis.codec.flac.ChannelSource
-import com.fidelis.codec.flac.FlacDecoder
 import com.fidelis.library.FileEntry
 import com.fidelis.library.LibraryEntry
 import java.io.File
@@ -19,6 +18,8 @@ data class Placement(val artist: String, val album: String, val fileName: String
 interface ImportSink {
     fun promote(staged: File, placement: Placement, importId: String): String
     fun entry(key: String): LibraryEntry?
+    /** The key of a file already at [placement] (crash recovery after the move), or null when unknown. */
+    fun existing(placement: Placement): String? = null
 }
 
 /** Desktop and hub: a folder tree under the music directory, with an atomic rename. */
@@ -30,7 +31,7 @@ class FileImportSink(private val musicDir: File) : ImportSink {
         if (target.exists()) {
             // Same audio already there (a previous import or the user's own copy): keep that one.
             if (sameAudio(target, staged)) { staged.delete(); return target.toPath().toRealPath().toString() }
-            target = File(target.parentFile, target.nameWithoutExtension + " [" + importId.take(8) + "].flac")
+            target = File(target.parentFile, target.nameWithoutExtension + " [" + importId.take(8) + "]." + target.extension)
         }
         target.parentFile.mkdirs()
         Files.move(staged.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE)
@@ -39,7 +40,12 @@ class FileImportSink(private val musicDir: File) : ImportSink {
 
     override fun entry(key: String): LibraryEntry? = File(key).takeIf { it.isFile }?.let { FileEntry(it, key) }
 
+    override fun existing(placement: Placement): String? = target(placement).takeIf { it.isFile }?.toPath()?.toRealPath()?.toString()
+
+    /** Same audio = equal canonical identity (pcm_sha256 and pcm_format), both verified. */
     private fun sameAudio(a: File, b: File): Boolean = runCatching {
-        FlacDecoder(ChannelSource.open(a)).use { x -> FlacDecoder(ChannelSource.open(b)).use { y -> x.info.md5Known && x.info == y.info } }
+        fun id(f: File) = ChannelSource.open(f).use { s -> com.fidelis.codec.flac.Decoders.open(s).use { com.fidelis.codec.pcm.PcmVerify.verify(it).pcmIdentity } }
+        val x = id(a); val y = id(b)
+        x != null && y != null && x.sha256Hex == y.sha256Hex && x.format.text() == y.format.text()
     }.getOrDefault(false)
 }

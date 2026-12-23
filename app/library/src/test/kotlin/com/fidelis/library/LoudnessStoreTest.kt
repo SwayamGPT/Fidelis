@@ -41,11 +41,9 @@ class LoudnessStoreTest {
 
     @Test fun aVersion2LibraryMigratesToTheLoudnessTable() {
         val file = Files.createTempFile("v2", ".db").toFile()
-        JdbcSqliteDriver("jdbc:sqlite:${file.path}").use { d ->
-            com.fidelis.library.db.LibraryDatabase.Schema.create(d)
-            d.execute(null, "DROP TABLE loudness", 0)
-            d.execute(null, "PRAGMA user_version = 2", 0)
-        }
+        // The released v1 schema, upgraded through every migration (v2 adds the loudness table).
+        java.io.File("src/main/sqldelight/databases/1.db").copyTo(file, overwrite = true)
+        JdbcSqliteDriver("jdbc:sqlite:${file.path}").use { d -> d.execute(null, "PRAGMA user_version = 1", 0) }
         val lib = Library.open(JdbcSqliteDriver("jdbc:sqlite:${file.path}"))
         assertEquals(0, lib.scanLoudness(10) { error("no files") }, "the loudness table exists after opening")
         lib.driver.close()

@@ -97,17 +97,19 @@ class Library(val driver: SqlDriver, private val clock: () -> Long = System::cur
             val read = runCatching { e.open().use { src -> com.fidelis.codec.flac.Decoders.open(src).use { d ->
                 // DSD is catalogued at its own rate (bits = 1), not at the PCM rate it may be converted to.
                 val info = if (d is com.fidelis.codec.dsd.DsdDecoder) d.info.copy(sampleRate = d.dsdRate, bitsPerSample = 1, totalSamples = d.dsd.totalBits) else d.info
-                info to d.comments } } }
+                Triple(info, d.comments, if (d is com.fidelis.codec.dsd.DsdDecoder) "DSD" else d.capabilities.codec) } } }
             read.onFailure { t ->
                 unreadable++
                 errors += "${e.displayName}: ${t.message}"
                 db.transaction {
                     if (existing != null) files.setScanState(ScanState.UNREADABLE.name, existing.id)
                     else files.insertFile(e.path, null, null, e.size, e.modifiedAt, 0, 0, 0, 0, null, ScanState.UNREADABLE.name,
-                        "FILENAME", 0.0, SourceAuthenticity.UNKNOWN.name, clock())
+                        "FILENAME", 0.0, SourceAuthenticity.UNKNOWN.name, clock(), "UNKNOWN", "PENDING")
                 }
             }
-            read.onSuccess { (info, comments) ->
+            read.onSuccess { (info, comments, codec) ->
+                val vstate = if (codec == "DSD") "NOT_APPLICABLE" else "PENDING"
+
                 val tags = TrackTags.from(comments, e.displayName.substringBeforeLast('.'))
                 db.transaction {
                     val placed = place(tags, info.durationMs)
@@ -116,12 +118,12 @@ class Library(val driver: SqlDriver, private val clock: () -> Long = System::cur
                     if (existing == null) {
                         files.insertFile(e.path, placed.variantId, placed.releaseTrackId, e.size, e.modifiedAt, info.sampleRate.toLong(),
                             info.bitsPerSample.toLong(), info.channels.toLong(), info.totalSamples, md5, ScanState.OK.name, source,
-                            placed.match.confidence, SourceAuthenticity.UNKNOWN.name, clock())
+                            placed.match.confidence, SourceAuthenticity.UNKNOWN.name, clock(), codec, vstate)
                         added++
                     } else {
                         files.updateFileScan(placed.variantId, placed.releaseTrackId, e.size, e.modifiedAt, info.sampleRate.toLong(),
                             info.bitsPerSample.toLong(), info.channels.toLong(), info.totalSamples, md5, ScanState.OK.name, source,
-                            placed.match.confidence, existing.id)
+                            placed.match.confidence, codec, vstate, existing.id)
                         updated++
                     }
                 }
@@ -220,40 +222,92 @@ class Library(val driver: SqlDriver, private val clock: () -> Long = System::cur
     // ---- verification --------------------------------------------------------------------------
 
     /**
-     * Full decode of one file: frame CRCs + STREAMINFO MD5 (container validity), a check for
-     * 24-bit files that only carry 16-bit audio, and a whole-file SHA-256 (for sync transfers).
+     * Full decode of one file, once: container checks, frame CRCs and MD5 (FLAC), the canonical
+     * PCM identity (FLAC/WAV/AIFF), the source assessment and a whole-file SHA-256.
+     * An I/O failure is operational: the file stays PENDING and is retried; it is never marked
+     * damaged. Verified files with identical audio join one mastering variant (same recording only).
      */
     fun verify(fileId: Long, open: (Audio_files) -> ByteSource): VerificationResult {
         val f = files.fileById(fileId).executeAsOne()
-        val result = try {
+        val outcome: Pair<VerificationResult, com.fidelis.codec.pcm.VerificationResult?> = try {
             open(f).use { src ->
                 val sha = MessageDigest.getInstance("SHA-256")
                 val buf = ByteArray(1 shl 16)
                 var pos = 0L
                 while (true) { val n = src.read(pos, buf, 0, buf.size); if (n <= 0) break; sha.update(buf, 0, n); pos += n }
-                if (com.fidelis.codec.flac.Decoders.sniff(src) != com.fidelis.codec.flac.Decoders.Kind.FLAC) {
+                val fileSha = sha.digest().joinToString("") { "%02x".format(it) }
+                val kind = com.fidelis.codec.flac.Decoders.sniff(src)
+                if (kind == com.fidelis.codec.flac.Decoders.Kind.DSF || kind == com.fidelis.codec.flac.Decoders.Kind.DFF) {
                     // DSD has no checksum: the container is valid when every channel's data can be read to the end.
                     val dsd = com.fidelis.codec.dsd.DsdSource(src)
                     val per = Array(dsd.channels) { ByteArray(1 shl 16) }
                     var p = 0L
                     while (true) { val n = dsd.read(p, per[0].size, per); if (n <= 0) break; p += n }
                     val complete = p * 8 >= dsd.totalBits
-                    return@use VerificationResult(fileId, complete, Md5Status.NOT_PRESENT, "NONE", sha.digest().joinToString("") { "%02x".format(it) },
-                        if (complete) null else "DSD data ends early")
+                    return@use VerificationResult(fileId, complete, Md5Status.NOT_PRESENT, "NONE", fileSha, if (complete) null else "DSD data ends early") to null
                 }
-                // Full decode with the authenticity inspection; its compact code is stored with the file.
-                val r = com.fidelis.library.inspect.Inspector.inspect(src)
-                val md5 = r.md5 ?: Md5Status.INCOMPLETE
-                VerificationResult(fileId, !r.integrity.problem, md5, r.code, sha.digest().joinToString("") { "%02x".format(it) },
-                    if (r.integrity.problem) r.integrity.evidence.joinToString("; ") else null)
+                com.fidelis.codec.flac.Decoders.open(src).use { d ->
+                    val session = com.fidelis.library.inspect.Inspector.Session(d.info, d is com.fidelis.codec.pcm.PcmTrack)
+                    val r = com.fidelis.codec.pcm.PcmVerify.verify(d, withMd5 = true, observer = session::add)
+                    if (r.operationalError != null) return@use VerificationResult(fileId, false, Md5Status.INCOMPLETE, "NONE", null, r.operationalError) to r
+                    val report = if (r.decodeCompleteness == com.fidelis.codec.pcm.DecodeStatus.COMPLETE || r.decodeCompleteness == com.fidelis.codec.pcm.DecodeStatus.TRUNCATED)
+                        session.finish(d.md5Status, r.problems) else null
+                    VerificationResult(fileId, r.verified, if (d is FlacDecoder) d.md5Status else Md5Status.NOT_PRESENT,
+                        report?.code ?: "NONE", fileSha, if (r.verified) null else r.problems.joinToString("; ").ifEmpty { "incomplete decode" }) to r
+                }
             }
         } catch (e: FlacFormatException) {
-            VerificationResult(fileId, false, Md5Status.INCOMPLETE, "NONE", null, e.message)
+            VerificationResult(fileId, false, Md5Status.INCOMPLETE, "NONE", null, e.message) to null
+        } catch (e: java.io.IOException) {
+            VerificationResult(fileId, false, Md5Status.INCOMPLETE, "NONE", null, e.message) to
+                com.fidelis.codec.pcm.VerificationResult(com.fidelis.codec.pcm.RecognitionStatus.RECOGNISED, com.fidelis.codec.pcm.PlaybackStatus.PARTIAL,
+                    com.fidelis.codec.pcm.IntegrityStatus.NOT_CHECKED, com.fidelis.codec.pcm.DecodeStatus.PENDING, com.fidelis.codec.pcm.ChecksumStatus.ABSENT,
+                    null, operationalError = e.message ?: "read error")
         }
-        files.setVerification(if (result.containerValid) 1 else 0, result.suspiciousTranscode, clock(), result.sha256,
-            if (result.containerValid) 1 else 0, fileId)
+        val (result, pcm) = outcome
+        db.transaction {
+            if (pcm?.operationalError != null) {
+                files.setTransientError(pcm.operationalError, clock(), fileId)
+                return@transaction
+            }
+            // A file hash already owned by another row: this row is a duplicate copy of that file.
+            val owner = result.sha256?.let { files.fileBySha(it).executeAsOneOrNull() }?.takeIf { it.id != fileId }
+            files.setVerification(if (result.containerValid) 1 else 0, result.suspiciousTranscode, clock(),
+                if (owner == null) result.sha256 else null, if (result.containerValid) 1 else 0, fileId)
+            if (owner != null) files.markDuplicate(owner.id, fileId)
+            val id = pcm?.pcmIdentity
+            val state = when {
+                f.codec == "DSD" || (pcm == null && result.containerValid) -> "NOT_APPLICABLE"
+                pcm == null -> "DAMAGED"
+                else -> pcm.state.name
+            }
+            files.setIdentity(state, id?.sha256Hex, id?.md5?.joinToString("") { "%02x".format(it) }, id?.format?.text(), id?.headerHex,
+                null, null, fileId)
+            if (id != null) mergeIdentical(fileId, id)
+        }
         return result
     }
+
+    /**
+     * Files with exactly the same audio (pcm_sha256 and pcm_format equal, both VERIFIED) join one
+     * mastering variant, within the same recording. Description layouts (kind 3) never merge.
+     */
+    private fun mergeIdentical(fileId: Long, id: com.fidelis.codec.pcm.PcmIdentity) {
+        if (id.format.layout.kind == com.fidelis.codec.pcm.LayoutKind.DESCRIPTIONS) return
+        val me = files.fileById(fileId).executeAsOne()
+        val myVariant = me.variant_id ?: return
+        val myRecording = cat.variantById(myVariant).executeAsOneOrNull()?.recording_id ?: return
+        for (other in files.sameAudio(id.sha256Hex, id.format.text(), fileId).executeAsList()) {
+            val ov = other.variant_id ?: continue
+            if (ov == myVariant) continue
+            if (cat.variantById(ov).executeAsOneOrNull()?.recording_id != myRecording) continue
+            files.setVariant(ov, fileId)
+            return
+        }
+    }
+
+    /** Groups of verified files with identical audio (same audio, different container or copy). */
+    fun sameAudioGroups() = files.pcmDuplicateGroups().executeAsList()
 
     // ---- loudness (EBU R128) ----------------------------------------------------------------------
 
@@ -263,8 +317,8 @@ class Library(val driver: SqlDriver, private val clock: () -> Long = System::cur
         for (f in todo) {
             val r = runCatching {
                 open(f).use { src ->
-                    if (com.fidelis.codec.flac.Decoders.sniff(src) != com.fidelis.codec.flac.Decoders.Kind.FLAC) return@use null
-                    FlacDecoder(src).use { d ->
+                    if (com.fidelis.codec.flac.Decoders.sniff(src) !in com.fidelis.codec.flac.Decoders.PCM_KINDS) return@use null
+                    com.fidelis.codec.flac.Decoders.open(src).use { d ->
                         val sc = com.fidelis.dsp.LoudnessScanner(d.info.sampleRate, d.info.channels, d.info.bitsPerSample)
                         while (true) { val fr = d.decodeFrame() ?: break; sc.add(fr.samples, fr.blockSize) }
                         sc.result()

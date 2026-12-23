@@ -67,6 +67,8 @@ fun SettingsPage(app: DesktopApp) {
             Group("Appearance") { AppearanceSettings() }
             app.player?.let { p -> Group("Equaliser") { val u by p.ui.collectAsState(); EqualizerSettings(u.dsp) { p.setDsp(it) } } }
             Group("Playback and output") { PlaybackSettings(app) }
+            Group("Downloads") { DownloadSettingsUi(app) }
+            Group("BitTorrent (experimental)") { TorrentSettingsUi(app) }
             Group("Updates") { UpdateSettings(app) }
             Group("Advanced") { AdvancedSettings(app) }
         }
@@ -74,7 +76,7 @@ fun SettingsPage(app: DesktopApp) {
 }
 
 @Composable
-private fun Group(title: String, content: @Composable ColumnScope.() -> Unit) {
+internal fun Group(title: String, content: @Composable ColumnScope.() -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(title.uppercase(), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(start = 4.dp))
         Column(Modifier.fillMaxWidth().fxCard(Fx.shape(14)).padding(Fx.t.spacing.card.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
@@ -82,7 +84,7 @@ private fun Group(title: String, content: @Composable ColumnScope.() -> Unit) {
 }
 
 @Composable
-private fun SettingRow(title: String, detail: String? = null, control: @Composable () -> Unit) {
+internal fun SettingRow(title: String, detail: String? = null, control: @Composable () -> Unit) {
     Row(Modifier.fillMaxWidth().heightIn(min = Fx.t.spacing.row.dp - 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f).padding(end = 16.dp)) {
             Text(title, style = MaterialTheme.typography.bodyLarge)
@@ -93,7 +95,7 @@ private fun SettingRow(title: String, detail: String? = null, control: @Composab
 }
 
 @Composable
-private fun <T> Choice(current: T, options: List<T>, name: (T) -> String, set: (T) -> Unit) {
+internal fun <T> Choice(current: T, options: List<T>, name: (T) -> String, set: (T) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
         OutlinedButton(onClick = { open = true }, shape = Fx.shape(8)) { Text(name(current), maxLines = 1) }

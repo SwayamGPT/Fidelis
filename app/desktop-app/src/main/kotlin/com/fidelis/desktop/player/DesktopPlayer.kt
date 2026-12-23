@@ -187,7 +187,7 @@ class DesktopPlayer(
     fun inspectCurrent(): com.fidelis.library.inspect.InspectionReport? {
         val t = _ui.value.current ?: return null
         return t.toQueueItem().open().use { src ->
-            if (com.fidelis.codec.flac.Decoders.sniff(src) != com.fidelis.codec.flac.Decoders.Kind.FLAC) null
+            if (com.fidelis.codec.flac.Decoders.sniff(src) !in setOf(com.fidelis.codec.flac.Decoders.Kind.FLAC, com.fidelis.codec.flac.Decoders.Kind.WAV, com.fidelis.codec.flac.Decoders.Kind.AIFF)) null
             else com.fidelis.library.inspect.Inspector.inspect(src)
         }
     }

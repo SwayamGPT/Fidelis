@@ -51,7 +51,7 @@ data class AlbumHit(
     }
 
     companion object {
-        val AUDIO = setOf("flac", "wav", "aiff", "aif", "ape", "wv", "alac", "m4a", "mp3", "ogg", "opus", "aac", "wma")
+        val AUDIO = setOf("flac", "wav", "wave", "aiff", "aif", "aifc", "ape", "wv", "alac", "m4a", "mp3", "ogg", "opus", "aac", "wma")
         val IMAGES = setOf("jpg", "jpeg", "png")
         /** cover/folder/front first (in the album folder before subfolders), else the largest image. */
         fun bestCover(files: List<FileInfo>): FileInfo? {
@@ -68,7 +68,8 @@ data class AlbumHit(
             if (tracks.isEmpty()) return@mapNotNull null
             val g = PathGuess.parse(tracks.first().path)
             val cover = bestCover(files)
-            val lossless = tracks.all { it.extension == "flac" }
+            // Lossless means every track is in a lossless codec (mixed FLAC/WAV/AIFF albums count).
+            val lossless = tracks.all { com.fidelis.codec.flac.AudioFormats.isLossless(it.extension) == true }
             val speedPts = min(30.0, r.uploadSpeed / 100_000.0)   // 3 MB/s and up: full marks
             val score = ((if (r.slotFree) 30 else 0) + speedPts - min(20.0, r.queueLength.toDouble()) +
                 (if (lossless) 20 else 0) + (if ((tracks.mapNotNull { it.bitDepth }.maxOrNull() ?: 0) >= 24) 5 else 0) + min(15, tracks.size * 2))
@@ -114,17 +115,20 @@ class Acquirer(
     cfg: EngineConfig = EngineConfig(musicDir = workDir),
     /** Fallback covers when a sharer's folder has none (Cover Art Archive). Null in tests. */
     coverArt: CoverArt? = CoverArt(),
+    /** Further providers (BitTorrent), when the user turned them on. */
+    extraProviders: List<com.fidelis.acquisition.provider.AcquisitionProvider> = emptyList(),
 ) : Closeable {
     private val coversDir = File(workDir, "covers").apply { mkdirs() }
     val network = NativeNetwork(client, File(workDir, "downloads").apply { mkdirs() })
-    val engine = AcquisitionEngine(library, network, identity, cfg, sink, coverArt = coverArt)
+    val engine = AcquisitionEngine(library, network, identity, cfg, sink, coverArt = coverArt, extraProviders = extraProviders)
     private val bg = Executors.newCachedThreadPool { Thread(it, "acquirer").apply { isDaemon = true } }
     private val listeners = CopyOnWriteArrayList<(DownloadDto) -> Unit>()
 
     fun onDownload(l: (DownloadDto) -> Unit) { listeners += l }
 
-    fun start() {
-        client.start()
+    /** [soulseek] false: only other providers run (BitTorrent without a Soulseek account). */
+    fun start(soulseek: Boolean = true) {
+        if (soulseek) client.start()
         engine.start { d -> listeners.forEach { runCatching { it(d) } } }
     }
 
@@ -164,7 +168,8 @@ class Acquirer(
                 .takeIf { it.size > files.size }?.let { files = it.sortedBy { f -> f.path.lowercase() } }
             cover = cover ?: AlbumHit.bestCover(inFolder)
         }
-        val flacs = files.filter { it.extension == "flac" }
+        // Per track: every file the format policy accepts (a mixed-format album is allowed).
+        val flacs = files.filter { f -> engine.formatPolicy().refusal(FormatClaim.of(f.extension, f.bitDepth, f.sampleRate)) == null }
         val coverDownload = cover?.takeIf { it.size <= 16L shl 20 }?.let { img ->
             val dest = File(coversDir, network.localFile(hit.user, img.path).name)
             if (dest.isFile && dest.length() == img.size) null to dest else client.download(hit.user, img.path, img.size, dest) to dest
@@ -187,21 +192,38 @@ class Acquirer(
         ids.forEach { engine.setCover(it, got) }
     }
 
-    /** Rebuilds what this device shares from its library. [open] reads a library file by its path/URI. */
-    fun refreshShares(open: (String) -> InputStream) = bg.execute { client.setShares(sharesOf(library, open)) }
+    @Volatile var shareSettings: ShareSettings = ShareSettings(); private set
+    @Volatile private var metered = false
 
-    fun setSharing(on: Boolean) = client.setSharing(on)
+    /** Rebuilds what this device shares from its library. [open] reads a library file by its path/URI. */
+    fun refreshShares(open: (String) -> InputStream) = bg.execute { client.setShares(sharesOf(library, open, shareSettings)) }
+
+    fun setSharing(on: Boolean) { shareSettings = shareSettings.copy(enabled = on); applySharing() }
+
+    /** The per-service controls; rebuild the shares with [refreshShares] after a folder or format change. */
+    fun setShareSettings(s: ShareSettings) { shareSettings = s; client.setUploadLimits(s.uploadSlots, s.uploadLimitBps); applySharing() }
+
+    /** The network became metered (mobile data) or not: uploads follow "uploads on mobile data". */
+    fun setMetered(m: Boolean) { metered = m; applySharing() }
+
+    private fun applySharing() = client.setSharing(shareSettings.enabled && (!metered || shareSettings.uploadsOnMobileData))
 
     companion object {
-        /** Virtual paths: `@@fidelis\Artist\Album (Year)\NN Title.flac`. Local paths never leave the device. */
-        fun sharesOf(library: Library, open: (String) -> InputStream): ShareIndex {
+        /**
+         * Virtual paths: `@@fidelis\Artist\Album (Year)\NN Title.<ext>`, the extension of the file's own
+         * codec. Local paths never leave the device. Only what [settings] allows is shared: by default
+         * verified files of every shareable codec.
+         */
+        fun sharesOf(library: Library, open: (String) -> InputStream, settings: ShareSettings = ShareSettings()): ShareIndex {
             fun clean(s: String) = s.replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "_").trim().ifBlank { "_" }
             val seen = HashSet<String>()
             val entries = library.db.catalogQueries.sharedTracks().executeAsList().mapNotNull { t ->
+                if (!settings.allows(t.path, t.codec, t.verification_state)) return@mapNotNull null
+                val ext = com.fidelis.codec.flac.AudioFormats.byCodec(t.codec)?.extensions?.let { e -> e.firstOrNull { t.path.lowercase().endsWith(".$it") } ?: e.first() } ?: "flac"
                 val album = t.album?.let { a -> clean(a) + (t.year?.let { " ($it)" } ?: "") } ?: "Singles"
                 val num = t.position?.let { "%02d ".format(it) } ?: ""
-                var path = "@@fidelis\\${clean(t.artist_name)}\\$album\\$num${clean(t.title)}.flac"
-                if (!seen.add(path)) path = path.removeSuffix(".flac") + " (${seen.size}).flac"
+                var path = "@@fidelis\\${clean(t.artist_name)}\\$album\\$num${clean(t.title)}.$ext"
+                if (!seen.add(path)) path = path.removeSuffix(".$ext") + " (${seen.size}).$ext"
                 val secs = if (t.sample_rate > 0) (t.total_samples / t.sample_rate).toInt() else 0
                 SharedEntry(FileInfo(path, t.file_size, mapOf(Attr.DURATION to secs, Attr.SAMPLE_RATE to t.sample_rate.toInt(), Attr.BIT_DEPTH to t.bits_per_sample.toInt()))) { open(t.path) }
             }

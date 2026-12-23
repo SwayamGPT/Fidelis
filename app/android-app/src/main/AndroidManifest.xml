@@ -8,6 +8,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <!-- Soulseek downloads keep running (with a progress notification) while the screen is off. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <!-- BitTorrent (experimental) and long Soulseek transfers: user-initiated data transfer jobs. -->
+    <uses-permission android:name="android.permission.RUN_USER_INITIATED_JOBS" />
     <!-- Required by AudioManager.setPreferredMixerAttributes (bit-perfect USB output). -->
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <!-- Optional, granted once over adb: lets Fidelis read audio_flinger to CONFIRM bit-perfect. -->
@@ -84,6 +86,11 @@
             android:name=".acquire.AcquisitionService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+
+        <service
+            android:name=".acquire.TransferJobService"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
             <receiver android:name=".update.AppUpdater$InstallReceiver" android:exported="false">
             <intent-filter><action android:name="com.fidelis.player.UPDATE_INSTALL" /></intent-filter>
         </receiver>

@@ -1,0 +1,103 @@
+-- v3 -> v4 (the formats release; one migration, extended in steps 3, 4 and 6 on the feature branch).
+-- Step 3: the tag-rewrite journal.
+CREATE TABLE tag_rewrites (
+    id INTEGER PRIMARY KEY,
+    file_id INTEGER NOT NULL REFERENCES audio_files(id) ON DELETE CASCADE,
+    path TEXT NOT NULL,
+    part_path TEXT NOT NULL,
+    state TEXT NOT NULL,
+    tags_json TEXT NOT NULL,
+    tags_digest TEXT NOT NULL,
+    pcm_sha256 TEXT,
+    deferred INTEGER NOT NULL DEFAULT 0,
+    error TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+CREATE INDEX tag_rewrites_open ON tag_rewrites(state);
+
+-- Step 4: file codec, canonical PCM identity and verification state.
+ALTER TABLE audio_files ADD COLUMN codec TEXT NOT NULL DEFAULT 'FLAC';
+ALTER TABLE audio_files ADD COLUMN pcm_sha256 TEXT;
+ALTER TABLE audio_files ADD COLUMN pcm_md5 TEXT;
+ALTER TABLE audio_files ADD COLUMN pcm_format TEXT;
+ALTER TABLE audio_files ADD COLUMN pcm_header TEXT;
+ALTER TABLE audio_files ADD COLUMN source_layout TEXT;
+ALTER TABLE audio_files ADD COLUMN verification_state TEXT NOT NULL DEFAULT 'PENDING';
+ALTER TABLE audio_files ADD COLUMN last_verify_error TEXT;
+ALTER TABLE audio_files ADD COLUMN duplicate_of INTEGER REFERENCES audio_files(id) ON DELETE SET NULL;
+
+-- DSD is catalogued with bits = 1 and never enters PCM identity. No digest is computed here:
+-- the background verifier fills them in, so the library opens immediately.
+UPDATE audio_files SET codec = 'DSD', verification_state = 'NOT_APPLICABLE' WHERE bits_per_sample = 1;
+
+-- Preflight: v3 did not enforce unique file hashes. Keep one canonical row per hash (most play
+-- history, then the lowest id), re-point play history to it, and mark the others as duplicates.
+-- No file is deleted; the duplicates view lists them.
+UPDATE audio_files SET duplicate_of = (
+    SELECT c.id FROM audio_files c WHERE c.content_sha256 = audio_files.content_sha256
+    ORDER BY (SELECT count(*) FROM playback_history h WHERE h.file_id = c.id) DESC, c.id ASC LIMIT 1)
+WHERE content_sha256 IS NOT NULL
+  AND (SELECT count(*) FROM audio_files d WHERE d.content_sha256 = audio_files.content_sha256) > 1;
+UPDATE audio_files SET duplicate_of = NULL WHERE duplicate_of = id;
+UPDATE playback_history SET file_id = (SELECT f.duplicate_of FROM audio_files f WHERE f.id = playback_history.file_id)
+WHERE file_id IN (SELECT id FROM audio_files WHERE duplicate_of IS NOT NULL);
+UPDATE audio_files SET content_sha256 = NULL WHERE duplicate_of IS NOT NULL;
+
+CREATE UNIQUE INDEX audio_files_file_sha ON audio_files(content_sha256);
+CREATE INDEX audio_files_pcm ON audio_files(pcm_sha256);
+
+-- The header length is fixed by its layout kind byte (hex offset 28): 32 bytes for kinds 0-2, 64 for kind 3.
+CREATE TRIGGER audio_files_header_insert BEFORE INSERT ON audio_files
+WHEN new.pcm_header IS NOT NULL AND (CASE
+    WHEN length(new.pcm_header) = 64 AND substr(new.pcm_header, 29, 2) IN ('00', '01', '02') THEN 0
+    WHEN length(new.pcm_header) = 128 AND substr(new.pcm_header, 29, 2) = '03' THEN 0
+    ELSE 1 END) = 1
+BEGIN SELECT RAISE(ABORT, 'pcm_header length does not match its layout kind'); END;
+CREATE TRIGGER audio_files_header_update BEFORE UPDATE OF pcm_header ON audio_files
+WHEN new.pcm_header IS NOT NULL AND (CASE
+    WHEN length(new.pcm_header) = 64 AND substr(new.pcm_header, 29, 2) IN ('00', '01', '02') THEN 0
+    WHEN length(new.pcm_header) = 128 AND substr(new.pcm_header, 29, 2) = '03' THEN 0
+    ELSE 1 END) = 1
+BEGIN SELECT RAISE(ABORT, 'pcm_header length does not match its layout kind'); END;
+
+-- Step 6: providers' attempt records and the import journal.
+CREATE TABLE provider_tasks (
+    task_id TEXT NOT NULL,
+    attempt_no INTEGER NOT NULL,
+    provider TEXT NOT NULL,
+    provider_task_id TEXT NOT NULL,
+    state TEXT NOT NULL,
+    terminal TEXT,
+    expected_size INTEGER NOT NULL,
+    local_path TEXT,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (task_id, attempt_no)
+);
+CREATE TABLE import_steps (
+    task_id TEXT PRIMARY KEY REFERENCES downloads(id) ON DELETE CASCADE,
+    attempt_no INTEGER NOT NULL,
+    state TEXT NOT NULL,
+    staging_path TEXT,
+    final_key TEXT,
+    transfer_sha256 TEXT,
+    pcm_sha256 TEXT,
+    tags_digest TEXT,
+    file_sha256 TEXT,
+    linked INTEGER NOT NULL DEFAULT 0,
+    updated_at INTEGER NOT NULL
+);
+
+-- Step 9: torrent transfer groups.
+CREATE TABLE transfer_groups (
+    group_id TEXT PRIMARY KEY,
+    state TEXT NOT NULL,
+    info_hash TEXT,
+    torrent BLOB,
+    magnet TEXT,
+    title TEXT,
+    selection TEXT NOT NULL,
+    seeding INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);

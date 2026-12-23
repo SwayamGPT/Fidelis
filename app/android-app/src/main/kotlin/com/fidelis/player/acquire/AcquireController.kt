@@ -51,6 +51,7 @@ data class AcquireUi(
     val imports: Int = 0,
     /** Connection counters from the client (diagnostics). */
     val diagnostics: String = "",
+    val settings: com.fidelis.acquisition.DownloadSettings = com.fidelis.acquisition.DownloadSettings(),
 ) {
     val activeDownloads get() = downloads.count { it.state !in States.TERMINAL }
 }
@@ -84,9 +85,77 @@ object AcquireController {
         rules = NetworkRules(app)
         _ui.update { it.copy(mobileDataAllowed = mobileAlways()) }
         scope.launch { rules.state.collect { c -> _ui.update { it.copy(conditions = c, mobileDataAllowed = mobileAlways() || (it.mobileDataAllowed && c.metered)) }; applyRules() } }
+        _ui.update { it.copy(settings = com.fidelis.acquisition.DownloadSettings.decode(app.getSharedPreferences("downloads", Context.MODE_PRIVATE).getString("settings", null))) }
+        TorrentController.init(app)
         val user = secrets.get("slsk.user"); val pass = secrets.get("slsk.pass")
         if (user != null && pass != null) scope.launch { connect(user, pass) }
+        else if (TorrentController.service != null) scope.launch { ensureEngine() }
     }
+
+    // ---- Settings → Downloads ------------------------------------------------------------------------
+
+    fun setDownloadSettings(s: com.fidelis.acquisition.DownloadSettings) {
+        app.getSharedPreferences("downloads", Context.MODE_PRIVATE).edit().putString("settings", s.encode()).apply()
+        _ui.update { it.copy(settings = s) }
+        acquirer?.setShareSettings(s.shareSettings)
+        applyRules()
+        reshareSoon()
+    }
+
+    // ---- who runs transfers: the dataSync service or the user-initiated job ---------------------------
+
+    enum class Owner { SERVICE, JOB }
+    private val lease = java.util.concurrent.atomic.AtomicReference<Owner?>(null)
+
+    /** Takes the transfer lease (compare-and-set); the job may take it from a handing-over service. */
+    fun takeLease(o: Owner): Boolean {
+        val ok = lease.compareAndSet(null, o) || lease.get() == o || (o == Owner.JOB && lease.compareAndSet(Owner.SERVICE, o))
+        if (ok) { handedOver = false; applyRules() }
+        return ok
+    }
+
+    /** Releases the lease; with [pauseReason], running transfers pause (partial data kept) until a new holder resumes them. */
+    fun releaseLease(o: Owner, pauseReason: String?) {
+        if (!lease.compareAndSet(o, null)) return
+        if (pauseReason != null) { handedOver = true; acquirer?.engine?.pause(pauseReason) }
+    }
+    @Volatile private var handedOver = false
+
+    // ---- torrents --------------------------------------------------------------------------------
+
+    private val space = com.fidelis.acquisition.SpaceLedger(reserveOf = { TorrentController.ui.value.settings.reserveGb * 1024L * 1024 * 1024 })
+
+    private fun newAcquirer(client: SoulseekClient) = Acquirer(LocalLibrary.get(app), client, File(app.filesDir, "acquire"), MediaStoreImportSink(app),
+        MusicBrainzClient(userAgent = "Fidelis/1.0 ( https://github.com/SwayamGPT/Fidelis )"), "phone",
+        EngineConfig(musicDir = File(app.filesDir, "acquire"), inspectPolicyOf = { inspectPolicy() }, formatPolicyOf = { _ui.value.settings.formatPolicy },
+            space = space, payloadDirOf = { p -> if (p == "torrent") TorrentController.payloadRoot else File(app.filesDir, "acquire/downloads") }),
+        extraProviders = listOfNotNull(TorrentController.service?.provider))
+
+    /** Torrents without a Soulseek account: an engine whose Soulseek side never connects. */
+    @Synchronized private fun ensureEngine() {
+        if (acquirer != null) return
+        val a = newAcquirer(SoulseekClient(SoulseekConfig("-", "-")))
+        a.onDownload { d -> refreshDownloads(); if (d.state == States.AVAILABLE) _ui.update { it.copy(imports = it.imports + 1) } }
+        a.start(soulseek = false)
+        acquirer = a
+    }
+
+    /** BitTorrent was turned on or off: the engine is rebuilt with (or without) the provider. */
+    fun providersChanged() = scope.launch {
+        acquirer?.close(); acquirer = null
+        val user = secrets.get("slsk.user"); val pass = secrets.get("slsk.pass")
+        if (user != null && pass != null) connect(user, pass) else if (TorrentController.service != null) ensureEngine()
+    }
+
+    internal fun requestTorrentFiles(picks: List<com.fidelis.acquisition.AcquisitionEngine.TorrentPick>, coverPending: Boolean): List<String> {
+        ensureEngine()
+        val a = acquirer ?: error("the download engine is not running")
+        return a.engine.requestTorrentFiles(picks, "phone", coverPending).map { it.id }.also { refreshDownloads() }
+    }
+
+    internal fun setCover(ids: List<String>, f: File?) { acquirer?.let { a -> ids.forEach { a.engine.setCover(it, f) } } }
+
+    internal fun hasActive(provider: String): Boolean = _ui.value.downloads.any { it.state !in States.TERMINAL && it.provider == provider }
 
     private val settings get() = app.getSharedPreferences("acquire", Context.MODE_PRIVATE)
     private fun mobileAlways() = settings.getBoolean("mobile_always", false)
@@ -117,9 +186,8 @@ object AcquireController {
 
     private fun connect(user: String, pass: String) {
         val client = SoulseekClient(SoulseekConfig(user, pass, minorVersion = 1))
-        val a = Acquirer(LocalLibrary.get(app), client, File(app.filesDir, "acquire"), MediaStoreImportSink(app),
-            MusicBrainzClient(userAgent = "Fidelis/1.0 ( https://github.com/SwayamGPT/Fidelis )"), "phone",
-            EngineConfig(musicDir = File(app.filesDir, "acquire"), inspectPolicyOf = { inspectPolicy() }))
+        val a = newAcquirer(client)
+        acquirer?.close()
         acquirer = a
         client.onState { s ->
             when (s) {
@@ -158,9 +226,10 @@ object AcquireController {
     private fun applyRules() {
         val a = acquirer ?: return
         val u = _ui.value
-        val share = u.conditions.sharingAllowed
-        a.setSharing(share)
+        val share = u.conditions.sharingAllowed && u.settings.sharing
+        a.setShareSettings(u.settings.shareSettings.copy(enabled = share))
         _ui.update { it.copy(sharing = share, sharedFiles = a.client.sharedFileCount) }
+        if (handedOver) return // waiting for the transfer job to take over
         if (u.conditions.metered && !u.mobileDataAllowed) a.engine.pause("waiting for Wi-Fi") else a.engine.resume()
     }
 

@@ -5,14 +5,12 @@ import com.fidelis.audio.api.PcmEncoding
 import com.fidelis.codec.flac.Frame
 import com.fidelis.codec.flac.StreamInfo
 
-/** The source format of a FLAC stream as the output side sees it (8-bit is carried as 16). */
-fun StreamInfo.toFormatSpec(dop: Boolean = false): FormatSpec {
-    val enc = when {
-        bitsPerSample <= 16 -> PcmEncoding.PCM_16
-        else -> PcmEncoding.PCM_24_PACKED
-    }
-    return FormatSpec(sampleRate, enc, channels, bitsPerSample, dop)
-}
+/**
+ * The source format as the output side sees it: up to 16 bits in 16 (8-bit is carried as 16,
+ * exactly), up to 24 in packed 24, up to 32 in 32. Valid bits stay the source's, MSB-aligned.
+ */
+fun StreamInfo.toFormatSpec(dop: Boolean = false): FormatSpec =
+    FormatSpec(sampleRate, PcmEncoding.forSourceBits(bitsPerSample), channels, bitsPerSample, dop)
 
 /**
  * Picks how a DSD track is played and plans it: DoP when the output carries the DoP format

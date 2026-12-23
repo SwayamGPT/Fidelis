@@ -77,6 +77,8 @@ dependencies {
     implementation(project(":design")) // design system: tokens, palettes, contrast
     implementation(project(":update")) // updates from GitHub Releases (SHA-256 verified)
     implementation(project(":acquisition")) // built-in Soulseek search, downloads and sharing
+    // BitTorrent (experimental): the engine over JNI (libfidelis_torrent.so, arm64-v8a); JNA is desktop-only.
+    implementation(project(":torrent")) { exclude(group = "net.java.dev.jna") }
     if (appRemoteAar.exists()) {
         implementation(files(appRemoteAar))
         implementation("com.google.code.gson:gson:2.11.0") // App Remote's protocol serializer

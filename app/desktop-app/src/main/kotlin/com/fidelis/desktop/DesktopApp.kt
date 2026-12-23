@@ -200,7 +200,7 @@ class DesktopApp(private val options: Options) : AutoCloseable {
         var done = 0
         for (f in files) if (runCatching { desktop?.moveToTrash(f) ?: f.delete() }.getOrDefault(false)) done++
         // Remove a folder left empty (apart from cover art) by deleting a whole album.
-        files.mapNotNull { it.parentFile }.distinct().forEach { d -> if (d.listFiles()?.none { it.extension.lowercase() in setOf("flac", "dsf", "dff") } == true && desktop == null) Unit }
+        files.mapNotNull { it.parentFile }.distinct().forEach { d -> if (d.listFiles()?.none { it.extension.lowercase() in com.fidelis.codec.flac.AudioFormats.playableExtensions } == true && desktop == null) Unit }
         player?.removeTracks(tracks.map { it.key }.toSet())
         currentFolder?.let { dir -> io.execute { load(FolderLibrarySource(dir)) } }
         return if (done == files.size) "Moved ${done} file${if (done == 1) "" else "s"} to the ${if (desktop != null) "Recycle Bin" else "bin (deleted)"}." else "Deleted $done of ${files.size} files."

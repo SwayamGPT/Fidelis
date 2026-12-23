@@ -68,7 +68,7 @@ fun NetworkPage(app: DesktopApp) {
                         items(e) { it ->
                             Row(Modifier.fillMaxWidth().clickable {
                                 if (it.dir) path = path + it else {
-                                    val files = e.filter { f -> !f.dir && (c.kind == "subsonic" || f.name.substringAfterLast('.').lowercase() in setOf("flac", "dsf", "dff")) }
+                                    val files = e.filter { f -> !f.dir && (c.kind == "subsonic" || f.name.substringAfterLast('.').lowercase() in com.fidelis.codec.flac.AudioFormats.playableExtensions) }
                                     val lib = sources.library(c.id)
                                     app.player?.playQueue(files.map { f -> DesktopTrack("net:${c.id}:${f.path}", f.name, f.artist ?: "", f.album ?: "", 1, 0, 0, "network") { lib.open(f) } },
                                         files.indexOf(it).coerceAtLeast(0))
