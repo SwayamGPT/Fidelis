@@ -31,12 +31,18 @@ pub struct Engine {
     session: Arc<Session>,
     root: Arc<Dir>,
     limit: parking_lot::Mutex<Option<u32>>,
+    root_path: std::path::PathBuf,
     groups: parking_lot::Mutex<std::collections::HashMap<usize, Group>>,
 }
 
 /// What Fidelis knows about one added torrent: its group, selection and validated file paths.
 #[derive(Clone)]
-pub struct Group { pub group: String, pub selected: Option<Vec<usize>>, pub paths: Vec<Vec<String>>, pub lengths: Vec<u64> }
+pub struct Group {
+    pub group: String, pub selected: Option<Vec<usize>>, pub paths: Vec<Vec<String>>, pub lengths: Vec<u64>,
+    pub info_len: u64, pub pieces: u64, pub piece_len: u64,
+    /// Waiting for an active slot or memory (added paused; started by the scheduler).
+    pub queued: bool,
+}
 
 /// The validator librqbit calls (FIDELIS PATCH) with raw, hash-verified peer metadata before decoding it.
 fn validate_peer_metadata(raw: &[u8]) -> anyhow::Result<()> {
@@ -59,11 +65,15 @@ impl Engine {
         crate::policy::install(opts.policy);
         self_trackers(opts.trackers);
         std::fs::create_dir_all(payload_root)?;
+        // Owner-only (0700; on Windows a protected DACL for the user, SYSTEM and Administrators).
+        crate::acl::protect_dir(payload_root).context("protecting the payload root")?;
         let root = Arc::new(Dir::open_ambient_dir(payload_root, cap_std::ambient_authority()).context("opening the payload root")?);
         let rt = tokio::runtime::Builder::new_multi_thread().enable_all().worker_threads(2).thread_name("fidelis-torrent").build()?;
         let listen = librqbit::ListenerOptions {
             mode: librqbit::ListenerMode::TcpOnly,
-            listen_addr: SocketAddr::from(([127, 0, 0, 1], opts.listen_port.unwrap_or(0))),
+            // Tests listen on loopback only; production accepts peers on every IPv4 interface
+            // (each incoming connection still passes the address policy before its handshake).
+            listen_addr: SocketAddr::from((if opts.policy.loopback_only() { [127, 0, 0, 1] } else { [0, 0, 0, 0] }, opts.listen_port.unwrap_or(0))),
             enable_upnp_port_forwarding: false,
             ..Default::default()
         };
@@ -76,9 +86,14 @@ impl Engine {
             disable_trackers: !opts.trackers,
             // Local peer discovery (multicast) only with "Allow LAN peers".
             disable_local_service_discovery: !opts.policy.allow_lan,
+            peer_limit: Some(crate::ledger::PEER_LIMIT),
+            connect: Some(librqbit::ConnectionOptions {
+                peer_opts: Some(librqbit::PeerConnectionOptions { connect_timeout: Some(Duration::from_secs(15)), ..Default::default() }),
+                ..Default::default()
+            }),
             ..Default::default()
         }))?;
-        Ok(Self { rt: Some(rt), session, root, limit: parking_lot::Mutex::new(None), groups: Default::default() })
+        Ok(Self { rt: Some(rt), session, root, limit: parking_lot::Mutex::new(None), root_path: payload_root.to_path_buf(), groups: Default::default() })
     }
 
     pub fn listen_addr(&self) -> Option<SocketAddr> { self.session.listen_addr() }
@@ -105,8 +120,17 @@ impl Engine {
     }
 
     fn add(&self, group: &str, add: AddTorrent<'static>, selected: Option<Vec<usize>>, mode: Mode, peers: Vec<SocketAddr>) -> anyhow::Result<usize> {
+        // Admission: a .torrent's own worst case is known before adding; over the whole budget → refused.
+        let mut queue = false;
+        if let AddTorrent::TorrentFileBytes(b) = &add {
+            let s = check_torrent(b, Budget::default()).map_err(|e| anyhow::anyhow!("FT_E_BAD_TORRENT: {e}"))?;
+            let need = crate::ledger::worst_case(s.info_span.len() as u64, s.pieces, s.piece_length);
+            if need > crate::ledger::BUDGET { bail!("FT_E_RESOURCE: this torrent needs more memory than Fidelis allows ({} MiB)", need >> 20); }
+            let (active, total) = self.load();
+            queue = active >= crate::ledger::MAX_ACTIVE || crate::ledger::SESSION_BASE + total + need > crate::ledger::BUDGET;
+        }
         if group.is_empty() || !group.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') { bail!("FT_E_INVALID_ARG: bad group id"); }
-        let factory = FidelisStorageFactory::new(self.root.clone(), format!("g-{group}"), selected.clone(), mode);
+        let factory = FidelisStorageFactory::new(self.root.clone(), format!("g-{group}"), selected.clone(), mode).with_root_path(self.root_path.clone());
         let opts = AddTorrentOptions {
             storage_factory: Some(factory.boxed()),
             only_files: selected,
@@ -114,6 +138,7 @@ impl Engine {
             disable_trackers: !TRACKERS.load(std::sync::atomic::Ordering::Relaxed),
             overwrite: true,
             ratelimits: librqbit::limits::LimitsConfig { download_bps: self.limit.lock().and_then(std::num::NonZeroU32::new), upload_bps: None },
+            paused: queue,
             ..Default::default()
         };
         let resp = self.rt().block_on(async { tokio::time::timeout(Duration::from_secs(60), self.session.add_torrent(add, Some(opts))).await })
@@ -127,9 +152,54 @@ impl Engine {
         if let Some(m) = h.metadata.load_full() {
             let s = check_info(&m.info_bytes, Budget::default()).map_err(|e| anyhow::anyhow!("FT_E_BAD_TORRENT: {e}"))?;
             let paths = paths::validate(&s.files).map_err(|e| anyhow::anyhow!("FT_E_UNSAFE_PATH: {e}"))?;
-            self.groups.lock().insert(id, Group { group: group.to_string(), selected: h.only_files(), paths, lengths: s.files.iter().map(|f| f.length).collect() });
+            self.groups.lock().insert(id, Group { group: group.to_string(), selected: h.only_files(), paths, lengths: s.files.iter().map(|f| f.length).collect(),
+                info_len: m.info_bytes.len() as u64, pieces: s.pieces, piece_len: s.piece_length, queued: queue });
+            // A magnet's size is known only now: over the whole budget → paused with the reason.
+            let need = crate::ledger::worst_case(m.info_bytes.len() as u64, s.pieces, s.piece_length);
+            if need > crate::ledger::BUDGET {
+                let _ = self.rt().block_on(self.session.pause(&h));
+                self.groups.lock().get_mut(&id).map(|g| g.queued = false);
+                bail!("FT_E_RESOURCE: this torrent needs more memory than Fidelis allows ({} MiB); it is paused", need >> 20);
+            }
         }
         Ok(id)
+    }
+
+    /// (active torrents, current ledger total). Active = loaded and not paused.
+    fn load(&self) -> (usize, u64) {
+        let groups = self.groups.lock().clone();
+        let mut active = 0; let mut total = 0;
+        for (id, g) in groups {
+            let Some(h) = self.session.get(id.into()) else { continue };
+            let on = !h.is_paused();
+            if on { active += 1; }
+            total += self.charge_of(&h, &g, on).total();
+        }
+        (active, total)
+    }
+
+    fn charge_of(&self, h: &std::sync::Arc<librqbit::ManagedTorrent>, g: &Group, active: bool) -> crate::ledger::Charge {
+        let peers = h.live().map(|l| l.stats_snapshot().peer_stats.live as u64).unwrap_or(0);
+        crate::ledger::current(g.info_len, g.pieces, g.piece_len, peers, active)
+    }
+
+    /// The ledger, by category and in total (also in every status).
+    pub fn memory(&self) -> crate::ledger::Charge {
+        let groups = self.groups.lock().clone();
+        groups.iter().filter_map(|(id, g)| self.session.get((*id).into()).map(|h| self.charge_of(&h, g, !h.is_paused())))
+            .fold(crate::ledger::Charge::default(), |a, c| a.add(c))
+    }
+
+    /// Starts queued torrents, oldest first, while a slot and memory are free.
+    pub fn schedule(&self) {
+        let queued: Vec<usize> = { let mut v: Vec<_> = self.groups.lock().iter().filter(|(_, g)| g.queued).map(|(id, _)| *id).collect(); v.sort(); v };
+        for id in queued {
+            let (active, total) = self.load();
+            let Some(g) = self.groups.lock().get(&id).cloned() else { continue };
+            let need = crate::ledger::worst_case(g.info_len, g.pieces, g.piece_len);
+            if active >= crate::ledger::MAX_ACTIVE || crate::ledger::SESSION_BASE + total + need > crate::ledger::BUDGET { break; }
+            if let Some(h) = self.session.get(id.into()) { if self.rt().block_on(self.session.unpause(&h)).is_ok() { if let Some(x) = self.groups.lock().get_mut(&id) { x.queued = false; } } }
+        }
     }
 
     fn group(&self, id: usize) -> anyhow::Result<Group> { self.groups.lock().get(&id).cloned().context("FT_E_NOT_FOUND") }
@@ -242,6 +312,9 @@ impl Engine {
             "down_bps": st.live.as_ref().map(|l| (l.download_speed.mbps * 1_000_000.0 / 8.0) as u64),
             "up_bps": st.live.as_ref().map(|l| (l.upload_speed.mbps * 1_000_000.0 / 8.0) as u64),
             "peers": v.pointer("/live/snapshot/peer_stats/live").cloned(),
+            "queued": self.groups.lock().get(&id).map(|g| g.queued).unwrap_or(false),
+            "memory": self.memory(),
+            "engine_memory": crate::ledger::SESSION_BASE + self.memory().total(),
         }).to_string())
     }
 

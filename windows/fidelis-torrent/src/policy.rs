@@ -73,6 +73,9 @@ impl Policy {
         Ok(())
     }
 
+    /// Isolated test fixtures listen on loopback only.
+    pub fn loopback_only(&self) -> bool { self.allow_loopback }
+
     pub fn tracker(&self, addr: SocketAddr) -> bool { addr.port() != 0 && self.address(addr.ip()).is_ok() }
 }
 

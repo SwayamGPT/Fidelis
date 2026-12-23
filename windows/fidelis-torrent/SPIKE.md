@@ -24,7 +24,8 @@ Pinned: Rust 1.97.0 (`rust-toolchain.toml`), librqbit **=9.1.0**, `Cargo.lock` c
 | Android arm64 build | **Pass (build)** | `torrent.yml` → `android` job: `libfidelis_torrent.so` for arm64-v8a (NDK 27, API 34), export check. Loading it on a real phone is a release gate for the user |
 | Handle bridge (`ft_open_file` + `NativeHandleChannel` / `FdChannel`) | **Pass** | `a_transfer_through_the_c_abi_ends_with_an_owned_file_handle` (Rust, Linux and Windows): the file is read through the owned handle after `ft_remove` and `ft_shutdown`. `JnaTorrentEngineTest` (Kotlin over JNA, Linux and Windows CI): a provider download completes and is copied only through the handle (`NativeHandleChannel`: `ReadFile` with an `OVERLAPPED` offset on Windows; `pread` elsewhere) |
 | Release build refuses the test-only loopback field | **Pass** | `scripts/release_abi_check.py` against the release `.so` and `.dll` in CI |
-| Memory | **Partial** | peak RSS of the test process 34 MB after a resumed transfer; the 5-torrent soak is not done |
+| Memory | **Pass** | `memory_soak_five_torrents` (Linux CI): 5 concurrent selective downloads, then seeding, seeders in other processes: engine overhead peak RSS ≈ 19 MiB (gate ≤ 320 MiB); the calibrated ledger estimate is within ±25 % (≈ 0.9 of measured). `active_torrents_are_limited_and_the_ledger_returns_to_zero`, `a_torrent_over_the_memory_budget_is_refused` |
+| Payload directory privacy | **Pass** | `payload_directories_are_private`: 0700 on Unix; on Windows a protected DACL (user, SYSTEM, Administrators), verified after it is set |
 
 ## Findings
 

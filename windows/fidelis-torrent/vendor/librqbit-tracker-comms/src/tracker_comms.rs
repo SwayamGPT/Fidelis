@@ -102,6 +102,15 @@ enum UdpTrackerResolveResult {
     Two(SocketAddrV4, SocketAddrV6),
 }
 
+/// FIDELIS PATCH: at most this many trackers per torrent (the rest are ignored).
+pub const MAX_TRACKERS_PER_TORRENT: usize = 10;
+
+/// FIDELIS PATCH: at most this many tracker announces in flight, across all torrents.
+fn announce_permits() -> &'static tokio::sync::Semaphore {
+    static S: std::sync::OnceLock<tokio::sync::Semaphore> = std::sync::OnceLock::new();
+    S.get_or_init(|| tokio::sync::Semaphore::new(4))
+}
+
 /// FIDELIS PATCH: every tracker address (UDP, HTTP, literal or resolved, after redirects) must pass
 /// this filter before a socket is connected to it. The connection then uses exactly that address.
 pub static TRACKER_ADDR_FILTER: std::sync::OnceLock<fn(SocketAddr) -> bool> = std::sync::OnceLock::new();
@@ -176,6 +185,7 @@ impl TrackerComms {
                     None
                 }
             })
+            .take(MAX_TRACKERS_PER_TORRENT) // FIDELIS PATCH
             .collect::<Vec<_>>();
         if trackers.is_empty() {
             debug!(?info_hash, "trackers list is empty");
@@ -281,6 +291,7 @@ impl TrackerComms {
         tracker_url: &Url,
         event: Option<tracker_comms_http::TrackerRequestEvent>,
     ) -> anyhow::Result<Duration> {
+        let _permit = announce_permits().acquire().await?; // FIDELIS PATCH
         let stats = self.stats.get();
         let request = tracker_comms_http::TrackerRequest {
             info_hash: &self.info_hash,
@@ -416,6 +427,7 @@ impl TrackerComms {
         addr: SocketAddr,
         client: &UdpTrackerClient,
     ) -> anyhow::Result<Duration> {
+        let _permit = announce_permits().acquire().await?; // FIDELIS PATCH
         use tracker_comms_udp::*;
 
         let stats = self.stats.get();

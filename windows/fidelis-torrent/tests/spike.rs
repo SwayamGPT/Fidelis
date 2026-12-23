@@ -441,3 +441,128 @@ fn the_c_header_matches_the_codes() {
         assert_eq!(code(n), v, "{n}");
     }
 }
+
+/// Payload directories are private: 0700 on Unix; on Windows a protected DACL (verified when set).
+#[test]
+fn payload_directories_are_private() {
+    let t = tempfile::tempdir().unwrap();
+    let (src, _) = source(&t.path().join("src"));
+    let (tor, _) = torrent_bytes(&src);
+    let e = engine(&t.path().join("payload"));
+    e.add_torrent("priv", &tor, Some(vec![]), Mode::New, vec![]).unwrap();
+    #[cfg(unix)] {
+        use std::os::unix::fs::PermissionsExt;
+        for d in [t.path().join("payload"), t.path().join("payload/g-priv")] {
+            assert_eq!(std::fs::metadata(&d).unwrap().permissions().mode() & 0o777, 0o700, "{}", d.display());
+        }
+    }
+    #[cfg(windows)] {
+        // protect_dir verified the DACL; check it again on the group directory independently.
+        fidelis_torrent::acl::protect_dir(&t.path().join("payload/g-priv")).unwrap();
+        let out = std::process::Command::new("icacls").arg(t.path().join("payload/g-priv")).output().unwrap();
+        let text = String::from_utf8_lossy(&out.stdout).to_string();
+        println!("SPIKE: icacls: {text}");
+        assert!(!text.contains("Everyone") && !text.contains("BUILTIN\\Users"), "{text}");
+    }
+}
+
+fn small_torrent(dir: &Path, seed: u64) -> Vec<u8> {
+    let root = dir.join(format!("s{seed}/Album"));
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("01.flac"), rnd(50_000, seed)).unwrap();
+    torrent_bytes(&root).0
+}
+
+/// Global limits: at most 5 active torrents (the rest queue and start as slots free); the ledger
+/// keeps only metadata and hashes for a paused torrent and returns to zero when all are removed.
+#[test]
+fn active_torrents_are_limited_and_the_ledger_returns_to_zero() {
+    let t = tempfile::tempdir().unwrap();
+    let e = engine(&t.path().join("payload"));
+    let ids: Vec<usize> = (0..6).map(|i| e.add_torrent(&format!("q{i}"), &small_torrent(t.path(), 100 + i), None, Mode::New, vec![]).unwrap()).collect();
+    let status = |id| -> serde_json::Value { serde_json::from_str(&e.status_json(id).unwrap()).unwrap() };
+    assert_eq!(ids.iter().filter(|&&i| status(i)["queued"] == true).count(), 1, "the sixth waits");
+    assert_eq!(status(ids[5])["queued"], true);
+    let m = e.memory();
+    assert!(m.metadata > 0 && m.hashes > 0, "{m:?}");
+    e.remove(ids[0], true).unwrap();
+    e.schedule();
+    assert_eq!(status(ids[5])["queued"], false, "a freed slot starts the oldest queued torrent");
+    e.pause(ids[1]).unwrap();
+    let c = status(ids[1])["memory"].clone();
+    assert!(c["peers"] == 0 && c["cache"] == 0, "a paused torrent keeps only metadata and hashes: {c}");
+    for id in &ids[1..] { e.remove(*id, true).unwrap(); }
+    assert_eq!(e.memory().total(), 0, "the ledger returns to zero");
+}
+
+/// A torrent whose own worst case exceeds the whole budget is refused at add (FT_E_RESOURCE).
+#[test]
+fn a_torrent_over_the_memory_budget_is_refused() {
+    let t = tempfile::tempdir().unwrap();
+    let e = engine(&t.path().join("payload"));
+    // 16 pieces of 64 MiB declared (nothing to download): 1 GiB of in-flight piece buffers.
+    let pieces = vec![0u8; 20 * 16];
+    let mut info = format!("d6:lengthi{}e4:name4:a.wa12:piece lengthi{}e6:pieces{}:", 16u64 << 26, 1u64 << 26, pieces.len()).into_bytes();
+    info.extend_from_slice(&pieces); info.extend_from_slice(b"e");
+    let mut tor = b"d4:info".to_vec(); tor.extend_from_slice(&info); tor.push(b'e');
+    let err = e.add_torrent("big", &tor, None, Mode::New, vec![]).unwrap_err().to_string();
+    assert!(err.contains("FT_E_RESOURCE"), "{err}");
+    assert!(!t.path().join("payload/g-big").exists(), "nothing was created");
+}
+
+#[cfg(target_os = "linux")]
+fn rss_kib() -> u64 {
+    std::fs::read_to_string("/proc/self/status").unwrap().lines().find(|l| l.starts_with("VmRSS")).unwrap()
+        .split_whitespace().nth(1).unwrap().parse().unwrap()
+}
+
+/// The soak (plan: memory proof): 5 concurrent torrents, selective downloads across piece
+/// boundaries, then seeding; seeders run in other processes so only the engine is measured.
+#[cfg(target_os = "linux")]
+#[test]
+fn memory_soak_five_torrents() {
+    let seed_bin = std::env::current_exe().unwrap().parent().unwrap().parent().unwrap().join("examples/seed");
+    if !seed_bin.exists() { println!("SPIKE: soak skipped (examples/seed not built)"); return; }
+    let t = tempfile::tempdir().unwrap();
+    let mut kids = vec![];
+    let mut work = vec![];
+    for i in 0..5u64 {
+        let album = t.path().join(format!("src{i}/Album"));
+        std::fs::create_dir_all(&album).unwrap();
+        for (n, len) in [("01.flac", 3_000_001usize), ("02.flac", 4_000_003), ("cover.jpg", 200_000)] { std::fs::write(album.join(n), rnd(len, i * 10 + len as u64)).unwrap(); }
+        let tf = t.path().join(format!("t{i}.torrent"));
+        let mut c = std::process::Command::new(&seed_bin).arg(&album).arg(&tf).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn().unwrap();
+        let mut line = String::new();
+        std::io::BufRead::read_line(&mut std::io::BufReader::new(c.stdout.as_mut().unwrap()), &mut line).unwrap();
+        let port: u16 = line.trim().trim_start_matches("PORT ").parse().unwrap();
+        work.push((std::fs::read(&tf).unwrap(), port));
+        kids.push(c);
+    }
+    let base = rss_kib();
+    let e = engine(&t.path().join("payload"));
+    let session_rss = rss_kib().saturating_sub(base) * 1024;
+    println!("SPIKE: soak: session alone {} KiB", session_rss >> 10);
+    let ids: Vec<usize> = work.iter().enumerate().map(|(i, (tor, port))| {
+        let s = check_torrent(tor, Budget::default()).unwrap();
+        let sel: Vec<usize> = s.files.iter().enumerate().filter(|(_, f)| !String::from_utf8_lossy(f.path.last().unwrap()).starts_with("02")).map(|(k, _)| k).collect();
+        e.add_torrent(&format!("soak{i}"), tor, Some(sel), Mode::New, vec![format!("127.0.0.1:{port}").parse().unwrap()]).unwrap()
+    }).collect();
+    let (mut peak_rss, mut peak_ledger) = (0u64, 0u64);
+    let end = std::time::Instant::now() + Duration::from_secs(120);
+    loop {
+        peak_rss = peak_rss.max(rss_kib().saturating_sub(base) * 1024);
+        peak_ledger = peak_ledger.max(fidelis_torrent::ledger::SESSION_BASE + e.memory().total());
+        let done = ids.iter().all(|&id| serde_json::from_str::<serde_json::Value>(&e.status_json(id).unwrap()).unwrap()["finished"] == true);
+        if done || std::time::Instant::now() > end { assert!(done, "soak transfers did not finish"); break; }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // Seeding for a moment (complete torrents stay live).
+    std::thread::sleep(Duration::from_secs(2));
+    peak_rss = peak_rss.max(rss_kib().saturating_sub(base) * 1024);
+    println!("SPIKE: soak: engine overhead peak RSS {} MiB, ledger peak {} MiB", peak_rss >> 20, peak_ledger >> 20);
+    for mut k in kids { drop(k.stdin.take()); let _ = k.kill(); let _ = k.wait(); }
+    assert!(peak_rss <= 320 << 20, "engine overhead {} MiB exceeds 320 MiB", peak_rss >> 20);
+    let ratio = peak_ledger as f64 / peak_rss as f64;
+    println!("SPIKE: soak: ledger / measured = {ratio:.2}");
+    assert!((0.75..=1.25).contains(&ratio), "the ledger estimate is not within ±25 % of the measured overhead ({ratio:.2})");
+}

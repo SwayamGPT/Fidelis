@@ -31,6 +31,8 @@ pub enum Mode {
 #[derive(Clone)]
 pub struct FidelisStorageFactory {
     root: Arc<Dir>,
+    /// The payload root's path, used only to apply the group directory's access list (Windows).
+    root_path: Option<std::path::PathBuf>,
     group_dir: String,
     selected: Option<Vec<usize>>,
     mode: Mode,
@@ -39,7 +41,10 @@ pub struct FidelisStorageFactory {
 
 impl FidelisStorageFactory {
     pub fn new(root: Arc<Dir>, group_dir: String, selected: Option<Vec<usize>>, mode: Mode) -> Self {
-        Self { root, group_dir, selected, mode, budget: Budget::default() }
+        Self { root, root_path: None, group_dir, selected, mode, budget: Budget::default() }
+    }
+
+    pub fn with_root_path(mut self, p: std::path::PathBuf) -> Self { self.root_path = Some(p); self
     }
     pub fn boxed(self) -> BoxStorageFactory { librqbit::storage::StorageFactoryExt::boxed(self) }
 }
@@ -106,6 +111,8 @@ impl StorageFactory for FidelisStorageFactory {
                     use cap_std::fs::PermissionsExt;
                     self.root.set_permissions(&self.group_dir, cap_std::fs::Permissions::from_mode(0o700))?;
                 }
+                #[cfg(windows)]
+                if let Some(rp) = &self.root_path { crate::acl::protect_dir(&rp.join(&self.group_dir))?; }
                 open_dir_nofollow(&self.root, &self.group_dir)?
             }
             Mode::Resume => open_dir_nofollow(&self.root, &self.group_dir).context("the group directory is missing or not a plain directory")?,
