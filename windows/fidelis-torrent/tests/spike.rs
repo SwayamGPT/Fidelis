@@ -388,7 +388,9 @@ fn a_transfer_through_the_c_abi_ends_with_an_owned_file_handle() {
     assert_eq!(live_buffers(), 0);
 }
 
-/// Windows: the same race with a directory junction (no privilege needed); nothing lands outside.
+/// Windows: the same race with a directory junction (no privilege needed). One junction pointing
+/// outside is made up front; the attacker swaps it in and out of the path by renames, as fast as it
+/// can, while files are created. Nothing may ever land outside the root.
 #[cfg(windows)]
 #[test]
 fn junction_swap_race_never_escapes_the_root() {
@@ -396,23 +398,34 @@ fn junction_swap_race_never_escapes_the_root() {
     let t = tempfile::tempdir().unwrap();
     let root_p = t.path().join("root"); let outside = t.path().join("outside");
     std::fs::create_dir_all(&root_p).unwrap(); std::fs::create_dir_all(&outside).unwrap();
+    let j = root_p.join("j");
+    assert!(std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).arg(&j).arg(&outside).stdout(std::process::Stdio::null()).status().unwrap().success());
     let root = Dir::open_ambient_dir(&root_p, cap_std::ambient_authority()).unwrap();
     let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let made = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
-    let attacker = { let stop = stop.clone(); let made = made.clone(); let rp = root_p.clone(); let out = outside.clone(); std::thread::spawn(move || {
+    let swaps = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+    let attacker = { let stop = stop.clone(); let swaps = swaps.clone(); let rp = root_p.clone(); std::thread::spawn(move || {
+        let (a, j) = (rp.join("a"), rp.join("j"));
+        let mut n = 0u32;
         while !stop.load(Ordering::Relaxed) {
-            let a = rp.join("a");
-            let _ = std::fs::remove_dir_all(&a); let _ = std::fs::remove_dir(&a);
-            let ok = std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).arg(&a).arg(&out)
-                .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().map(|s| s.success()).unwrap_or(false);
-            if ok { made.fetch_add(1, Ordering::Relaxed); }
-            std::thread::yield_now();
-            let _ = std::fs::remove_dir(&a);
+            // Move the real directory away (if it exists), put the junction in its place, then back.
+            n += 1;
+            let _ = std::fs::rename(&a, rp.join(format!("old{n}")));
+            if std::fs::rename(&j, &a).is_ok() {
+                swaps.fetch_add(1, Ordering::Relaxed);
+                std::thread::yield_now();
+                let _ = std::fs::rename(&a, &j);
+            }
         }
     }) };
-    for i in 0..1500 { let _ = open_under(&root, &["a".into(), "b".into(), format!("f{i}")], Mode::New); }
+    let end = std::time::Instant::now() + Duration::from_secs(60);
+    let mut i = 0;
+    while (swaps.load(Ordering::Relaxed) < 200 || i < 1500) && std::time::Instant::now() < end {
+        let _ = open_under(&root, &["a".into(), "b".into(), format!("f{i}")], Mode::New);
+        i += 1;
+    }
     stop.store(true, Ordering::Relaxed); attacker.join().unwrap();
-    assert!(made.load(Ordering::Relaxed) > 10, "the attacker created junctions");
+    println!("SPIKE: junction race: {i} creations, {} junction swaps", swaps.load(Ordering::Relaxed));
+    assert!(swaps.load(Ordering::Relaxed) >= 200, "the attacker swapped the junction in");
     assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0, "nothing ever landed outside the root");
 }
 

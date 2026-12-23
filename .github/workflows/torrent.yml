@@ -59,7 +59,7 @@ jobs:
           java-version: "17"
       - uses: gradle/actions/setup-gradle@v6
       - name: Engine with the test-only policy, and the seeder
-        run: cargo build --features test-policy --examples
+        run: cargo build --features test-policy --lib --examples
       - name: ":torrent:test (JNA load, transfer, owned handle; NativeHandleChannel on Windows)"
         working-directory: app
         shell: bash
