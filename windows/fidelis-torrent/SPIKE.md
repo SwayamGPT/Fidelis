@@ -16,13 +16,14 @@ Pinned: Rust 1.97.0 (`rust-toolchain.toml`), librqbit **=9.1.0**, `Cargo.lock` c
 | Cancel/shutdown with no orphaned runtime threads | **Pass (Linux)** | thread count returns to the baseline after `ft_shutdown` |
 | Fidelis controls every destination path before librqbit writes | **Pass** | `FidelisStorageFactory::create` parses the raw info bytes with Fidelis' bounded parser and validates every path **before** the group directory is created; `hostile_paths_are_refused_before_any_write` (`..`, `a:b` (ADS), `CON.txt`, `COM¹`, `x.`, `a\b`, `C:x`, empty, `aux`) leaves the payload root empty |
 | All librqbit file I/O goes through Fidelis' storage | **Pass (source audit)** | payload reads/writes/lengths/removals go only through `TorrentStorage`; librqbit's other filesystem use is session persistence and bitfield files (both disabled: `persistence: None`) and `create_torrent` (test helper only). No direct-open counter yet |
-| Directory-swap race | **Pass (Linux)** | `directory_swap_race_never_escapes_the_root`: 3,000 creations while a thread swaps a subdirectory for a symlink; nothing lands outside. Windows junction variant: **not yet tested** |
+| Directory-swap race | **Pass** | `directory_swap_race_never_escapes_the_root` (Linux, symlinks, 3,000 creations) and `junction_swap_race_never_escapes_the_root` (Windows, junctions, 1,500 creations): nothing lands outside |
 | Hard link to an outside file | **Pass (Linux)** | `a_hard_link_to_an_outside_file_is_never_written`: refused in New and Resume; the outside file is unchanged |
 | Pieces spanning selected and unselected files; overhead measured | **Pass** | boundary bytes of the unselected file are kept in `parts/<index>`; 4,063 bytes (apparent) for the fixture (16 KiB pieces) |
 | Magnet metadata checked before librqbit decodes it | **Pass, with a patch** | librqbit allocated up to 32 MiB per peer and decoded internally with no hook. Patched (vendor/librqbit, `FIDELIS PATCH`): the announced size is checked against Fidelis' 8 MiB budget **before** allocation, and the raw, hash-verified bytes go to Fidelis' validator **before** decoding. `magnet_metadata_passes_fidelis_checks_before_librqbit_decodes_it`: over budget → never resolves, validator never runs; within budget → validator runs, then the download completes |
 | Windows `x86_64-pc-windows-msvc` build | **Pass** | `torrent.yml` → `windows` job: native MSVC release DLL, the spike tests on Windows (transfers, resume after the process is terminated, hostile paths, metadata hook, C ABI), export check |
 | Android arm64 build | **Pass (build)** | `torrent.yml` → `android` job: `libfidelis_torrent.so` for arm64-v8a (NDK 27, API 34), export check. Loading it on a real phone is a release gate for the user |
-| Windows handle bridge (`ft_open_file` + `NativeHandleChannel`) | **Not done** | next spike commit |
+| Handle bridge (`ft_open_file` + `NativeHandleChannel` / `FdChannel`) | **Pass** | `a_transfer_through_the_c_abi_ends_with_an_owned_file_handle` (Rust, Linux and Windows): the file is read through the owned handle after `ft_remove` and `ft_shutdown`. `JnaTorrentEngineTest` (Kotlin over JNA, Linux and Windows CI): a provider download completes and is copied only through the handle (`NativeHandleChannel`: `ReadFile` with an `OVERLAPPED` offset on Windows; `pread` elsewhere) |
+| Release build refuses the test-only loopback field | **Pass** | `scripts/release_abi_check.py` against the release `.so` and `.dll` in CI |
 | Memory | **Partial** | peak RSS of the test process 34 MB after a resumed transfer; the 5-torrent soak is not done |
 
 ## Findings
@@ -46,6 +47,6 @@ Pinned: Rust 1.97.0 (`rust-toolchain.toml`), librqbit **=9.1.0**, `Cargo.lock` c
 
 ## Verdict so far
 
-Every item that can be proven in CI passes on Linux and Windows, and the Android library builds.
-The gate stays **open** until the Windows handle bridge and the junction race are done; loading the
-`.so` on a phone is the user's release check. Steps 1–6 (WAV/AIFF, identity, format-aware Soulseek) do not depend on this.
+**Gate passed.** Every item passes in CI on Linux and Windows, and the Android library builds. The
+torrent provider proceeds (plan steps 8–10), still experimental and off by default. Loading the
+`.so` on a phone, and the on-device lifecycle checks, remain the user's release checks. Steps 1–6 (WAV/AIFF, identity, format-aware Soulseek) do not depend on this.

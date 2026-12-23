@@ -118,3 +118,39 @@ deleteImportStep:
 DELETE FROM import_steps WHERE task_id = ?;
 openImports:
 SELECT * FROM import_steps WHERE state != 'DB_COMMITTED';
+
+-- Torrent transfer groups (one per torrent): Fidelis' journal of what it asked the engine to hold.
+-- PREPARING → ENGINE_CREATED → ACTIVE; the engine itself keeps no state across restarts, so a group
+-- at ENGINE_CREATED or later is re-added (resume, every piece rechecked) from `torrent` on start.
+CREATE TABLE transfer_groups (
+    group_id TEXT PRIMARY KEY,          -- created by Fidelis first; also the payload directory key (g-<group_id>)
+    state TEXT NOT NULL,                -- PREPARING | ENGINE_CREATED | ACTIVE
+    info_hash TEXT,
+    torrent BLOB,                       -- the .torrent (or bencoded info) needed to re-add it
+    magnet TEXT,
+    title TEXT,
+    selection TEXT NOT NULL,            -- JSON array of selected file indexes
+    seeding INTEGER NOT NULL DEFAULT 0, -- the per-torrent switch (default from settings)
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+
+insertGroup:
+INSERT OR IGNORE INTO transfer_groups(group_id, state, info_hash, torrent, magnet, title, selection, seeding, created_at, updated_at)
+VALUES (?, 'PREPARING', NULL, ?, ?, ?, ?, ?, ?, ?);
+groupById:
+SELECT * FROM transfer_groups WHERE group_id = ?;
+allGroups:
+SELECT * FROM transfer_groups ORDER BY created_at;
+setGroupState:
+UPDATE transfer_groups SET state = ?, updated_at = ? WHERE group_id = ?;
+setGroupTorrent:
+UPDATE transfer_groups SET torrent = ?, info_hash = ?, title = ?, updated_at = ? WHERE group_id = ?;
+setGroupSelection:
+UPDATE transfer_groups SET selection = ?, updated_at = ? WHERE group_id = ?;
+setGroupSeeding:
+UPDATE transfer_groups SET seeding = ?, updated_at = ? WHERE group_id = ?;
+deleteGroup:
+DELETE FROM transfer_groups WHERE group_id = ?;
+providerTasksOfGroup:
+SELECT * FROM provider_tasks WHERE provider = 'torrent' AND provider_task_id LIKE ? || '|%';

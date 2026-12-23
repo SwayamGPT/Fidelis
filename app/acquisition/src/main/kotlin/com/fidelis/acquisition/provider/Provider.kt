@@ -58,8 +58,8 @@ data class ProviderTaskId(val value: String)
 
 data class ProviderCapabilities(val search: Boolean, val fileSelection: Boolean, val resume: Boolean, val seeding: Boolean)
 
-/** What the provider actually listed for a candidate (claims, never verified facts). */
-data class ResolvedCandidate(val user: String, val path: String, val size: Long, val extension: String?)
+/** What the provider actually listed for a candidate (claims, never verified facts). For a torrent, [groupId] and [fileIndex] name the file slot. */
+data class ResolvedCandidate(val user: String, val path: String, val size: Long, val extension: String?, val groupId: String? = null, val fileIndex: Int? = null)
 
 /** A handle on one attempt. Completion is only the [TransferEvent.Completed] event. */
 class DownloadHandle(val providerTaskId: ProviderTaskId, val attempt: AttemptId, val events: StateFlow<TransferEvent>)

@@ -3,9 +3,9 @@ name: Torrent engine (feasibility gate)
 on:
   push:
     branches: ["**"]
-    paths: ["windows/fidelis-torrent/**", ".github/workflows/torrent.yml"]
+    paths: ["windows/fidelis-torrent/**", "app/torrent/**", "app/acquisition/**", "app/library/**", ".github/workflows/torrent.yml"]
   pull_request:
-    paths: ["windows/fidelis-torrent/**", ".github/workflows/torrent.yml"]
+    paths: ["windows/fidelis-torrent/**", "app/torrent/**", "app/acquisition/**", "app/library/**", ".github/workflows/torrent.yml"]
   workflow_dispatch:
 
 concurrency:
@@ -39,6 +39,37 @@ jobs:
         run: |
           cargo build --release
           python3 scripts/release_abi_check.py target/release/libfidelis_torrent.so
+
+  kotlin:
+    name: Kotlin provider over JNA against the real engine (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: windows/fidelis-torrent
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Engine with the test-only policy, and the seeder
+        run: cargo build --features test-policy --examples
+      - name: ":torrent:test (JNA load, transfer, owned handle; NativeHandleChannel on Windows)"
+        working-directory: app
+        shell: bash
+        run: ./gradlew --no-daemon :torrent:test -PtorrentNativeDir="$GITHUB_WORKSPACE/windows/fidelis-torrent/target/debug"
+      - name: The JNA test really ran (not skipped)
+        working-directory: app
+        shell: bash
+        run: |
+          f=torrent/build/test-results/test/TEST-com.fidelis.torrent.JnaTorrentEngineTest.xml
+          grep -q 'skipped="0"' "$f" && grep -q 'failures="0"' "$f"
 
   windows:
     name: Native x86_64-pc-windows-msvc build and tests

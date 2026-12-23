@@ -141,7 +141,11 @@ impl Engine {
             "index": i, "path": p.join("/"), "length": g.lengths[i],
             "selected": g.selected.as_ref().map(|s| s.contains(&i)).unwrap_or(true),
         })).collect();
-        Ok(serde_json::json!({ "group": g.group, "files": files }).to_string())
+        let h = self.session.get(id.into()).context("FT_E_NOT_FOUND")?;
+        let m = h.metadata.load_full().context("no metadata yet")?;
+        let torrent = if m.torrent_bytes.is_empty() { [b"d4:info".as_slice(), &m.info_bytes, b"e"].concat() } else { m.torrent_bytes.to_vec() };
+        Ok(serde_json::json!({ "group": g.group, "info_hash": h.info_hash().as_string(), "name": h.name(),
+            "torrent_b64": base64(&torrent), "files": files }).to_string())
     }
 
     /// Changes the selection: the torrent is re-added (resume) so newly selected files get their
@@ -195,7 +199,7 @@ impl Engine {
         let groups = self.groups.lock().clone();
         let list: Vec<_> = groups.iter().map(|(id, g)| {
             let h = self.session.get((*id).into());
-            serde_json::json!({ "group": g.group, "torrent_id": id, "dir_name": format!("g-{}", g.group),
+            serde_json::json!({ "group": g.group, "torrent_id": id + 1 /* the ABI id */, "dir_name": format!("g-{}", g.group),
                 "info_hash": h.as_ref().map(|h| h.info_hash().as_string()), "state": h.as_ref().map(|h| if h.is_paused() { "paused" } else { "live" }).unwrap_or("missing") })
         }).collect();
         serde_json::Value::Array(list).to_string()
@@ -221,7 +225,24 @@ impl Engine {
 
     pub fn status_json(&self, id: usize) -> anyhow::Result<String> {
         let h = self.session.get(id.into()).context("FT_E_NOT_FOUND")?;
-        Ok(serde_json::to_string(&h.stats())?)
+        let st = h.stats();
+        let v = serde_json::to_value(&st)?;
+        let lengths = self.groups.lock().get(&id).map(|g| g.lengths.clone()).unwrap_or_default();
+        // A stable subset for Fidelis (librqbit's own fields kept for diagnostics).
+        Ok(serde_json::json!({
+            "state": v.get("state").cloned().unwrap_or_default(),
+            "paused": h.is_paused(),
+            "finished": st.finished,
+            "error": st.error,
+            "progress_bytes": st.progress_bytes,
+            "uploaded_bytes": st.uploaded_bytes,
+            "total_bytes": st.total_bytes,
+            "file_progress": st.file_progress,
+            "file_lengths": lengths,
+            "down_bps": st.live.as_ref().map(|l| (l.download_speed.mbps * 1_000_000.0 / 8.0) as u64),
+            "up_bps": st.live.as_ref().map(|l| (l.upload_speed.mbps * 1_000_000.0 / 8.0) as u64),
+            "peers": v.pointer("/live/snapshot/peer_stats/live").cloned(),
+        }).to_string())
     }
 
     /// Changes "Allow LAN peers". Turning it off drops every connection the new policy refuses
@@ -261,3 +282,17 @@ impl Engine {
 }
 
 impl Drop for Engine { fn drop(&mut self) { self.shutdown(); } }
+
+/// Standard base64 (RFC 4648, padded), for the metadata JSON.
+pub fn base64(b: &[u8]) -> String {
+    const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut o = String::with_capacity(b.len().div_ceil(3) * 4);
+    for c in b.chunks(3) {
+        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
+        o.push(A[(n >> 18) as usize & 63] as char);
+        o.push(A[(n >> 12) as usize & 63] as char);
+        o.push(if c.len() > 1 { A[(n >> 6) as usize & 63] as char } else { '=' });
+        o.push(if c.len() > 2 { A[n as usize & 63] as char } else { '=' });
+    }
+    o
+}

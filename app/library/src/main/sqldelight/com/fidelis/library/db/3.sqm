@@ -87,3 +87,17 @@ CREATE TABLE import_steps (
     linked INTEGER NOT NULL DEFAULT 0,
     updated_at INTEGER NOT NULL
 );
+
+-- Step 9: torrent transfer groups.
+CREATE TABLE transfer_groups (
+    group_id TEXT PRIMARY KEY,
+    state TEXT NOT NULL,
+    info_hash TEXT,
+    torrent BLOB,
+    magnet TEXT,
+    title TEXT,
+    selection TEXT NOT NULL,
+    seeding INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
