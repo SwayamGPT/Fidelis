@@ -37,9 +37,28 @@ data class AcquireState(
     val search: SearchState? = null,
     val message: String? = null,
     val diagnostics: String = "",
+    val settings: com.fidelis.acquisition.DownloadSettings = com.fidelis.acquisition.DownloadSettings(),
+    val torrent: TorrentUi = TorrentUi(),
 ) {
     val active get() = downloads.count { it.state !in States.TERMINAL }
 }
+
+/** BitTorrent on this PC (experimental, off by default). */
+data class TorrentUi(
+    val settings: com.fidelis.torrent.TorrentSettings = com.fidelis.torrent.TorrentSettings(),
+    val running: Boolean = false,
+    val error: String? = null,
+    val busy: String? = null,
+    val sheet: com.fidelis.torrent.AddSheet? = null,
+    val groups: List<TorrentRow> = emptyList(),
+    val results: List<TorrentResult> = emptyList(),
+    val searching: Boolean = false,
+)
+
+data class TorrentRow(val groupId: String, val title: String, val progress: Float, val downBps: Long?, val upBps: Long?, val peers: Int?,
+                      val seeding: Boolean, val paused: Boolean, val queued: Boolean, val complete: Boolean, val files: Int)
+
+data class TorrentResult(val title: String, val indexer: String, val size: Long?, val seeders: Int?, val audioCategory: Boolean, val result: com.fidelis.torrent.discovery.DiscoveryResult)
 
 /**
  * Soulseek on this PC through the built-in client (no slskd, no hub): search, album downloads
@@ -58,13 +77,22 @@ class DesktopAcquisition(private val configDir: File, private val musicDir: () -
     private val bg = Executors.newSingleThreadScheduledExecutor { Thread(it, "fidelis-acquire").apply { isDaemon = true } }
     private val library: Library by lazy { Library.open(openDb(File(configDir, "library.db"))) }
     @Volatile private var acquirer: Acquirer? = null
+    private val prefs = java.util.prefs.Preferences.userRoot().node("fidelis/downloads")
+    @Volatile private var torrent: com.fidelis.torrent.TorrentService? = null
+    private val torrentSources = java.util.concurrent.ConcurrentHashMap<String, com.fidelis.torrent.discovery.TorznabSource>()
+    private val space = com.fidelis.acquisition.SpaceLedger(reserveOf = { _state.value.torrent.settings.reserveGb * 1024L * 1024 * 1024 })
+    private val payloadRoot get() = File(System.getenv("LOCALAPPDATA")?.let { File(it, "Fidelis") } ?: configDir, "torrents")
     @Volatile private var search: LiveSearch? = null
 
     private fun update(f: (AcquireState) -> AcquireState) = synchronized(_state) { _state.value = f(_state.value) }
 
     init {
-        update { it.copy(musicDir = musicDir().absolutePath) }
-        creds.load()?.let { (u, p) -> bg.execute { connect(u, p) } }
+        val ds = com.fidelis.acquisition.DownloadSettings.decode(prefs.get("settings", null))
+        val ts = com.fidelis.torrent.TorrentSettings.decode(prefs.get("torrent", null))
+        update { it.copy(musicDir = musicDir().absolutePath, settings = ds, torrent = it.torrent.copy(settings = ts)) }
+        val saved = creds.load()
+        if (saved != null) bg.execute { connect(saved.first, saved.second) }
+        else if (ts.enabled) bg.execute { startTorrents(); ensureEngine() }
         bg.scheduleWithFixedDelay({ refresh() }, 2, 2, TimeUnit.SECONDS)
     }
 
@@ -85,9 +113,9 @@ class DesktopAcquisition(private val configDir: File, private val musicDir: () -
         val server = System.getenv("FIDELIS_SLSK_SERVER")?.split(':')?.takeIf { it.size == 2 }
         val client = SoulseekClient(if (server == null) SoulseekConfig(user, password)
             else SoulseekConfig(user, password, host = server[0], port = server[1].toInt(), listenPort = 0))
-        val a = Acquirer(library, client, File(dir, ".fidelis-work"), FileImportSink(dir),
-            MusicBrainzClient(userAgent = "Fidelis/1.0 ( https://github.com/SwayamGPT/Fidelis )"), "desktop",
-            EngineConfig(musicDir = dir), coverArt = coverArt())
+        if (_state.value.torrent.settings.enabled) startTorrents()
+        val a = newAcquirer(client, dir)
+        acquirer?.close()
         acquirer = a
         client.onState { s ->
             when (s) {
@@ -99,9 +127,157 @@ class DesktopAcquisition(private val configDir: File, private val musicDir: () -
         }
         a.onDownload { d -> refresh(); if (d.state == States.AVAILABLE) { onImported(); rescanSoon() } }
         a.start()
-        a.setSharing(true)
+        a.setShareSettings(_state.value.settings.shareSettings.copy(enabled = true))
         update { it.copy(username = user, musicDir = dir.absolutePath) }
         rescan()
+    }
+
+    private fun newAcquirer(client: SoulseekClient, dir: File) = Acquirer(library, client, File(dir, ".fidelis-work"), FileImportSink(dir),
+        MusicBrainzClient(userAgent = "Fidelis/1.0 ( https://github.com/SwayamGPT/Fidelis )"), "desktop",
+        EngineConfig(musicDir = dir, formatPolicyOf = { _state.value.settings.formatPolicy }, space = space,
+            payloadDirOf = { p -> if (p == "torrent") payloadRoot else File(dir, ".fidelis-work/downloads") }),
+        coverArt = coverArt(), extraProviders = listOfNotNull(torrent?.provider))
+
+    /** Torrents without a Soulseek account: an engine whose Soulseek side never connects. */
+    private fun ensureEngine() {
+        if (acquirer != null || torrent == null) return
+        val dir = musicDir().apply { mkdirs() }
+        val a = newAcquirer(SoulseekClient(SoulseekConfig("-", "-")), dir)
+        a.onDownload { d -> refresh(); if (d.state == States.AVAILABLE) { onImported(); rescanSoon() } }
+        a.start(soulseek = false)
+        acquirer = a
+    }
+
+    // ---- settings ----------------------------------------------------------------------------------
+
+    fun setDownloadSettings(s: com.fidelis.acquisition.DownloadSettings) = bg.execute {
+        prefs.put("settings", s.encode())
+        update { it.copy(settings = s) }
+        acquirer?.let { a -> if (a.client.isLoggedIn) a.setShareSettings(s.shareSettings.copy(enabled = s.sharing)) }
+        rescan()
+    }
+
+    /** Turning torrents on or changing the port restarts the engine (and the acquisition engine, to add the provider). */
+    fun setTorrentSettings(s: com.fidelis.torrent.TorrentSettings) = bg.execute {
+        val old = _state.value.torrent.settings
+        prefs.put("torrent", s.encode())
+        update { it.copy(torrent = it.torrent.copy(settings = s)) }
+        val restart = s.enabled != old.enabled || s.port != old.port
+        if (!restart) { torrent?.apply(s); return@execute }
+        val saved = creds.load()
+        acquirer?.close(); acquirer = null
+        stopTorrents()
+        if (s.enabled) startTorrents()
+        if (saved != null) connect(saved.first, saved.second) else if (s.enabled) ensureEngine()
+    }
+
+    /** API keys are kept with DPAPI, one sealed file per indexer. */
+    fun saveIndexerKey(ref: String, key: String) = CredentialStore(File(configDir, "torznab-$ref.properties")).save(ref, key)
+    private fun indexerKey(ref: String) = CredentialStore(File(configDir, "torznab-$ref.properties")).load()?.second
+
+    fun testIndexer(i: com.fidelis.torrent.TorrentSettings.Indexer, done: (String) -> Unit) = bg.execute {
+        val r = runCatching {
+            val src = com.fidelis.torrent.discovery.TorznabSource(com.fidelis.torrent.discovery.TorznabConfig(i.name, i.url, i.keyRef?.let(::indexerKey), i.insecureHttpConfirmed))
+            kotlinx.coroutines.runBlocking { src.test() }.getOrThrow()
+        }
+        done(r.fold({ c -> "Connected · ${if (c.musicSearch) "music search" else "plain search"} · ${c.audioCategories.size} audio categories" },
+            { e -> com.fidelis.torrent.discovery.SafeHttp.redact(e.message ?: "failed") }))
+    }
+
+    // ---- torrents ----------------------------------------------------------------------------------
+
+    private fun startTorrents() {
+        if (torrent != null) return
+        torrent = runCatching {
+            com.fidelis.torrent.TorrentService(library.db, File(configDir, "torrent-state"), payloadRoot, _state.value.torrent.settings, apiKey = ::indexerKey)
+        }.onFailure { e -> update { it.copy(torrent = it.torrent.copy(running = false, error = "BitTorrent could not start: ${e.message}")) } }.getOrNull()
+        update { it.copy(torrent = it.torrent.copy(running = torrent != null, error = if (torrent != null) null else it.torrent.error)) }
+    }
+
+    private fun stopTorrents() {
+        torrent?.close(); torrent = null
+        update { it.copy(torrent = it.torrent.copy(running = false, groups = emptyList(), sheet = null)) }
+    }
+
+    private fun torrentWork(label: String, f: (com.fidelis.torrent.TorrentService) -> Unit) = bg.execute {
+        val t = torrent ?: run { update { it.copy(torrent = it.torrent.copy(error = "Turn on BitTorrent in Settings first.")) }; return@execute }
+        update { it.copy(torrent = it.torrent.copy(busy = label, error = null)) }
+        runCatching { f(t) }.onFailure { e -> update { it.copy(torrent = it.torrent.copy(error = com.fidelis.torrent.discovery.SafeHttp.redact(e.message ?: e.javaClass.simpleName))) } }
+        update { it.copy(torrent = it.torrent.copy(busy = null)) }
+        refreshTorrents()
+    }
+
+    fun openTorrentFile(f: File) = torrentWork("Reading ${f.name}") { t ->
+        require(f.length() <= 2 * 1024 * 1024) { "a .torrent file larger than 2 MB is refused" }
+        val sheet = t.addTorrentFile(f.readBytes(), f.nameWithoutExtension)
+        update { it.copy(torrent = it.torrent.copy(sheet = sheet)) }
+    }
+
+    fun addMagnet(text: String) = torrentWork("Fetching the file list from peers") { t ->
+        val sheet = t.addMagnet(text.trim())
+        update { it.copy(torrent = it.torrent.copy(sheet = sheet)) }
+    }
+
+    fun addResult(r: TorrentResult) = torrentWork("Getting ${r.title}") { t ->
+        val src = torrentSources[r.indexer]
+        val sheet = t.addResult(r.result, src)
+        update { it.copy(torrent = it.torrent.copy(sheet = sheet)) }
+    }
+
+    /** The Add sheet's choice: one download per picked audio file (artwork goes with the album as its cover). */
+    fun pickTorrentFiles(sheet: com.fidelis.torrent.AddSheet, picked: Set<Int>, seeding: Boolean) = torrentWork("Starting") { t ->
+        ensureEngine()
+        val a = acquirer ?: error("the download engine is not running")
+        val audio = sheet.audio.filter { it.index in picked }
+        require(audio.isNotEmpty()) { "pick at least one audio file" }
+        require(audio.size <= 200) { "a torrent may select at most 200 files" }
+        t.provider.setSeeding(sheet.groupId, seeding)
+        // The album folder's artwork (cover/folder/front first), fetched alongside as the cover.
+        val folder = audio.first().path.substringBeforeLast('/', "")
+        val art = sheet.selectable.filter { it.path.substringBeforeLast('/', "") == folder && com.fidelis.torrent.discovery.RelevanceFilter.ext(it.path) in com.fidelis.torrent.discovery.RelevanceFilter.ARTWORK }
+            .minByOrNull { f -> val n = f.path.substringAfterLast('/').lowercase(); listOf("cover", "folder", "front").indexOfFirst { n.startsWith(it) }.let { if (it < 0) 9 else it } }
+        val ds = a.engine.requestTorrentFiles(audio.map { f -> com.fidelis.acquisition.AcquisitionEngine.TorrentPick(sheet.groupId, f.index, f.path, f.length, null, null, null) }, "desktop", coverPending = art != null)
+        if (art != null) t.fetchCover(sheet.groupId, art.index, File(musicDir(), ".fidelis-work/covers/${sheet.groupId}.img")) { f -> ds.forEach { d -> a.engine.setCover(d.id, f) } }
+        update { it.copy(torrent = it.torrent.copy(sheet = null)) }
+    }
+
+    fun cancelSheet() = torrentWork("Cancelling") { t ->
+        _state.value.torrent.sheet?.let { runCatching { t.provider.removeGroupNow(it.groupId) } }
+        update { it.copy(torrent = it.torrent.copy(sheet = null)) }
+    }
+
+    fun searchTorrents(q: String) {
+        val t = torrent ?: return
+        update { it.copy(torrent = it.torrent.copy(results = emptyList(), searching = true, error = null)) }
+        bg.execute {
+            val found = java.util.concurrent.CopyOnWriteArrayList<TorrentResult>()
+            runCatching {
+                kotlinx.coroutines.runBlocking {
+                    t.search(com.fidelis.torrent.discovery.MusicQuery(null, null, q.trim())).collect { (src, r) ->
+                        torrentSources[src.displayName] = src
+                        found += TorrentResult(r.title, src.displayName, r.size, r.seeders, r.relevance == com.fidelis.torrent.discovery.Relevance.AUDIO, r)
+                        update { it.copy(torrent = it.torrent.copy(results = found.sortedByDescending { x -> x.seeders ?: 0 })) }
+                    }
+                }
+            }.onFailure { e -> update { it.copy(torrent = it.torrent.copy(error = com.fidelis.torrent.discovery.SafeHttp.redact(e.message ?: "search failed"))) } }
+            update { it.copy(torrent = it.torrent.copy(searching = false)) }
+        }
+    }
+
+    fun setSeeding(groupId: String, on: Boolean) = torrentWork("Updating") { it.provider.setSeeding(groupId, on) }
+    fun removeTorrent(groupId: String, deletePayload: Boolean) = torrentWork("Removing") { it.provider.removeGroup(groupId, deletePayload) }
+
+    private fun refreshTorrents() {
+        val t = torrent ?: return
+        val rows = t.provider.groups().map { g ->
+            val st = t.provider.status(g.group_id)
+            val sel = g.selection.trim('[', ']').split(',').mapNotNull { it.trim().toIntOrNull() }
+            val total = sel.sumOf { st?.fileLengths?.getOrNull(it) ?: 0L }
+            val have = sel.sumOf { st?.fileProgress?.getOrNull(it) ?: 0L }
+            TorrentRow(g.group_id, g.title ?: "Torrent", if (total > 0) have.toFloat() / total else 0f, st?.downBps, st?.upBps, st?.peers,
+                g.seeding == 1L, st?.paused == true, false, total > 0 && have == total, sel.size)
+        }
+        update { it.copy(torrent = it.torrent.copy(groups = rows)) }
     }
 
     @Volatile private var rescanQueued = false
@@ -117,7 +293,10 @@ class DesktopAcquisition(private val configDir: File, private val musicDir: () -
         bg.schedule({ update { it.copy(sharing = a.client.sharingEnabled, sharedFiles = a.client.sharedFileCount) } }, 3, TimeUnit.SECONDS)
     }
 
-    private fun refresh() { acquirer?.let { a -> update { it.copy(downloads = a.downloads(), diagnostics = a.client.stats.toString()) } } }
+    private fun refresh() {
+        acquirer?.let { a -> update { it.copy(downloads = a.downloads(), diagnostics = a.client.stats.toString()) } }
+        runCatching { refreshTorrents() }
+    }
 
     fun search(query: String) {
         val a = acquirer ?: return
@@ -149,7 +328,7 @@ class DesktopAcquisition(private val configDir: File, private val musicDir: () -
     fun dismissMessage() = update { it.copy(message = null) }
     fun connectionLog(): String = acquirer?.client?.let { "Fidelis Soulseek log · ${it.stats}\n" + it.logText() } ?: "Not signed in."
 
-    override fun close() { search?.close(); acquirer?.close(); bg.shutdownNow() }
+    override fun close() { search?.close(); acquirer?.close(); torrent?.close(); bg.shutdownNow() }
 
     companion object {
         fun openDb(file: File): app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver {

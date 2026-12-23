@@ -114,6 +114,26 @@ class TorrentProvider(
         q.deleteGroup(groupId)
     }
 
+    /** Selects a file that is not an import task (the album's artwork, fetched as its cover). */
+    fun selectExtra(groupId: String, index: Int) {
+        val g = q.groupById(groupId).executeAsOneOrNull() ?: return
+        val sel = selectionOf(g)
+        if (index !in sel) setSelection(groupId, sel + index)
+    }
+
+    fun fileComplete(groupId: String, index: Int): Boolean = status(groupId)?.fileComplete(index) == true
+
+    /** A fresh owned handle of a completed file of the group (for the cover). */
+    fun openFile(groupId: String, index: Int): TransferSource = engine.openFile(engineId(groupId), index)
+
+    /** Drops a group nobody picked anything from (e.g. an Add sheet that was cancelled). */
+    fun removeGroupNow(groupId: String) {
+        check(q.providerTasksOfGroup(groupId).executeAsList().isEmpty()) { "files of this torrent were already picked" }
+        engineIds.remove(groupId)?.let { engine.remove(it, true) }
+        deleteDir(payloadRoot.resolve(dirName(groupId)))
+        q.deleteGroup(groupId)
+    }
+
     private fun create(g: Transfer_groups) {
         val selection = selectionOf(g)
         val resume = g.state != "PREPARING"

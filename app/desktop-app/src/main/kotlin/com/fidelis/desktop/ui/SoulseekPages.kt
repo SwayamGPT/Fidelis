@@ -1,5 +1,7 @@
 package com.fidelis.desktop.ui
 
+import androidx.compose.foundation.border
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -232,7 +234,7 @@ private fun label(d: DownloadDto): Pair<String, Color> = when (d.state) {
         d.error != null -> "Waiting: ${d.error}" to Fx.c.textSecondary
         else -> "Asking the sender" to Fx.c.textSecondary
     }
-    States.VERIFYING -> "Checking: full decode, frame CRCs, MD5" to Fx.c.onSurface
+    States.VERIFYING -> (if (d.format == null || d.format == "FLAC") "Checking: full decode, frame CRCs, MD5" else "Checking: full decode and structural checks") to Fx.c.onSurface
     States.METADATA_MATCHING -> "Tagging" to Fx.c.onSurface
     States.IMPORTING -> "Adding to your library" to Fx.c.onSurface
     States.AVAILABLE -> "In your library ✓" to Fx.c.success
@@ -249,7 +251,11 @@ private fun DownloadRow(app: DesktopApp, d: DownloadDto, onCancel: () -> Unit, o
             AlbumArt(app.acquire.art, d.artist, d.album, d.album ?: d.title, Fx.shape(8), Modifier.size(44.dp))
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(d.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(d.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                    MiniChip(if (d.provider == "torrent") "BitTorrent" else "Soulseek")
+                    d.format?.let { MiniChip(it) }
+                }
                 Text(listOfNotNull(d.artist, d.album, d.source).joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = Fx.c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 d.quality?.let { q -> Text(q, style = MaterialTheme.typography.labelSmall, color = if (q.startsWith("Verified")) Fx.c.success else Fx.c.warning) }
                 Text(text, style = MaterialTheme.typography.bodySmall, color = color, maxLines = 2)
@@ -285,4 +291,11 @@ private fun pinnedToTop(topKey: Any?): androidx.compose.foundation.lazy.LazyList
         if (state.firstVisibleItemIndex == 0) userScrolled = false
     }
     return state
+}
+
+/** A small label: provider or format. */
+@Composable
+internal fun MiniChip(text: String) {
+    Text(text, style = MaterialTheme.typography.labelSmall, color = Fx.c.textSecondary,
+        modifier = Modifier.border(1.dp, Fx.c.textTertiary.copy(alpha = 0.5f), Fx.shape(6)).padding(horizontal = 6.dp, vertical = 1.dp))
 }

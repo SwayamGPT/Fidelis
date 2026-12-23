@@ -197,11 +197,19 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: windows/fidelis-audio
+          workspaces: |
+            windows/fidelis-audio
+            windows/fidelis-torrent
 
       - name: Build fidelis_audio.dll
         working-directory: windows/fidelis-audio
         run: cargo build --release
+
+      - name: Build fidelis_torrent.dll (release, pinned toolchain; the test-only policy is not compiled in)
+        working-directory: windows/fidelis-torrent
+        run: |
+          cargo build --release
+          Copy-Item target/release/fidelis_torrent.dll ../fidelis-audio/target/release/
 
       - uses: actions/setup-java@v6
         with:
@@ -222,6 +230,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force desktop-app/native/windows | Out-Null
           Copy-Item ../windows/fidelis-audio/target/release/fidelis_audio.dll desktop-app/native/windows/
+          Copy-Item ../windows/fidelis-torrent/target/release/fidelis_torrent.dll desktop-app/native/windows/
           # The MSI's own version must be numeric (the build takes the part before "-").
           ./gradlew --no-daemon :desktop-app:packageMsi "-PappVersionName=$env:VERSION" "-PspotifyClientId=$env:SPOTIFY_CLIENT_ID"
           New-Item -ItemType Directory -Force dist | Out-Null

@@ -104,6 +104,10 @@ object Scopes {
     val source: String? = null,
     /** The authenticity inspection's short label once verified ("Verified 24-bit / 96 kHz", "Likely lossy source"). */
     val quality: String? = null,
+    /** Which provider fetches it: "soulseek" or "torrent" (absent from older hubs). */
+    val provider: String? = null,
+    /** The claimed codec of the chosen file (FLAC, WAV, AIFF); the actual file decides after download. */
+    val format: String? = null,
 )
 
 @Serializable data class CandidateDto(val id: String, val user: String, val filename: String, val sizeBytes: Long, val score: Double, val format: String? = null, val durationMs: Long? = null, val reasons: List<String> = emptyList())

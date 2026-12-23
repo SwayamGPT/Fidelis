@@ -115,17 +115,20 @@ class Acquirer(
     cfg: EngineConfig = EngineConfig(musicDir = workDir),
     /** Fallback covers when a sharer's folder has none (Cover Art Archive). Null in tests. */
     coverArt: CoverArt? = CoverArt(),
+    /** Further providers (BitTorrent), when the user turned them on. */
+    extraProviders: List<com.fidelis.acquisition.provider.AcquisitionProvider> = emptyList(),
 ) : Closeable {
     private val coversDir = File(workDir, "covers").apply { mkdirs() }
     val network = NativeNetwork(client, File(workDir, "downloads").apply { mkdirs() })
-    val engine = AcquisitionEngine(library, network, identity, cfg, sink, coverArt = coverArt)
+    val engine = AcquisitionEngine(library, network, identity, cfg, sink, coverArt = coverArt, extraProviders = extraProviders)
     private val bg = Executors.newCachedThreadPool { Thread(it, "acquirer").apply { isDaemon = true } }
     private val listeners = CopyOnWriteArrayList<(DownloadDto) -> Unit>()
 
     fun onDownload(l: (DownloadDto) -> Unit) { listeners += l }
 
-    fun start() {
-        client.start()
+    /** [soulseek] false: only other providers run (BitTorrent without a Soulseek account). */
+    fun start(soulseek: Boolean = true) {
+        if (soulseek) client.start()
         engine.start { d -> listeners.forEach { runCatching { it(d) } } }
     }
 

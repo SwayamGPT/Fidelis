@@ -1,0 +1,160 @@
+package com.fidelis.torrent
+
+import com.fidelis.library.db.LibraryDatabase
+import com.fidelis.torrent.discovery.DiscoveryResult
+import com.fidelis.torrent.discovery.ManualSource
+import com.fidelis.torrent.discovery.MusicQuery
+import com.fidelis.torrent.discovery.RelevanceFilter
+import com.fidelis.torrent.discovery.TorznabConfig
+import com.fidelis.torrent.discovery.TorznabSource
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flattenMerge
+import kotlinx.coroutines.flow.asFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import java.io.Closeable
+import java.io.File
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.TimeUnit
+
+/** Settings → Downloads → Torrent (experimental). Off by default. API keys are stored by the app (DPAPI / Keystore), not here. */
+@Serializable
+data class TorrentSettings(
+    val enabled: Boolean = false,
+    val indexers: List<Indexer> = emptyList(),
+    /** Seeding default for new torrents (each torrent has its own visible switch). */
+    val seedByDefault: Boolean = true,
+    val downloadLimitKBps: Int = 0,
+    val uploadLimitKBps: Int = 0,
+    /** 0 = a random port. */
+    val port: Int = 0,
+    val allowLan: Boolean = false,
+    val mobileData: Boolean = false,
+    /** Kept free on each volume, in GB. */
+    val reserveGb: Int = 2,
+    /** The one-time notice (IP address visible to peers; only download what you have the right to) was shown. */
+    val noticeAccepted: Boolean = false,
+) {
+    @Serializable
+    data class Indexer(val name: String, val url: String, val keyRef: String? = null, val insecureHttpConfirmed: Boolean = false)
+
+    fun encode(): String = json.encodeToString(serializer(), this)
+
+    companion object {
+        private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+        fun decode(s: String?): TorrentSettings = s?.let { runCatching { json.decodeFromString(serializer(), it) }.getOrNull() } ?: TorrentSettings()
+    }
+}
+
+/** What the Add sheet shows: the group and its files, with only audio and artwork selectable. */
+data class AddSheet(val groupId: String, val title: String?, val files: List<TorrentFile>) {
+    val selectable get() = files.filter { RelevanceFilter.selectable(it.path) }
+    val audio get() = files.filter { RelevanceFilter.ext(it.path) in RelevanceFilter.AUDIO }
+}
+
+/**
+ * The torrent feature for one app process: the engine session, the provider, polling, discovery.
+ * Created only when the user turns torrents on; [close] blocks until the engine has stopped (call it
+ * off the UI thread).
+ */
+class TorrentService(
+    private val db: LibraryDatabase,
+    private val stateDir: File,
+    val payloadRoot: File,
+    settings: TorrentSettings,
+    /** Reads an indexer's API key from the platform store (DPAPI / Android Keystore). */
+    private val apiKey: (String) -> String? = { null },
+    private val openEngine: (TorrentSettings) -> TorrentEngine = { s ->
+        JnaTorrentEngine.open(stateDir, payloadRoot, s.port, TorrentNetworkPolicy(allowLan = s.allowLan))
+    },
+) : Closeable {
+    @Volatile var settings: TorrentSettings = settings; private set
+    private val engine: TorrentEngine = openEngine(settings)
+    val provider = TorrentProvider(db, engine, payloadRoot)
+    private val poller: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor { Thread(it, "fidelis-torrent-poll").apply { isDaemon = true } }
+    @Volatile var lastReconcile: TorrentProvider.ReconcileReport? = null; private set
+
+    init {
+        applyLimits()
+        lastReconcile = provider.reconcile()
+        poller.scheduleWithFixedDelay({ runCatching { provider.poll() } }, 1, 1, TimeUnit.SECONDS)
+    }
+
+    fun apply(s: TorrentSettings) {
+        val lanChanged = s.allowLan != settings.allowLan
+        settings = s
+        applyLimits()
+        if (lanChanged) runCatching { engine.setLan(s.allowLan) } // drops connections the new policy refuses
+    }
+
+    private fun applyLimits() = runCatching { engine.setLimits(settings.downloadLimitKBps * 1024, settings.uploadLimitKBps * 1024) }
+
+    /** A `.torrent` file opened by the user (refused unless it holds audio). */
+    fun addTorrentFile(bytes: ByteArray, title: String? = null): AddSheet {
+        ManualSource.torrent(bytes)
+        val gid = provider.addGroup(bytes, null, title, settings.seedByDefault)
+        return AddSheet(gid, provider.group(gid)?.title, provider.files(gid))
+    }
+
+    /** A pasted magnet: blocks until the metadata arrives (bounded); call it off the UI thread. */
+    fun addMagnet(uri: String): AddSheet {
+        ManualSource.magnet(uri)
+        val gid = provider.addGroup(null, uri, null, settings.seedByDefault)
+        val files = provider.files(gid)
+        if (!RelevanceFilter.hasAudio(files.map { it.path })) { runCatching { provider.removeGroupNow(gid) }; throw IllegalArgumentException("this torrent has no audio files") }
+        return AddSheet(gid, provider.group(gid)?.title, files)
+    }
+
+    /** A discovery result chosen by the user: its `.torrent` is fetched safely, or its magnet used. */
+    fun addResult(r: DiscoveryResult, source: TorznabSource?): AddSheet = when {
+        r.torrentUrl != null && source != null -> addTorrentFile(source.fetchTorrent(r.torrentUrl), r.title)
+        r.magnet != null -> addMagnet(r.magnet)
+        else -> throw IllegalArgumentException("this result has no link")
+    }
+
+    /**
+     * The album's artwork file from the torrent: selected, then (once complete) copied through an owned
+     * handle to [dest], at most 10 MB. [done] gets the file, or null when it does not arrive in time.
+     */
+    fun fetchCover(groupId: String, index: Int, dest: File, timeoutMs: Long = 30 * 60_000L, done: (File?) -> Unit) {
+        runCatching { provider.selectExtra(groupId, index) }.onFailure { done(null); return }
+        val end = System.currentTimeMillis() + timeoutMs
+        poller.execute(object : Runnable {
+            override fun run() {
+                if (provider.fileComplete(groupId, index)) {
+                    val f = runCatching {
+                        provider.openFile(groupId, index).use { src ->
+                            require(src.size in 1..(10L shl 20)) { "artwork too large" }
+                            dest.parentFile?.mkdirs()
+                            java.io.FileOutputStream(dest).channel.use { out -> var pos = 0L; while (pos < src.size) { val n = out.transferFrom(src.channel, pos, src.size - pos); if (n <= 0) break; pos += n } }
+                            dest
+                        }
+                    }.getOrNull()
+                    done(f); return
+                }
+                if (System.currentTimeMillis() > end) { done(null); return }
+                poller.schedule(this, 2, TimeUnit.SECONDS)
+            }
+        })
+    }
+
+    fun sources(): List<TorznabSource> = settings.indexers.mapNotNull { i ->
+        runCatching { TorznabSource(TorznabConfig(i.name, i.url, i.keyRef?.let(apiKey), i.insecureHttpConfirmed)) }.getOrNull()
+    }
+
+    /** Every configured indexer at once; each result keeps its provenance. */
+    @OptIn(kotlinx.coroutines.FlowPreview::class)
+    fun search(q: MusicQuery): Flow<Pair<TorznabSource, DiscoveryResult>> {
+        val s = sources()
+        if (s.isEmpty()) return emptyFlow()
+        return s.asFlow().map { src -> src.search(q).map { src to it } }.flattenMerge()
+    }
+
+    override fun close() {
+        poller.shutdownNow()
+        engine.close()
+    }
+}

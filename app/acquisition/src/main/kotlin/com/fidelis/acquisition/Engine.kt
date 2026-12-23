@@ -225,7 +225,8 @@ class AcquisitionEngine(
                 it.lengthSec?.let { s -> s * 1000L }, it.review) },
             d.created_at, d.updated_at,
             bytes = w.lastBytes, sizeBytes = sel?.size,
-            source = sel?.let { "${it.user} · ${it.filename.split('\\', '/').last()}" }, quality = w.quality)
+            source = sel?.let { if (it.provider == "torrent") "BitTorrent · ${it.filename.split('\\', '/').last()}" else "${it.user} · ${it.filename.split('\\', '/').last()}" }, quality = w.quality,
+            provider = sel?.provider, format = sel?.codec)
     }
 
     // ---- duplicate guard ------------------------------------------------------------------------
@@ -284,7 +285,7 @@ class AcquisitionEngine(
      * Files picked from a torrent: one download (coordinator task) per file, each with its own
      * verification, retry and deduplication; the torrent provider selects the file when it starts.
      */
-    @Synchronized fun requestTorrentFiles(picks: List<TorrentPick>, deviceId: String): List<DownloadDto> {
+    @Synchronized fun requestTorrentFiles(picks: List<TorrentPick>, deviceId: String, coverPending: Boolean = false): List<DownloadDto> {
         require(providers.containsKey("torrent")) { "BitTorrent is off" }
         // The whole selection must fit (library copies + payload) before anything starts.
         cfg.space?.let { sp ->
@@ -299,7 +300,7 @@ class AcquisitionEngine(
             q.insertDownload(id, States.DOWNLOADING, p.artist ?: g.artist, p.title ?: g.title, p.album ?: g.album, null, null, deviceId, now, now)
             save(id, Work(candidates = listOf(StoredCandidate("c0", "torrent", p.path, p.size, 100.0,
                     codec = FormatClaim.of(p.path.substringAfterLast('.', ""), null, null).codec, provider = "torrent", groupId = p.groupId, fileIndex = p.fileIndex)),
-                selected = "c0", picked = true, attemptNo = 1, size = p.size, trackNumber = g.track))
+                selected = "c0", picked = true, attemptNo = 1, size = p.size, trackNumber = g.track, coverPending = coverPending))
             cfg.space?.reserve(id, cfg.space.needsOf(cfg.musicDir, p.size, cfg.payloadDirOf("torrent"), p.size))
             get(id)!!.also { publish(it) }
         }

@@ -23,6 +23,7 @@ dependencies {
     implementation(project(":update")) // updates from GitHub Releases (SHA-256 verified)
     implementation(project(":spotify"))
     implementation(project(":acquisition")) // built-in Soulseek: search, downloads, sharing
+    implementation(project(":torrent")) // BitTorrent (experimental, off by default): librqbit engine over JNA
     implementation("app.cash.sqldelight:sqlite-driver:2.0.2")
     implementation("net.java.dev.jna:jna-platform:5.15.0") // DPAPI for the Soulseek password
     implementation(compose.desktop.currentOs)
