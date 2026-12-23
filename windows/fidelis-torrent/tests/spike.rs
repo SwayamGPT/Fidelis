@@ -430,8 +430,28 @@ fn junction_swap_race_never_escapes_the_root() {
     }
     stop.store(true, Ordering::Relaxed); attacker.join().unwrap();
     println!("SPIKE: junction race: {i} creations, {} junction swaps", swaps.load(Ordering::Relaxed));
-    assert!(swaps.load(Ordering::Relaxed) >= 5, "the attacker swapped the junction in while files were created");
     assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0, "nothing ever landed outside the root");
+
+    // Deterministic halves of the same race (Windows rarely lets the attacker win the timing above):
+    // 1. a junction already in the path is never followed;
+    let r2 = t.path().join("r2"); std::fs::create_dir_all(&r2).unwrap();
+    assert!(std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).arg(r2.join("a")).arg(&outside).stdout(std::process::Stdio::null()).status().unwrap().success());
+    let root2 = Dir::open_ambient_dir(&r2, cap_std::ambient_authority()).unwrap();
+    assert!(open_under(&root2, &["a".into(), "f".into()], Mode::New).is_err(), "a junction component is refused");
+    // 2. a swap right after the parent was opened changes nothing: the file is created through the held handle.
+    let r3 = t.path().join("r3"); std::fs::create_dir_all(r3.join("a")).unwrap();
+    let root3 = Dir::open_ambient_dir(&r3, cap_std::ambient_authority()).unwrap();
+    let held = { use cap_fs_ext::DirExt; root3.open_dir_nofollow("a").unwrap() };
+    match std::fs::rename(r3.join("a"), r3.join("moved")) {
+        Ok(()) => {
+            assert!(std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).arg(r3.join("a")).arg(&outside).stdout(std::process::Stdio::null()).status().unwrap().success());
+            held.create("f").unwrap();
+            assert!(r3.join("moved/f").exists(), "written into the directory that was opened");
+        }
+        // Windows refuses to move a directory Fidelis holds open: the swap cannot happen at all.
+        Err(e) => println!("SPIKE: junction race: an open directory cannot be moved ({e})"),
+    }
+    assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0, "nothing landed outside");
 }
 
 /// The C header and the Rust constants agree (Kotlin's FtError is checked against the same header).
