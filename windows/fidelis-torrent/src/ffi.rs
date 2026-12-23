@@ -131,7 +131,8 @@ fn options(listen_port: u16, json: Option<&str>) -> Result<EngineOptions, String
 
 /// # Safety
 /// Strings are NUL-terminated UTF-8; `network_policy_json` may be NULL (production defaults); `out`
-/// non-NULL. `state_dir` holds Fidelis' own engine journal (librqbit persistence is not used).
+/// non-NULL. `state_dir` holds Fidelis' engine state (the DHT routing table, `dht.json`); librqbit's
+/// own session persistence is not used.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ft_session_new(state_dir: *const c_char, payload_root: *const c_char, listen_port: u16, network_policy_json: *const c_char, out: *mut u64) -> i32 {
     guard(|| {
@@ -143,6 +144,8 @@ pub unsafe extern "C" fn ft_session_new(state_dir: *const c_char, payload_root: 
         let _l = lifecycle().lock();
         if sessions().lock().values().any(|s| s.engine.is_some()) { set_error("a session is already live".into()); return FT_E_DUPLICATE; }
         if let Err(e) = std::fs::create_dir_all(state) { set_error(format!("state_dir: {e}")); return FT_E_IO; }
+        let mut opts = opts;
+        opts.state_dir = Some(std::path::PathBuf::from(state));
         match Engine::new(std::path::Path::new(root), opts) {
             Ok(e) => {
                 let generation = NEXT_GEN.fetch_add(1, Ordering::Relaxed);

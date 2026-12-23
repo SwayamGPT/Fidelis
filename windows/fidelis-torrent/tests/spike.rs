@@ -58,7 +58,7 @@ fn walk(p: &Path) -> Vec<PathBuf> {
 
 fn trace() { let _ = tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::from_default_env()).with_test_writer().try_init(); }
 
-fn engine(dir: &Path) -> Engine { Engine::new(dir, EngineOptions { dht: false, listen_port: None, trackers: false, policy: fidelis_torrent::policy::Policy::for_tests() }).unwrap() }
+fn engine(dir: &Path) -> Engine { Engine::new(dir, EngineOptions { dht: false, listen_port: None, trackers: false, policy: fidelis_torrent::policy::Policy::for_tests(), state_dir: None }).unwrap() }
 
 #[test]
 fn selective_download_resume_corruption_and_seeding() {
@@ -646,4 +646,39 @@ fn bencode_and_paths_survive_mutation_fuzzing() {
         }
     }
     println!("SPIKE: bencode fuzz: 20,000 mutated inputs, slowest parse {worst:?}");
+}
+
+/// Android has no desktop "project directory" (librqbit's default DHT state location): with the DHT
+/// on, the session starts and its state goes to Fidelis' own state folder. Run in a child process with no HOME or XDG folders.
+#[test]
+fn the_dht_starts_without_a_desktop_home_directory() {
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "dht_session_in_a_process_without_home", "--ignored", "--nocapture", "--test-threads=1"])
+        .env_remove("HOME").env_remove("XDG_CONFIG_HOME").env_remove("XDG_DATA_HOME").env_remove("XDG_CACHE_HOME")
+        .env_remove("APPDATA").env_remove("LOCALAPPDATA").env_remove("USERPROFILE")
+        .output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success() && text.contains("1 passed"), "{text}");
+}
+
+#[test]
+#[ignore]
+fn dht_session_in_a_process_without_home() {
+    let t = tempfile::tempdir().unwrap();
+    let state = CString::new(t.path().join("state").to_string_lossy().as_bytes()).unwrap();
+    let root = CString::new(t.path().join("payload").to_string_lossy().as_bytes()).unwrap();
+    let pol = CString::new(r#"{"dht": true, "trackers": false}"#).unwrap();
+    let mut h = 0u64;
+    let rc = unsafe { ft_session_new(state.as_ptr(), root.as_ptr(), 0, pol.as_ptr(), &mut h) };
+    if rc != FT_OK {
+        let m = ft_last_error_message();
+        let s = String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(m.ptr, m.len) }).to_string();
+        ft_buf_free(m);
+        panic!("session failed: {s}");
+    }
+    assert_eq!(ft_shutdown(h), FT_OK);
+    // The routing table is kept in Fidelis' state folder (never an OS "project directory").
+    let c = fidelis_torrent::engine::dht_config(Some(&t.path().join("state")));
+    assert_eq!(c.persistence.unwrap().config_filename, Some(t.path().join("state/dht.json")));
+    assert!(fidelis_torrent::engine::dht_config(None).persistence.is_none(), "no folder: nothing kept, no OS default");
 }

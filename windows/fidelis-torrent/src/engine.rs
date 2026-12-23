@@ -18,11 +18,26 @@ pub struct EngineOptions {
     /// Trackers on (production) or off (isolated tests).
     pub trackers: bool,
     pub policy: crate::policy::Policy,
+    /**
+     * Where the DHT keeps its routing table (`dht.json`). Always an explicit path: librqbit's
+     * default asks the OS for a desktop "project directory", which Android does not have (the
+     * session then failed to start). None: the DHT keeps nothing between runs.
+     */
+    pub state_dir: Option<std::path::PathBuf>,
+}
+
+/// The DHT's settings: its state file is always an explicit path in Fidelis' state folder (or none),
+/// never librqbit's default, which asks the OS for a desktop "project directory" (absent on Android).
+pub fn dht_config(state_dir: Option<&std::path::Path>) -> librqbit::DhtSessionConfig {
+    librqbit::DhtSessionConfig {
+        persistence: state_dir.map(|d| librqbit::dht::DhtPersistenceConfig { config_filename: Some(d.join("dht.json")), ..Default::default() }),
+        ..Default::default()
+    }
 }
 
 impl EngineOptions {
     pub fn production(listen_port: Option<u16>, allow_lan: bool) -> Self {
-        EngineOptions { dht: true, listen_port, trackers: true, policy: crate::policy::Policy::production(allow_lan) }
+        EngineOptions { dht: true, listen_port, trackers: true, policy: crate::policy::Policy::production(allow_lan), state_dir: None }
     }
 }
 
@@ -78,7 +93,7 @@ impl Engine {
             ..Default::default()
         };
         let session = rt.block_on(Session::new_with_opts(payload_root.to_path_buf(), SessionOptions {
-            dht: if opts.dht { Some(Default::default()) } else { None },
+            dht: if opts.dht { Some(dht_config(opts.state_dir.as_deref())) } else { None },
             persistence: None,
             listen: Some(listen),
             fastresume: false,
