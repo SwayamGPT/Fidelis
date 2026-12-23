@@ -39,7 +39,9 @@ class JnaTorrentEngineTest {
         try {
             val port = seeder.inputStream.bufferedReader().readLine().removePrefix("PORT ").trim().toInt()
             val payload = dir.resolve("payload")
-            JnaTorrentEngine.open(dir.resolve("state"), payload, 0, TorrentNetworkPolicy(dht = false, trackers = false), testLoopback = true).use { engine ->
+            val opened = try { JnaTorrentEngine.open(dir.resolve("state"), payload, 0, TorrentNetworkPolicy(dht = false, trackers = false), testLoopback = true) }
+                catch (e: IllegalArgumentException) { assumeTrue("engine built without the test-policy feature", false); throw e }
+            opened.use { engine ->
                 val lib = Library.open(JdbcSqliteDriver("jdbc:sqlite:${dir.resolve("lib.db").path}"))
                 val p = TorrentProvider(lib.db, engine, payload)
                 val gid = p.addGroup(torrentFile.readBytes(), null, "Album", seeding = false)

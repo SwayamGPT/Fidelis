@@ -189,21 +189,38 @@ class Acquirer(
         ids.forEach { engine.setCover(it, got) }
     }
 
-    /** Rebuilds what this device shares from its library. [open] reads a library file by its path/URI. */
-    fun refreshShares(open: (String) -> InputStream) = bg.execute { client.setShares(sharesOf(library, open)) }
+    @Volatile var shareSettings: ShareSettings = ShareSettings(); private set
+    @Volatile private var metered = false
 
-    fun setSharing(on: Boolean) = client.setSharing(on)
+    /** Rebuilds what this device shares from its library. [open] reads a library file by its path/URI. */
+    fun refreshShares(open: (String) -> InputStream) = bg.execute { client.setShares(sharesOf(library, open, shareSettings)) }
+
+    fun setSharing(on: Boolean) { shareSettings = shareSettings.copy(enabled = on); applySharing() }
+
+    /** The per-service controls; rebuild the shares with [refreshShares] after a folder or format change. */
+    fun setShareSettings(s: ShareSettings) { shareSettings = s; client.setUploadLimits(s.uploadSlots, s.uploadLimitBps); applySharing() }
+
+    /** The network became metered (mobile data) or not: uploads follow "uploads on mobile data". */
+    fun setMetered(m: Boolean) { metered = m; applySharing() }
+
+    private fun applySharing() = client.setSharing(shareSettings.enabled && (!metered || shareSettings.uploadsOnMobileData))
 
     companion object {
-        /** Virtual paths: `@@fidelis\Artist\Album (Year)\NN Title.flac`. Local paths never leave the device. */
-        fun sharesOf(library: Library, open: (String) -> InputStream): ShareIndex {
+        /**
+         * Virtual paths: `@@fidelis\Artist\Album (Year)\NN Title.<ext>`, the extension of the file's own
+         * codec. Local paths never leave the device. Only what [settings] allows is shared: by default
+         * verified files of every shareable codec.
+         */
+        fun sharesOf(library: Library, open: (String) -> InputStream, settings: ShareSettings = ShareSettings()): ShareIndex {
             fun clean(s: String) = s.replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "_").trim().ifBlank { "_" }
             val seen = HashSet<String>()
             val entries = library.db.catalogQueries.sharedTracks().executeAsList().mapNotNull { t ->
+                if (!settings.allows(t.path, t.codec, t.verification_state)) return@mapNotNull null
+                val ext = com.fidelis.codec.flac.AudioFormats.byCodec(t.codec)?.extensions?.let { e -> e.firstOrNull { t.path.lowercase().endsWith(".$it") } ?: e.first() } ?: "flac"
                 val album = t.album?.let { a -> clean(a) + (t.year?.let { " ($it)" } ?: "") } ?: "Singles"
                 val num = t.position?.let { "%02d ".format(it) } ?: ""
-                var path = "@@fidelis\\${clean(t.artist_name)}\\$album\\$num${clean(t.title)}.flac"
-                if (!seen.add(path)) path = path.removeSuffix(".flac") + " (${seen.size}).flac"
+                var path = "@@fidelis\\${clean(t.artist_name)}\\$album\\$num${clean(t.title)}.$ext"
+                if (!seen.add(path)) path = path.removeSuffix(".$ext") + " (${seen.size}).$ext"
                 val secs = if (t.sample_rate > 0) (t.total_samples / t.sample_rate).toInt() else 0
                 SharedEntry(FileInfo(path, t.file_size, mapOf(Attr.DURATION to secs, Attr.SAMPLE_RATE to t.sample_rate.toInt(), Attr.BIT_DEPTH to t.bits_per_sample.toInt()))) { open(t.path) }
             }
