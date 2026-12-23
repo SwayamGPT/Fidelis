@@ -516,11 +516,23 @@ fn rss_kib() -> u64 {
         .split_whitespace().nth(1).unwrap().parse().unwrap()
 }
 
-/// The soak (plan: memory proof): 5 concurrent torrents, selective downloads across piece
-/// boundaries, then seeding; seeders run in other processes so only the engine is measured.
+/// The soak (plan: memory proof), measured in a fresh process (an earlier test's freed memory would
+/// skew the RSS baseline): 5 concurrent torrents, selective downloads across piece boundaries, then
+/// seeding; seeders run in other processes so only the engine is measured.
 #[cfg(target_os = "linux")]
 #[test]
 fn memory_soak_five_torrents() {
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "memory_soak_in_a_fresh_process", "--ignored", "--nocapture", "--test-threads=1"]).output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
+    for l in text.lines().filter(|l| l.starts_with("SPIKE")) { println!("{l}"); }
+    assert!(out.status.success() && text.contains("1 passed"), "{text}");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore]
+fn memory_soak_in_a_fresh_process() {
     let seed_bin = std::env::current_exe().unwrap().parent().unwrap().parent().unwrap().join("examples/seed");
     if !seed_bin.exists() { println!("SPIKE: soak skipped (examples/seed not built)"); return; }
     let t = tempfile::tempdir().unwrap();
