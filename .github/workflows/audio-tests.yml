@@ -68,7 +68,9 @@ jobs:
   licence:
     name: Licence audit
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - run: ./scripts/licence-audit.sh
+      - name: Cargo licence audit (SPDX elections, notices, MPL sources)
+        run: python3 scripts/cargo-licence-audit.py --check --notices "$RUNNER_TEMP/notices.txt" --mpl-sources "$RUNNER_TEMP/mpl.tar.gz"

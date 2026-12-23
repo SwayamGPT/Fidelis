@@ -169,4 +169,26 @@ class LibraryIdentityTest {
         assertEquals("PENDING", one.verification_state); assertNull(one.pcm_sha256)
         assertNotNull(fq.fileById(1).executeAsOneOrNull())
     }
+
+    /** The database written by the released v3 app (testdata/db/README.md) migrates to v4 with nothing lost. */
+    @Test fun theReleasedV3DatabaseMigrates() {
+        val f = File(root, "v3-release.db")
+        File("testdata/db/v3-release.db").copyTo(f)
+        fun count(sql: String) = JdbcSqliteDriver("jdbc:sqlite:${f.path}").use { d -> d.executeQuery(null, sql, { c -> c.next(); app.cash.sqldelight.db.QueryResult.Value(c.getLong(0)!!) }, 0).value }
+        val playlists = count("SELECT count(*) FROM playlist_entries"); val plays = count("SELECT count(*) FROM playback_history")
+        val files = count("SELECT count(*) FROM audio_files"); val recordings = count("SELECT count(*) FROM recordings")
+        assertTrue(playlists > 0 && plays > 0 && files == 5L)
+        val lib = Library.open(JdbcSqliteDriver("jdbc:sqlite:${f.path}"))
+        assertEquals(4L, count("PRAGMA user_version"))
+        assertEquals(files, count("SELECT count(*) FROM audio_files"), "no file row is deleted")
+        assertEquals(recordings, count("SELECT count(*) FROM recordings"))
+        assertEquals(playlists, count("SELECT count(*) FROM playlist_entries"), "playlists survive")
+        assertEquals(plays, count("SELECT count(*) FROM playback_history"), "play history survives")
+        assertEquals(1L, count("SELECT count(*) FROM audio_files WHERE duplicate_of IS NOT NULL"), "the copy is marked, not deleted")
+        assertEquals(0L, count("SELECT count(*) FROM (SELECT content_sha256 FROM audio_files WHERE content_sha256 IS NOT NULL GROUP BY 1 HAVING count(*) > 1)"))
+        assertEquals(1L, count("SELECT count(*) FROM audio_files WHERE codec = 'DSD' AND verification_state = 'NOT_APPLICABLE'"))
+        assertEquals(4L, count("SELECT count(*) FROM audio_files WHERE codec = 'FLAC' AND verification_state = 'PENDING' AND pcm_sha256 IS NULL"))
+        assertEquals(0L, count("SELECT count(*) FROM playback_history WHERE file_id IN (SELECT id FROM audio_files WHERE duplicate_of IS NOT NULL)"), "history is re-pointed to the canonical row")
+        assertTrue(lib.db.catalogQueries.allTracks().executeAsList().isNotEmpty())
+    }
 }

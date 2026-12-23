@@ -94,6 +94,9 @@ jobs:
           rustup target add aarch64-linux-android
           cargo install cargo-ndk --locked
           cargo ndk -t arm64-v8a --platform 34 -o ../../app/android-app/src/main/jniLibs build --release
+          # Bundled notices for every shipped Rust crate; fails if a notice is missing.
+          mkdir -p ../../app/android-app/src/main/assets
+          python3 ../../scripts/cargo-licence-audit.py --check --notices ../../app/android-app/src/main/assets/THIRD-PARTY-NOTICES-rust.txt
 
       - name: Unit tests, lint, debug APK
         run: >-
@@ -240,6 +243,8 @@ jobs:
           New-Item -ItemType Directory -Force desktop-app/native/windows | Out-Null
           Copy-Item ../windows/fidelis-audio/target/release/fidelis_audio.dll desktop-app/native/windows/
           Copy-Item ../windows/fidelis-torrent/target/release/fidelis_torrent.dll desktop-app/native/windows/
+          python ../scripts/cargo-licence-audit.py --check --notices desktop-app/native/windows/THIRD-PARTY-NOTICES-rust.txt
+          if ($LASTEXITCODE -ne 0) { throw "licence notices incomplete" }
           # The MSI's own version must be numeric (the build takes the part before "-").
           ./gradlew --no-daemon :desktop-app:packageMsi "-PappVersionName=$env:VERSION" "-PspotifyClientId=$env:SPOTIFY_CLIENT_ID"
           New-Item -ItemType Directory -Force dist | Out-Null
@@ -352,6 +357,9 @@ jobs:
           rustup target add aarch64-linux-android
           cargo install cargo-ndk --locked
           cargo ndk -t arm64-v8a --platform 34 -o ../../app/android-app/src/main/jniLibs build --release
+          # Bundled notices for every shipped Rust crate; fails if a notice is missing.
+          mkdir -p ../../app/android-app/src/main/assets
+          python3 ../../scripts/cargo-licence-audit.py --check --notices ../../app/android-app/src/main/assets/THIRD-PARTY-NOTICES-rust.txt
 
       - name: Restore signing keystore
         id: signing
@@ -424,6 +432,15 @@ jobs:
           cp "$src" "$out/$name"
           (cd "$out" && sha256sum "$name" > "$name.sha256")
           echo "dir=$out" >> "$GITHUB_OUTPUT"
+
+      - name: Third-party notices and MPL-2.0 sources (published with the release, MPL-2.0 section 3.2)
+        working-directory: ${{ github.workspace }}
+        env:
+          DIR: ${{ steps.apk.outputs.dir }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          python3 scripts/cargo-licence-audit.py --check --notices "$DIR/THIRD-PARTY-NOTICES-rust.txt" --mpl-sources "$DIR/third-party-sources-$TAG.tar.gz"
+          (cd "$DIR" && sha256sum "third-party-sources-$TAG.tar.gz" > "third-party-sources-$TAG.tar.gz.sha256")
 
       - name: Attach to GitHub Release
         env:

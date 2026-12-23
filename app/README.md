@@ -171,6 +171,28 @@ Setup is automatic apart from two one-time steps that only you can do:
 
 Both Spotify screens show these values with copy buttons and turn errors such as "Invalid redirect URI" into the exact entry to add. Fidelis stores only the OAuth token: `%APPDATA%\Fidelis\spotify-token.json` on Windows, app-private storage on Android. Disconnect deletes it.
 
+## Formats, verification and identity
+- **Formats:** FLAC, WAV (RIFF, RF64, BW64; PCM 8–32-bit, extensible, multichannel up to 32) and AIFF/AIFC (`NONE`, `sowt`) play, tag, verify and share like FLAC; DSD (DSF/DFF) as before. Float WAV and compressed AIFC are recognised and refused. 8-bit sources play in a 16-bit container, losslessly.
+- **What "verified" means, exactly** (the same words everywhere):
+  - FLAC: "Complete decode and embedded checksums passed" (frame CRCs and STREAMINFO MD5), or "…frame CRCs passed; no stream MD5".
+  - WAV/AIFF: "Complete decode and structural checks passed; no embedded checksum available".
+  - Damaged (truncated, malformed, a checksum mismatch): playable up to the damage, never merged, never imported by acquisition.
+- **Same audio, different container:** a FLAC, a WAV and an AIFF of the same samples share one Canonical PCM identity (`docs/canonical-pcm.md`) and form one mastering variant; the duplicates view lists them.
+- **Upgrading an existing library:** schema v4 opens at once; fingerprints are filled in by background verification ("verification pending" until then). Duplicate rows from older versions are marked, never deleted.
+
+## Downloads: format preference and sharing (Settings → Downloads)
+- **Format order** (FLAC, WAV, AIFF by default), applied per track: a higher quality tier always wins; within a tier, the first format in your order. **Lossy as a last resort** is off; **minimum quality** filters by valid bits. Nothing is transcoded; the downloaded file is checked against the claim.
+- **Sharing on Soulseek:** on/off, formats, only verified files (default), upload slots and a total speed limit. On the phone it follows Wi-Fi and battery. Library availability, Soulseek sharing and torrent seeding are separate switches.
+
+## BitTorrent (experimental, off by default)
+- Turn it on in **Settings → BitTorrent (experimental)**; a one-time notice says that downloading and seeding show your IP address to every peer, and to download only what you have the right to.
+- **Add:** paste a magnet, open a `.torrent`, or search your own **Torznab** indexers (Jackett, Prowlarr…; nothing is bundled; keys sealed with DPAPI or the Android Keystore; plain HTTP to a remote indexer needs confirmation). Results are music only: video, programs and archives are never shown or selectable.
+- **Each picked track** is its own download with the same verify → tag → import journal; the album folder's artwork becomes the cover.
+- **Ownership:** the torrent payload is never modified; seeding always reads it, never your library copy. Removing a torrent is allowed once its tracks are imported and seeding has stopped; deleting the download is a separate choice.
+- **Engine:** librqbit (pinned, vendored with small marked patches) in `windows/fidelis-torrent`, behind a C ABI (JNA on Windows, JNI on Android arm64). Every file is created relative to a private directory handle; paths are validated before anything is written; a network policy refuses loopback, link-local and (unless "Allow LAN peers") private addresses for every tracker and peer. See `windows/fidelis-torrent/SPIKE.md`.
+- **Android:** transfers run in a user-initiated data transfer job with its notification; seeding happens only while Fidelis is open or that job runs. "Paused by Android" continues by itself; a stop from the Task Manager waits for your Resume.
+- **Windows:** the Torrents page (Discover); seeding continues in the background while the player runs.
+
 ## Soulseek on the phone and the Windows player
 Both apps have their own Soulseek client: no PC, no slskd, no hub.
 - **Sign in:** under **Search**. A new username and password create the account on first sign-in, and Soulseek cannot reset passwords. The password is kept in the Android Keystore (AES-GCM) or sealed with Windows DPAPI.

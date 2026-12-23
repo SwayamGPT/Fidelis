@@ -23,3 +23,5 @@ android/spotify-remote/libs/
 !android/spotify-remote/spike-debug.keystore
 app/android-app/src/test/snapshots/
 app/android-app/src/main/jniLibs/
+app/android-app/src/main/assets/THIRD-PARTY-NOTICES-rust.txt
+app/desktop-app/native/

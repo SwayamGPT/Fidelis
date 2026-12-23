@@ -406,14 +406,17 @@ fn junction_swap_race_never_escapes_the_root() {
     let attacker = { let stop = stop.clone(); let swaps = swaps.clone(); let rp = root_p.clone(); std::thread::spawn(move || {
         let (a, j) = (rp.join("a"), rp.join("j"));
         let mut n = 0u32;
+        // The junction is either parked at "j" or swapped in at "a"; it is never moved anywhere else.
+        let is_junction = |p: &std::path::Path| std::fs::symlink_metadata(p).map(|m| { use std::os::windows::fs::MetadataExt; m.file_attributes() & 0x400 != 0 }).unwrap_or(false);
         while !stop.load(Ordering::Relaxed) {
-            // Move the real directory away (if it exists), put the junction in its place, then back.
             n += 1;
+            // Move the real directory away (only if "a" is not the junction), swap the junction in, then park it again.
+            if is_junction(&a) { let _ = std::fs::rename(&a, &j); continue; } // park it first
             let _ = std::fs::rename(&a, rp.join(format!("old{n}")));
             if std::fs::rename(&j, &a).is_ok() {
                 swaps.fetch_add(1, Ordering::Relaxed);
                 std::thread::yield_now();
-                let _ = std::fs::rename(&a, &j);
+                for _ in 0..1000 { if std::fs::rename(&a, &j).is_ok() { break; } std::thread::yield_now(); }
             }
         }
     }) };

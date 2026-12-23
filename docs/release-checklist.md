@@ -18,7 +18,12 @@ summary. Hardware items are filled from `docs/hardware/`; they never come from C
 | 11 | Authenticity calibration | `InspectorTest`: 0 Strong on the genuine corpus | CI |
 | 12 | Hardware results documented | `docs/hardware/*.yaml` and `docs/hardware-matrix.md` updated for this release | person |
 | 14 | Cross-platform determinism | Golden SHA-256 decode tests pass on Linux and Windows (App workflow, both jobs) | CI |
-| 13 | Licence audit | `scripts/licence-audit.sh` (every dependency listed; no GPL headers) | CI |
+| 13 | Licence audit | `scripts/licence-audit.sh` (every dependency listed; no GPL headers); `scripts/cargo-licence-audit.py --check` (every shipped Rust crate's SPDX expression elected from the allow-list; notices complete; MPL-2.0 sources attached to the release) | CI |
+| 16 | Codecs: WAV/AIFF decode, tags and verification | `GoldenIdentityTest` (flac/ffmpeg fixtures, identical canonical PCM across FLAC/WAV/AIFF), `ContainerStructureTest` (incl. fuzzing), `ContainerTagWriterTest` (RF64 boundaries, crash journal), `FormatsPlaybackTest` (gapless, seek, 8-bit) | CI |
+| 17 | Library identity | `LibraryIdentityTest` (schema v4 migration with duplicates, merge rules, header/format authority), migration from the released v3 database | CI |
+| 18 | Provider contract | `ProviderTest`, `EngineFormatsTest`, `TorrentProviderTest` (attempts, PAYLOAD_LOST, reconciliation matrix), `TorrentImportTest` (payload unchanged while seeding) | CI |
+| 19 | Torrent engine | Torrent workflow: Linux, native Windows and Android builds; spike tests (paths, races, hard links, metadata hook, network policy, C ABI, memory soak); JNA transfer on Linux and Windows; release library refuses the test-only policy | CI |
+| 20 | On-device evidence | `docs/release-evidence/<version>.md` filled from real checks (WAV/AIFF bit-perfect, Soulseek WAV download, `.so` loads, magnet with seeding on/off, kill/reboot/force stop) | person |
 | 15 | Themes readable and isolated from audio | `:design:test` (32 combinations, WCAG contrast); `DesktopThemeTest` (16 Windows screenshots, rapid switching during gapless playback stays bit-exact); Android themes checked on a phone | CI + person |
 
 ## Notes

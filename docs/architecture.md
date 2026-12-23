@@ -66,6 +66,15 @@ JVM-only libraries stay in platform source sets.
 
 A ReleaseTrack links to a variant only when the evidence is strong enough; otherwise it stays marked as unresolved.
 
+**Three identities, kept distinct** (format-agnostic since schema v4):
+- **Recording:** which musical recording this is (metadata match links only here).
+- **Mastering:** which exact PCM content: `pcm_sha256 + pcm_format` (Canonical PCM v1, [`canonical-pcm.md`](canonical-pcm.md)). Files join one mastering variant only when both are VERIFIED and the canonical header and digest are equal, so a FLAC, a WAV and an AIFF of the same samples are one variant; a damaged, pending or DSD file never merges. `pcm_header` is authoritative; `pcm_format` is a derived index.
+- **File:** `file_sha256` of the final, tagged file (unique in the library; a byte-identical import is linked, not stored twice).
+
+**Codec registry:** `AudioFormats` (codec-flac) lists every codec with its extensions, MIME types, lossless flag and decoder; scanning, MediaStore selection, acquisition and the UI read it instead of hard-coded `.flac`. FLAC, WAV (RIFF/RF64/BW64), AIFF/AIFC and DSD are decoded; float WAV is recognised and refused.
+
+**Verification states:** VERIFIED, DAMAGED, PENDING (not yet checked or a transient error, retried), NOT_APPLICABLE (DSD for PCM identity). The wording is one string set (`VerificationWording`); WAV/AIFF never show a bare "Verified": "Complete decode and structural checks passed; no embedded checksum available". Verification is not authenticity: the inspector's result is a *source assessment*.
+
 AudioFile also stores `file_size`, `modified_at`, `scan_state`, `last_verified_at`, `audio_fingerprint` (similarity evidence only) and `metadata_source`.
 
 ## Playback resolution
@@ -117,7 +126,13 @@ Notes:
 - Every Spotify playback surface shows cover art, metadata, attribution and a link back.
 - Spotify metadata is attributed and linked back to Spotify.
 
-## Acquisition (built-in Soulseek client; slskd optional)
+## Acquisition (built-in Soulseek client; slskd optional; BitTorrent experimental)
+**The provider rule:** a provider supplies bytes and transfer metadata; it never establishes audio identity, quality or library integrity. Fidelis inspects, verifies and owns the resulting file. The boundary is `AcquisitionProvider` (acquisition/provider): attempts (`TaskId#n`) journalled before a transfer starts, terminal records journalled before they are announced, `lookup` as the provider's durable answer, and `openCompleted` handing the importer a fresh, validated read *handle* (never a path). A completed record can be revoked once, by `PAYLOAD_LOST`, which leads to a new attempt. Providers: Soulseek (`provider_tasks`) and BitTorrent (`windows/fidelis-torrent` via `app/torrent`: transfer groups, one task per file, the payload kept unmodified for seeding).
+
+**Import journal** (`import_steps`, every provider): PREPARED → COPIED → VERIFIED → TAGGED → PROMOTED → DB_COMMITTED, with `transfer_sha256` (as copied) and `file_sha256` (after tagging) kept apart, `pcm_sha256` recomputed after tagging, and state-by-state recovery on start. Tag rewrites are serialised globally (one `.part` at a time); free space is reserved per volume before a selection starts.
+
+**Format preference:** per track; quality tier first (valid bits and rate), then the user's format order (FLAC > WAV > AIFF by default), lossless only unless lossy is allowed as a last resort; never transcoded. Claims rank candidates; the actual file decides after download.
+
 The engine talks to a `PeerNetwork`: `NativeNetwork` (the built-in client, on the phone and the Windows player) or `SlskdNetwork` (the hub). The final move goes through an `ImportSink`: a folder on the desktop and the hub, MediaStore (`Music/Fidelis`, `IS_PENDING` until complete) on the phone.
 
 The protocol follows the Nicotine+ documentation:
