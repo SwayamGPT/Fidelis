@@ -115,6 +115,9 @@ object Codecs {
 object Decoders {
     enum class Kind { FLAC, DSF, DFF, WAV, AIFF, UNKNOWN }
 
+    /** Containers of PCM audio (inspection, loudness and canonical identity apply). */
+    val PCM_KINDS = setOf(Kind.FLAC, Kind.WAV, Kind.AIFF)
+
     fun sniff(src: ByteSource): Kind {
         val h = Codecs.head(src)
         if (h.size < 4) return Kind.UNKNOWN

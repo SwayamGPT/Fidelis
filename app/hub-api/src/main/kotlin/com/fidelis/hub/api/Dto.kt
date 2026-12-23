@@ -44,6 +44,10 @@ object Scopes {
     val sourceAuthenticity: String,
     val mastering: String? = null,
     val state: String,
+    /** FLAC, WAV, AIFF or DSD (older hubs omit it: FLAC). */
+    val codec: String = "FLAC",
+    /** PENDING | VERIFIED | DAMAGED | NOT_APPLICABLE (older hubs omit it). */
+    val verificationState: String? = null,
 )
 
 @Serializable data class TrackDto(

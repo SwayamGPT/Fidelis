@@ -233,7 +233,7 @@ private fun AlbumTile(r: AllReleases, artPath: String?, tracks: List<AllTracks>,
 private fun AlbumPage(a: AllReleases, all: List<AllTracks>, playingId: String?, onBack: () -> Unit, actions: LibraryActions) {
     val onPlay = actions.play
     val tracks = remember(all, a.id) { all.filter { it.release_id == a.id } }
-    val fmt = tracks.firstOrNull()?.let { com.fidelis.library.FormatLabel.long(it.sample_rate.toInt(), it.bits_per_sample.toInt()) }
+    val fmt = tracks.firstOrNull()?.let { com.fidelis.library.FormatLabel.long(it.sample_rate.toInt(), it.bits_per_sample.toInt(), it.codec) }
     LazyColumn(Modifier.fillMaxSize()) {
         item {
             IconButton(onClick = onBack, Modifier.padding(4.dp)) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Fx.c.onSurface) }

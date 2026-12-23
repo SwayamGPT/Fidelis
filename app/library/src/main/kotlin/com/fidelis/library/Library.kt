@@ -315,8 +315,8 @@ class Library(val driver: SqlDriver, private val clock: () -> Long = System::cur
         for (f in todo) {
             val r = runCatching {
                 open(f).use { src ->
-                    if (com.fidelis.codec.flac.Decoders.sniff(src) != com.fidelis.codec.flac.Decoders.Kind.FLAC) return@use null
-                    FlacDecoder(src).use { d ->
+                    if (com.fidelis.codec.flac.Decoders.sniff(src) !in com.fidelis.codec.flac.Decoders.PCM_KINDS) return@use null
+                    com.fidelis.codec.flac.Decoders.open(src).use { d ->
                         val sc = com.fidelis.dsp.LoudnessScanner(d.info.sampleRate, d.info.channels, d.info.bitsPerSample)
                         while (true) { val fr = d.decodeFrame() ?: break; sc.add(fr.samples, fr.blockSize) }
                         sc.result()

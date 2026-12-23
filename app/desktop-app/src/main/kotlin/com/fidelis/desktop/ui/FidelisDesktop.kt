@@ -385,7 +385,7 @@ private fun HiFiReadout(ui: PlayerUi) {
         Row {
             Column(Modifier.weight(1f)) {
                 Text("SOURCE", style = MaterialTheme.typography.labelSmall, color = Fx.c.textTertiary)
-                Text(ui.current?.format?.let { "FLAC $it" } ?: "—", style = MaterialTheme.typography.titleLarge)
+                Text(ui.current?.let { c -> if (c.codec == "DSD") c.format else "${c.codec} ${c.format}" } ?: "—", style = MaterialTheme.typography.titleLarge)
             }
             Column(Modifier.weight(1f)) {
                 Text("OUTPUT", style = MaterialTheme.typography.labelSmall, color = Fx.c.textTertiary)
@@ -530,7 +530,7 @@ private fun AlbumPage(app: DesktopApp, album: DesktopAlbum, ui: PlayerUi, onBack
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     album.year?.let { Pill(it.toString()) }
-                    first?.format?.let { Pill("FLAC $it", accent) }
+                    first?.let { Pill(if (it.codec == "DSD") it.format else "${it.codec} ${it.format}", accent) }
                     Pill("${album.tracks.size} tracks")
                 }
                 Spacer(Modifier.height(14.dp))

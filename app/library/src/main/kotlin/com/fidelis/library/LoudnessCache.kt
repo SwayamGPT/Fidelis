@@ -29,8 +29,8 @@ class LoudnessCache(private val file: File) {
         get(path, size, mtime)?.let { return it }
         val r = runCatching {
             open().use { src ->
-                if (Decoders.sniff(src) != Decoders.Kind.FLAC) return@use null
-                FlacDecoder(src).use { d ->
+                if (Decoders.sniff(src) !in Decoders.PCM_KINDS) return@use null
+                Decoders.open(src).use { d ->
                     val sc = com.fidelis.dsp.LoudnessScanner(d.info.sampleRate, d.info.channels, d.info.bitsPerSample)
                     while (true) { val fr = d.decodeFrame() ?: break; sc.add(fr.samples, fr.blockSize) }
                     sc.result()

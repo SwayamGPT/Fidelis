@@ -70,20 +70,28 @@ object LocalLibrary {
     fun entryFor(ctx: Context, uri: Uri): LibraryEntry? {
         val proj = arrayOf(MediaStore.Audio.Media.SIZE, MediaStore.Audio.Media.DATE_MODIFIED, MediaStore.Audio.Media.DISPLAY_NAME)
         return ctx.contentResolver.query(uri, proj, null, null, null)?.use { c ->
-            if (c.moveToFirst()) MediaStoreEntry(ctx, uri, c.getLong(0), c.getLong(1) * 1000, c.getString(2) ?: "track.flac") else null
+            if (c.moveToFirst()) MediaStoreEntry(ctx, uri, c.getLong(0), c.getLong(1) * 1000, c.getString(2) ?: "track") else null
         }
     }
 
+    /**
+     * Every audio file MediaStore lists by a registry MIME type **or** a registry extension
+     * (providers report MIME types inconsistently). Each hit is then identified by its content
+     * when it is scanned: the decoder's sniff wins over the name and the MIME type.
+     */
     private fun mediaStoreFlacs(ctx: Context): Sequence<LibraryEntry> {
         val coll = MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
         val proj = arrayOf(MediaStore.Audio.Media._ID, MediaStore.Audio.Media.SIZE, MediaStore.Audio.Media.DATE_MODIFIED, MediaStore.Audio.Media.DISPLAY_NAME)
-        val sel = "${MediaStore.Audio.Media.MIME_TYPE} IN (?, ?, ?, ?, ?, ?) OR ${MediaStore.Audio.Media.DISPLAY_NAME} LIKE '%.flac'" +
-            " OR ${MediaStore.Audio.Media.DISPLAY_NAME} LIKE '%.dsf' OR ${MediaStore.Audio.Media.DISPLAY_NAME} LIKE '%.dff'"
+        val mimes = com.fidelis.codec.flac.AudioFormats.playableMimeTypes.toList()
+        val exts = com.fidelis.codec.flac.AudioFormats.playableExtensions.toList()
+        val sel = "${MediaStore.Audio.Media.MIME_TYPE} IN (${mimes.joinToString(", ") { "?" }})" +
+            exts.joinToString("") { " OR ${MediaStore.Audio.Media.DISPLAY_NAME} LIKE ?" }
+        val args = (mimes + exts.map { "%.$it" }).toTypedArray()
         val out = mutableListOf<LibraryEntry>()
-        ctx.contentResolver.query(coll, proj, sel, arrayOf("audio/flac", "audio/x-flac", "audio/dsf", "audio/x-dsf", "audio/dff", "audio/x-dff"), null)?.use { c ->
+        ctx.contentResolver.query(coll, proj, sel, args, null)?.use { c ->
             while (c.moveToNext()) {
                 val id = c.getLong(0)
-                out += MediaStoreEntry(ctx, ContentUris.withAppendedId(coll, id), c.getLong(1), c.getLong(2) * 1000, c.getString(3) ?: "track.flac")
+                out += MediaStoreEntry(ctx, ContentUris.withAppendedId(coll, id), c.getLong(1), c.getLong(2) * 1000, c.getString(3) ?: "track")
             }
         }
         return out.asSequence()

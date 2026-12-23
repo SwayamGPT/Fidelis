@@ -18,6 +18,7 @@ data class DesktopTrack(
     val durationMs: Long,
     /** e.g. "24/96" */
     val format: String,
+    val codec: String = "FLAC",
     val open: () -> ByteSource,
 ) {
     fun toQueueItem() = QueueItem(key, title, artist, album, open)
@@ -63,11 +64,12 @@ class HubLibrarySource(private val resolve: (Long) -> String, private val fetch:
     private fun track(t: TrackDto, album: String, disc: Int, n: Int): DesktopTrack? {
         val f = best(t.files) ?: return null
         return DesktopTrack("file:${f.id}", t.title, t.artist, album, disc, n, t.durationMs ?: f.durationMs,
-            if (f.format.bitsPerSample == 1) "DSD${f.format.sampleRate / 44100}" else fmt(f.format.sampleRate, f.format.bitsPerSample)) { ChannelSource.open(File(resolve(f.id))) }
+            if (f.format.bitsPerSample == 1) "DSD${f.format.sampleRate / 44100}" else fmt(f.format.sampleRate, f.format.bitsPerSample),
+            if (f.format.bitsPerSample == 1) "DSD" else f.codec) { ChannelSource.open(File(resolve(f.id))) }
     }
 }
 
-/** A plain folder of FLAC and DSD (DSF/DFF) files, read directly (no hub needed). Grouped by album artist + album tag. */
+/** A plain folder of FLAC, WAV, AIFF and DSD (DSF/DFF) files, read directly (no hub needed). Grouped by album artist + album tag. */
 class FolderLibrarySource(val root: File) : LibrarySource {
     override val label: String = root.absolutePath
 
@@ -96,6 +98,7 @@ class FolderLibrarySource(val root: File) : LibrarySource {
                 tag("DISCNUMBER")?.substringBefore('/')?.toIntOrNull() ?: 1,
                 tag("TRACKNUMBER")?.substringBefore('/')?.toIntOrNull() ?: 0,
                 d.info.durationMs, (d as? com.fidelis.codec.dsd.DsdDecoder)?.let { "${it.dsdName} · ${"%.4f".format(java.util.Locale.ROOT, it.dsdRate / 1e6)} MHz" } ?: fmt(d.info.sampleRate, d.info.bitsPerSample),
+                if (d is com.fidelis.codec.dsd.DsdDecoder) "DSD" else d.capabilities.codec,
             ) { ChannelSource.open(f) }
             Triple(t, tag("ALBUMARTIST") ?: artist, tag("DATE")?.take(4)?.toIntOrNull())
         }

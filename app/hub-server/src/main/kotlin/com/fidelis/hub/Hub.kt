@@ -200,7 +200,8 @@ class Hub(
         val fs = files.filesWithVariant(r.id).executeAsList().map {
             FileDto(it.id, AudioFormat(it.sample_rate.toInt(), it.bits_per_sample.toInt(), it.channels.toInt()), it.file_size,
                 if (it.sample_rate > 0) it.total_samples * 1000 / it.sample_rate else 0, it.content_sha256, it.streaminfo_md5,
-                it.container_valid?.let { v -> v == 1L }, it.suspicious_transcode, it.source_authenticity, it.mastering, it.scan_state)
+                it.container_valid?.let { v -> v == 1L }, it.suspicious_transcode, it.source_authenticity, it.mastering, it.scan_state,
+                it.codec, it.verification_state)
         }
         return TrackDto(r.id, r.title, artist.name, artist.id, r.duration_ms, r.kind, r.mbid, r.isrc, fs)
     }
