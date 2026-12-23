@@ -583,3 +583,47 @@ fn memory_soak_in_a_fresh_process() {
     println!("SPIKE: soak: ledger / measured = {ratio:.2}");
     assert!((0.75..=1.25).contains(&ratio), "the ledger estimate is not within ±25 % of the measured overhead ({ratio:.2})");
 }
+
+/// Fuzzing the bounded bencode parser and the path rules: random mutations of a real torrent never
+/// panic and each parse finishes quickly. Inputs that once failed are kept in testdata/regressions.
+#[test]
+fn bencode_and_paths_survive_mutation_fuzzing() {
+    let t = tempfile::tempdir().unwrap();
+    let (src, _) = source(&t.path().join("src"));
+    let (tor, _) = torrent_bytes(&src);
+    let mut seeds: Vec<Vec<u8>> = vec![tor.clone()];
+    if let Ok(rd) = std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/regressions")) {
+        for e in rd.flatten() { if e.path().extension().map(|x| x == "torrent").unwrap_or(false) { seeds.push(std::fs::read(e.path()).unwrap()); } }
+    }
+    let mut x: u64 = 0x2545F4914F6CDD1D;
+    let mut next = || { x ^= x << 13; x ^= x >> 7; x ^= x << 17; x };
+    let mut worst = Duration::ZERO;
+    for round in 0..20_000 {
+        let mut b = seeds[round % seeds.len()].clone();
+        for _ in 0..(1 + next() % 8) {
+            let i = (next() as usize) % b.len().max(1);
+            match next() % 6 {
+                0 => { if !b.is_empty() { b[i] = next() as u8; } }
+                1 => { if !b.is_empty() { b[i] = b"0123456789:ilde"[(next() % 15) as usize]; } }
+                2 => { b.insert(i.min(b.len()), b"ilde:9"[(next() % 6) as usize]); }
+                3 => { if !b.is_empty() { b.remove(i); } }
+                4 => { b.truncate(i); }
+                _ => { let n = 1 + next() as usize % 64; let s = (next() as usize) % b.len().max(1); let chunk: Vec<u8> = b[s..(s + n).min(b.len())].to_vec(); let at = i.min(b.len()); b.splice(at..at, chunk); }
+            }
+        }
+        let start = std::time::Instant::now();
+        let r = std::panic::catch_unwind(|| {
+            if let Ok(s) = check_torrent(&b, Budget::default()) { let _ = paths::validate(&s.files); }
+            let _ = check_info(&b, Budget::default());
+        });
+        let took = start.elapsed();
+        worst = worst.max(took);
+        if r.is_err() || took > Duration::from_millis(500) {
+            let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/regressions");
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join(format!("bencode-{round}.torrent")), &b).unwrap();
+            panic!("round {round}: {} (input kept in testdata/regressions)", if r.is_err() { "panic" } else { "too slow" });
+        }
+    }
+    println!("SPIKE: bencode fuzz: 20,000 mutated inputs, slowest parse {worst:?}");
+}
