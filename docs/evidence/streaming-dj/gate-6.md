@@ -42,6 +42,20 @@ Retry, the engine reported `ArrayIndexOutOfBoundsException: Index 0 out of bound
 It did not recur in 25 further runs, including 12 under full CPU load. The test now records the stack trace
 of an unexpected error, so a recurrence on CI will show where it comes from. It stays open until explained.
 
+## CI (Linux and Windows)
+- **4ba6984:** App (Linux tests and lint, Windows player including the stream suite on NTFS), Android and
+  Audio tests: all **success**. **131a783:** Torrent engine (Rust engine, Kotlin provider over JNA on
+  Windows, Archive streaming tests): **success**. This covers the gate-4 and gate-5 code; their own runs
+  were cancelled by later pushes.
+- The first gate-6 runs failed on Windows only, all in tests timed too tightly for a loaded runner; the
+  product code was not changed for them:
+  - the Archive fixture server answered one request at a time, so a re-aimed request waited for the old one
+    (now concurrent, like a real server);
+  - a 300 ms progress timeout in one test (now 1 s; the read still waits longer than that);
+  - the three-stalls test counted a late block as progress (it now waits for those blocks first);
+  - the seek test paused before the last seek had played (it now waits for PLAYING or ENDED, and reports the
+    engine state if it ever gets stuck).
+
 ## Still to do for this gate
 | Item | Who | How |
 |---|---|---|
