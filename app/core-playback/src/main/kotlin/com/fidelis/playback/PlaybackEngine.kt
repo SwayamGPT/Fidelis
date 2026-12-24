@@ -17,10 +17,43 @@ data class QueueItem(
     val title: String,
     val artist: String = "",
     val album: String = "",
+    /** Set for a track streamed from the network (spec §4, C7); null for local and cached files. */
+    val stream: StreamingSource? = null,
     val open: () -> ByteSource,
 )
 
-enum class PlayState { IDLE, PLAYING, PAUSED, ENDED, ERROR }
+/**
+ * BUFFERING: waiting for data (not an error, never a skip). RETRY_REQUIRED: the source is very slow or
+ * not responding; the transfer keeps going (C2). SOURCE_UNAVAILABLE: the source is known to be gone, or
+ * the file failed its integrity check; Retry or skip (C7).
+ */
+enum class PlayState { IDLE, PLAYING, PAUSED, ENDED, ERROR, BUFFERING, RETRY_REQUIRED, SOURCE_UNAVAILABLE }
+
+enum class StreamCondition { ACTIVE, RETRY_REQUIRED, UNAVAILABLE, INTEGRITY_FAILURE, COMPLETE }
+
+/**
+ * What the engine needs from a streamed track (C7). Implemented by the streaming layer; every call is
+ * cheap and never blocks.
+ */
+interface StreamingSource {
+    /** The header region is here, so opening the decoder will not wait on the network. */
+    fun canOpen(): Boolean
+    /**
+     * Audio buffered ahead of the playhead ÷ the current buffer target; ≥ 1 means ready (C6).
+     * [engineSeconds] is the audio the engine already holds (decoded, not yet played): the source
+     * measures from its read position, which runs ahead of what is heard.
+     */
+    fun headroom(engineSeconds: Double = 0.0): Double
+    fun condition(): StreamCondition
+    /** A seek or flush: abandon reads of the current generation; the transfer continues (C1). */
+    fun abandonReads()
+    /** Start or keep the transfer for the next track (pre-buffering). */
+    fun prefetch()
+    /** Retry a stalled or lost source. */
+    fun retry()
+    /** No longer current or next: close it (C5 roles). */
+    fun release()
+}
 
 enum class RepeatMode { OFF, ALL, ONE }
 
@@ -94,6 +127,7 @@ class PlaybackEngine(
         data object Reopen : Cmd
         data object ReleaseOutput : Cmd
         data object Reconfigure : Cmd
+        data object Retry : Cmd
         data object Quit : Cmd
         class Report(val result: java.util.concurrent.CompletableFuture<com.fidelis.audio.api.pipeline.PlaybackReport?>) : Cmd
     }
@@ -183,6 +217,77 @@ class PlaybackEngine(
     private var pendingNext: Int? = null
     private var pendingNextFormat: FormatSpec? = null
 
+    // ---- streaming (C7) -----------------------------------------------------------------------
+    /** A streamed track whose header has not arrived: (index, sink frame at its start). */
+    private var waitingOpen: Pair<Int, Long>? = null
+    /** A seek requested while [waitingOpen]. */
+    private var pendingSeekMs: Long? = null
+    /** Streams the engine holds open (current, next, waiting); others are released. */
+    private val heldStreams = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<StreamingSource, Boolean>())
+    private var prefetchedFor = -1
+    private val streamStates = setOf(PlayState.BUFFERING, PlayState.RETRY_REQUIRED, PlayState.SOURCE_UNAVAILABLE)
+    private fun streamOf(i: Int): StreamingSource? = queue.getOrNull(i)?.stream
+    private fun ready(s: StreamingSource) = s.condition() == StreamCondition.COMPLETE || (s.condition() == StreamCondition.ACTIVE && s.headroom(engineSeconds()) >= 1.0)
+
+    /** Audio the engine holds for the current track: decoded and queued, plus what the sink has not played. */
+    private fun engineSeconds(): Double {
+        val rate = decoder?.info?.sampleRate ?: return 0.0
+        if (rate <= 0) return 0.0
+        return ((ahead?.queuedFrames ?: 0L) + sink.pendingFrames()).toDouble() / rate
+    }
+
+    /** Plays now if the source is ready; otherwise waits in BUFFERING (C7: never a decoder error). */
+    private fun wantPlay() {
+        val s = streamOf(waitingOpen?.first ?: decIndex)
+        if (waitingOpen != null || (s != null && !ready(s))) { sink.pause(); setState(PlayState.BUFFERING); return }
+        sink.play(); setState(PlayState.PLAYING)
+    }
+
+    /** Releases the streams that are no longer current, next or waiting. */
+    private fun manageStreams() {
+        val keep = listOfNotNull(audibleIndex.takeIf { it >= 0 }, decIndex.takeIf { it >= 0 }, waitingOpen?.first, pendingNext,
+            if (queue.isNotEmpty() && decIndex >= 0) nextIndex(false) else null).mapNotNull { streamOf(it) }
+            .let { java.util.Collections.newSetFromMap(java.util.IdentityHashMap<StreamingSource, Boolean>()).apply { addAll(it) } }
+        for (s in heldStreams.toList()) if (s !in keep) { runCatching { s.release() }; heldStreams.remove(s) }
+        heldStreams.addAll(keep)
+    }
+
+    private fun releaseAllStreams() { for (s in heldStreams.toList()) runCatching { s.release() }; heldStreams.clear(); prefetchedFor = -1 }
+
+    /** BUFFERING, RETRY_REQUIRED, SOURCE_UNAVAILABLE: wait for the stream, then play (engine thread). */
+    private fun bufferTick() {
+        val idx = waitingOpen?.first ?: decIndex
+        val s = streamOf(idx) ?: run { wantPlay(); return }
+        when (s.condition()) {
+            StreamCondition.UNAVAILABLE, StreamCondition.INTEGRITY_FAILURE -> {
+                val w = waitingOpen
+                if (w != null) {
+                    // Nothing of this track played yet (e.g. the next track at a transition): skip it with a
+                    // notice, like an unplayable file; the queue goes on (C7).
+                    waitingOpen = null; pendingSeekMs = null
+                    listener.onError(w.first, queue[w.first], java.io.IOException("stream unavailable: skipped"))
+                    val n = if (w.first + 1 < queue.size) w.first + 1 else null
+                    if (n == null) { setState(PlayState.ERROR); return }
+                    if (!openDecoder(n, w.second)) return
+                    if (decoder != null && audibleIndex < 0) { audibleIndex = n; listener.onTrackChanged(n, queue[n], plan!!) }
+                    return
+                }
+                sink.pause(); setState(PlayState.SOURCE_UNAVAILABLE); return
+            }
+            StreamCondition.RETRY_REQUIRED -> { sink.pause(); setState(PlayState.RETRY_REQUIRED); return }
+            else -> {}
+        }
+        waitingOpen?.let { (i, at) ->
+            if (!s.canOpen()) { setState(PlayState.BUFFERING); return }
+            waitingOpen = null
+            if (!openDecoder(i, at)) return
+            if (decoder == null) return
+            if (audibleIndex < 0) { audibleIndex = i; listener.onTrackChanged(i, queue[i], plan!!) }
+            pendingSeekMs?.let { ms -> pendingSeekMs = null; seek(ms, intendPlay = true); return }
+        }
+        if (ready(s)) { sink.play(); setState(PlayState.PLAYING) } else setState(PlayState.BUFFERING)
+    }
+
     init { thread.start() }
 
     // ---- public API (any thread) -----------------------------------------------------------
@@ -222,6 +327,8 @@ class PlaybackEngine(
      * position. Ignored while playing.
      */
     fun releaseOutput() = cmds.put(Cmd.ReleaseOutput)
+    /** Retry the current stream (RETRY_REQUIRED or SOURCE_UNAVAILABLE): reopens it at the same position. */
+    fun retry() = cmds.put(Cmd.Retry)
     /** DSP settings changed: re-plan and rebuild the renderer at the current position; keeps playing if it was. */
     fun reconfigure() = cmds.put(Cmd.Reconfigure)
     /** Clipping and peak of the active DSP path (null when bit-perfect). */
@@ -358,11 +465,11 @@ class PlaybackEngine(
         runCatching { onAudioThread("engine") }
         try {
             while (true) {
-                val wait = if (state == PlayState.PLAYING) 0L else positionIntervalMs
+                val wait = when (state) { PlayState.PLAYING -> 0L; in streamStates -> 20L; else -> positionIntervalMs }
                 val c = if (wait == 0L) cmds.poll() else cmds.poll(wait, TimeUnit.MILLISECONDS)
                 try {
                     if (c != null) { if (!handle(c)) break; continue }
-                    if (state == PlayState.PLAYING) pump()
+                    if (state == PlayState.PLAYING) pump() else if (state in streamStates) bufferTick()
                     reportPosition()
                 } catch (t: Throwable) {
                     // An output fault pauses playback (never reroutes); the next play reopens the
@@ -375,6 +482,7 @@ class PlaybackEngine(
             }
         } finally {
             closeDecoder()
+            releaseAllStreams()
             runCatching { sink.close() }
         }
     }
@@ -390,11 +498,28 @@ class PlaybackEngine(
                     outputFault = false
                     handle(Cmd.Reopen)
                     sink.play(); setState(PlayState.PLAYING)
-                } else { sink.play(); setState(PlayState.PLAYING) }
+                } else wantPlay()
                 PlayState.ENDED, PlayState.IDLE -> if (queue.isNotEmpty()) startTrack(if (audibleIndex in queue.indices) audibleIndex else 0, true)
+                PlayState.RETRY_REQUIRED, PlayState.SOURCE_UNAVAILABLE -> handle(Cmd.Retry)
                 else -> {}
             }
-            Cmd.Pause -> if (state == PlayState.PLAYING) { sink.pause(); setState(PlayState.PAUSED) }
+            Cmd.Pause -> if (state == PlayState.PLAYING || state in streamStates) { sink.pause(); setState(PlayState.PAUSED) }
+            Cmd.Retry -> {
+                val idx = waitingOpen?.first ?: decIndex
+                streamOf(idx)?.let { s ->
+                    // The decoder reads through the old handle: close it, retry the source, then reopen the
+                    // decoder on the new one at the same position (applied once the header is here).
+                    val pos = if (waitingOpen == null) currentPositionMs() else pendingSeekMs ?: 0
+                    val at = waitingOpen?.second ?: 0
+                    generation++
+                    sink.pause(); sinkFlush()
+                    closeDecoder()
+                    s.retry()
+                    boundaries.clear(); writtenFrames = 0; outLen = 0; outOff = 0; draining = false; pendingNext = null; eosSignalled = false
+                    waitingOpen = idx to at; decIndex = idx; pendingSeekMs = pos
+                    setState(PlayState.BUFFERING)
+                }
+            }
             is Cmd.Seek -> seek(c.ms)
             Cmd.Next -> nextIndex(userInitiated = true)?.let { startTrack(it, state != PlayState.PAUSED) }
             Cmd.Previous -> {
@@ -409,7 +534,8 @@ class PlaybackEngine(
             }
             is Cmd.Append -> replace(queue + c.items)
             is Cmd.Report -> c.result.complete(runCatching { buildReport() }.getOrNull())
-            Cmd.Stop -> { generation++; sink.pause(); sinkFlush(); closeDecoder(); boundaries.clear(); pendingNext = null; draining = false; eosSignalled = false; setState(PlayState.IDLE) }
+            Cmd.Stop -> { generation++; sink.pause(); sinkFlush(); closeDecoder(); boundaries.clear(); pendingNext = null; draining = false; eosSignalled = false
+                waitingOpen = null; pendingSeekMs = null; releaseAllStreams(); setState(PlayState.IDLE) }
             Cmd.ReleaseOutput -> if (state != PlayState.PLAYING && sinkFormat != null) {
                 sink.pause(); sink.close(); sinkFormat = null
                 tap.reset() // the next output starts its own byte counts; keep both sides of check 4a in step
@@ -483,21 +609,26 @@ class PlaybackEngine(
         generation++
         sink.pause(); sinkFlush()
         boundaries.clear(); writtenFrames = 0; outLen = 0; outOff = 0; draining = false; pendingNext = null; eosSignalled = false
+        waitingOpen = null; pendingSeekMs = null; prefetchedFor = -1
         if (!openDecoder(index, 0)) return
         audibleIndex = -1
-        if (play) { sink.play(); setState(PlayState.PLAYING) } else setState(PlayState.PAUSED)
+        manageStreams()
+        if (play) wantPlay() else setState(PlayState.PAUSED)
     }
 
-    private fun seek(ms: Long) {
+    private fun seek(ms: Long, intendPlay: Boolean = false) {
+        if (waitingOpen != null) { pendingSeekMs = ms; return } // applied once the header is here
         val d = decoder
         val index = audibleIndex.takeIf { it >= 0 } ?: decIndex
         if (index !in queue.indices) return
         generation++
-        val wasPlaying = state == PlayState.PLAYING
+        val wasPlaying = intendPlay || state == PlayState.PLAYING || state in streamStates
+        streamOf(index)?.abandonReads() // reads of the old position stop; the transfer continues (C1)
         sink.pause(); sinkFlush()
         boundaries.clear(); writtenFrames = 0; outLen = 0; outOff = 0; draining = false; pendingNext = null; eosSignalled = false
         // The audible track may differ from the decoding one (gapless lookahead): reopen if so.
         if (d == null || decIndex != index) { if (!openDecoder(index, 0)) return }
+        if (decoder == null) { pendingSeekMs = ms; if (wasPlaying) setState(PlayState.BUFFERING); return }
         val dec = decoder!!
         val rate = dec.info.sampleRate
         val target = (ms.coerceAtLeast(0) * rate / 1000).let { if (dec.info.totalSamples > 0) it.coerceAtMost(dec.info.totalSamples - 1) else it }
@@ -510,7 +641,7 @@ class PlaybackEngine(
         boundaries.clear()
         boundaries.addLast(Boundary(0, index, target, rate, dec.info.totalSamples, plan!!, (renderer as? DspRenderer)?.timeScale ?: 1.0))
         if (audibleIndex != index) { audibleIndex = index; listener.onTrackChanged(index, queue[index], plan!!) }
-        if (wasPlaying || state == PlayState.ENDED) { sink.play(); setState(PlayState.PLAYING) }
+        if (wasPlaying || state == PlayState.ENDED) wantPlay()
         reportPosition(force = true)
     }
 
@@ -518,6 +649,15 @@ class PlaybackEngine(
     private fun openDecoder(index: Int, sinkFrameAtStart: Long): Boolean {
         closeDecoder()
         val item = queue[index]
+        item.stream?.let { s ->
+            heldStreams += s
+            if (!s.canOpen()) {
+                // The header is still on its way: wait (BUFFERING) without blocking the engine thread.
+                waitingOpen = index to sinkFrameAtStart; decIndex = index
+                if (state == PlayState.PLAYING) { sink.pause(); setState(PlayState.BUFFERING) }
+                return true
+            }
+        }
         return try {
             val dec = Decoders.open(item.open())
             val p = try { planFor(dec, negotiator) } catch (t: Throwable) { dec.close(); throw t }
@@ -566,6 +706,7 @@ class PlaybackEngine(
                 else null
             startAhead(dec)
             skipFrames = 0
+            manageStreams()
             boundaries.addLast(Boundary(if (boundaries.isEmpty()) 0 else sinkFrameAtStart, index, 0, dec.info.sampleRate, dec.info.totalSamples, p,
                 (renderer as? DspRenderer)?.timeScale ?: 1.0))
             true
@@ -611,9 +752,35 @@ class PlaybackEngine(
         // Nothing to decode while "playing" (e.g. after an output fault): wait, never spin a core.
         val dec = decoder ?: run { Thread.sleep(10); return }
         val a = ahead ?: run { Thread.sleep(10); return }
-        val f = when (val item = a.poll(2) ?: return) {
+        val polled = a.poll(2)
+        val cur = streamOf(decIndex)
+        if (polled == null) {
+            // Out of decoded audio on a stream that is not ready: BUFFERING (C7), never an underrun fault.
+            if (cur != null && !ready(cur) && sink.pendingFrames() < (sinkFormat?.sampleRate ?: 44100) / 10) {
+                sink.pause(); crossfade?.reset(); setState(PlayState.BUFFERING)
+            }
+            return
+        }
+        // Pre-buffer the next track's stream once the current source is healthy (C7).
+        val nx = nextIndex(false)
+        if (nx != null && nx != prefetchedFor && (cur == null || ready(cur))) {
+            prefetchedFor = nx
+            streamOf(nx)?.let { heldStreams += it; runCatching { it.prefetch() } }
+        }
+        val f = when (val item: com.fidelis.playback.pipeline.DecodeAhead.Item = polled) {
             is com.fidelis.playback.pipeline.DecodeAhead.End -> { finishTrack(dec, error = false); return }
-            is com.fidelis.playback.pipeline.DecodeAhead.Failed -> { listener.onError(decIndex, queue.getOrNull(decIndex), item.error); finishTrack(dec, error = true); return }
+            is com.fidelis.playback.pipeline.DecodeAhead.Failed -> {
+                // A read cancelled under the decoder (not by the engine, which stops decode-ahead first): the
+                // stream needs a retry; shown, never silently ignored.
+                if (cur != null && item.error is java.io.InterruptedIOException) { sink.pause(); setState(PlayState.RETRY_REQUIRED); return }
+                // A stream that is lost, stalled or failed its integrity check: wait for Retry, never skip (C7).
+                if (cur != null && cur.condition() != StreamCondition.ACTIVE && cur.condition() != StreamCondition.COMPLETE) {
+                    listener.onError(decIndex, queue.getOrNull(decIndex), item.error)
+                    sink.pause(); setState(if (cur.condition() == StreamCondition.RETRY_REQUIRED) PlayState.RETRY_REQUIRED else PlayState.SOURCE_UNAVAILABLE)
+                    return
+                }
+                listener.onError(decIndex, queue.getOrNull(decIndex), item.error); finishTrack(dec, error = true); return
+            }
             is com.fidelis.playback.pipeline.DecodeAhead.Data -> item.frame
         }
         val from = skipFrames.coerceAtMost(f.blockSize)
@@ -641,7 +808,8 @@ class PlaybackEngine(
         if (n == null) { releaseCrossfade(false); draining = true; return }
         // Gapless when the format matches; otherwise the old stream plays out first (see pump).
         pendingNext = n
-        pendingNextFormat = runCatching { Decoders.open(queue[n].open()).use { planFor(it, negotiator).trackFormat } }.getOrNull()
+        pendingNextFormat = if (queue[n].stream?.canOpen() == false) null
+            else runCatching { Decoders.open(queue[n].open()).use { planFor(it, negotiator).trackFormat } }.getOrNull()
         releaseCrossfade(pendingNextFormat == sinkFormat)
     }
 

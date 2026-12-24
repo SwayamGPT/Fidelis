@@ -635,10 +635,21 @@ fun ProgressiveSource.read(offset: Long, buf: ByteArray, off: Int, len: Int, ctx
   - `cv` = the coefficient of variation of the arrival rate;
   - `stalls` = the number of `Stalled` results in the last 2 minutes;
   - `margin` = arrival rate ÷ audio bitrate.
-- **Target (seconds of audio):**
-  `target = clamp(5 + 20·min(1, cv) + 5·stalls + (margin < 1.5 ? 5 : 0), 5, 30)`.
-  - Recalculated every 2 s.
-  - It rises at once, and falls by at most 1 s per 10 s of healthy playback.
+- **Target (seconds of audio), as changed at gate 2 with trace evidence:**
+  `target = min(5 + 5·(stalls + rebuffers in the last 2 minutes), 30)`, for starting, after a seek
+  and for resuming after a rebuffer.
+  - Why: downloading continues while a song plays, so on any link averaging over 1× the buffer keeps
+    growing, and the target only matters when playback must wait.
+  - On every trace, the instability terms of the original formula
+    (`clamp(5 + 20·min(1, cv) + 5·stalls + (margin < 1.5 ? 5 : 0), 5, 30)`) never prevented a rebuffer,
+    but lengthened every wait:
+    - after seeks, 13.6 s against 4.3 s;
+    - after rebuffers, 13.5 % of the time spent rebuffering against 5.6 %.
+  - The full formula is kept as a diagnostic (`AdaptiveBuffer.computed`); the comparison is a test.
+  - The audio the engine already holds (decoded and queued, plus the sink's buffer) counts as buffered:
+    the source measures from the decoder's read position, which runs ahead of what is heard.
+  - "Three stalls" is also measured in time: no bytes for 3 × the progress timeout means
+    RETRY_REQUIRED, even when no read is waiting (e.g. before playback starts).
 - **Validation against bursty networks:** the constants above are a starting point, not a fact.
   - Before gate 2 passes, they are tested in the fake network against recorded and synthetic traces:
     on/off bursts (Soulseek peers that send in 5–20 s bursts), mobile handovers (0 KB/s for 2–8 s),

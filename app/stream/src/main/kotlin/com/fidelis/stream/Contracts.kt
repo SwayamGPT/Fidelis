@@ -101,7 +101,12 @@ data class StreamStatus(
     val ring: Boolean,
     /** For a ring: the actual window it can hold, in seconds ahead/behind (C5). */
     val ringWindowSeconds: Pair<Double, Double>?,
-)
+    /** The playback position the "ahead" figures are measured from. */
+    val playhead: Long = 0,
+) {
+    /** Every byte from the playhead to the end of the file is here. */
+    val bufferedToEnd: Boolean get() = playhead + bufferedAheadBytes >= size
+}
 
 /** One stream as the player sees it (spec §1). Obtained from [StreamController.open]. */
 interface StreamHandle {

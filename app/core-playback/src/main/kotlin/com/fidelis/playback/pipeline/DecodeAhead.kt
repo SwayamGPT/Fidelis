@@ -27,6 +27,9 @@ class DecodeAhead(private val dec: TrackDecoder, blocks: Int = 16, private val n
     @Volatile var decodedFrames = 0L; private set
     /** Times the engine asked and nothing was ready (the decoder fell behind). */
     @Volatile var emptyPolls = 0L; private set
+    /** Decoded frames waiting for the engine (audio already safe from the source). Two threads update it. */
+    private val queued = java.util.concurrent.atomic.AtomicLong()
+    val queuedFrames: Long get() = queued.get()
 
     init { repeat(blocks) { free.add(Frame(0, 0, 0, Array(8) { IntArray(0) })) } }
 
@@ -52,6 +55,7 @@ class DecodeAhead(private val dec: TrackDecoder, blocks: Int = 16, private val n
                 }
                 slot.channels = f.channels; slot.blockSize = f.blockSize; slot.firstSample = f.firstSample; slot.sourceCrc = f.sourceCrc
                 decodedFrames += f.blockSize
+                queued.addAndGet(f.blockSize.toLong())
                 val rate = dec.info.sampleRate
                 if (rate > 0) runCatching { onWork(System.nanoTime() - t0, f.blockSize * 1_000_000_000L / rate) }
                 put(Data(slot))
@@ -65,7 +69,8 @@ class DecodeAhead(private val dec: TrackDecoder, blocks: Int = 16, private val n
     private fun put(i: Item) { while (running && !ready.offer(i, 50, TimeUnit.MILLISECONDS)) { /* wait for the engine */ } }
 
     /** The next item, waiting at most [waitMs]; null when nothing is ready yet. */
-    fun poll(waitMs: Long = 2): Item? = ready.poll(waitMs, TimeUnit.MILLISECONDS) ?: run { emptyPolls++; null }
+    fun poll(waitMs: Long = 2): Item? = (ready.poll(waitMs, TimeUnit.MILLISECONDS) ?: run { emptyPolls++; null })
+        ?.also { if (it is Data) queued.addAndGet(-it.frame.blockSize.toLong()) }
 
     fun recycle(f: Frame) { free.offer(f) }
 
@@ -75,6 +80,7 @@ class DecodeAhead(private val dec: TrackDecoder, blocks: Int = 16, private val n
         thread?.let { it.interrupt(); it.join(2000) }
         thread = null
         ready.clear()
+        queued.set(0)
     }
 
     /** Decode cost as a fraction of real time at [rate] (1.0 = just keeping up). */

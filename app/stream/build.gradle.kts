@@ -14,6 +14,7 @@ kotlin {
 
 dependencies {
     api(project(":codec-flac")) // ByteSource
+    api(project(":core-playback")) // the engine's StreamingSource hook (gate 2)
     testImplementation(kotlin("test"))
     testImplementation("junit:junit:4.13.2")
     testFixturesImplementation(kotlin("test"))

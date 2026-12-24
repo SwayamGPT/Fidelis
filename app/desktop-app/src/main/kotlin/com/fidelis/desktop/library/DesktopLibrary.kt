@@ -21,7 +21,7 @@ data class DesktopTrack(
     val codec: String = "FLAC",
     val open: () -> ByteSource,
 ) {
-    fun toQueueItem() = QueueItem(key, title, artist, album, open)
+    fun toQueueItem() = QueueItem(key, title, artist, album, open = open)
 }
 
 data class DesktopAlbum(val key: String, val title: String, val artist: String, val year: Int?, val tracks: List<DesktopTrack>)

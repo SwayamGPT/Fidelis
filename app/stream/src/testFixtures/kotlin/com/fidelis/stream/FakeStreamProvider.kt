@@ -38,7 +38,7 @@ class FakeStreamProvider(
     override val supportsRing: Boolean = true,
     private val label: String = "test",
 ) : StreamProvider {
-    data class Source(val size: Long, val behavior: FakeBehavior = FakeBehavior(), val bitrateBps: Long? = 1_411_200)
+    data class Source(val size: Long, val behavior: FakeBehavior = FakeBehavior(), val bitrateBps: Long? = 1_411_200, val content: ByteArray? = null)
 
     val sources = ConcurrentHashMap<String, Source>()
     private val versions = ConcurrentHashMap<String, Int>()
@@ -53,8 +53,14 @@ class FakeStreamProvider(
 
     fun version(ref: String) = versions[ref] ?: 0
 
+    /** A source serving exactly [content] (a real audio file for playback tests). */
+    fun addContent(ref: String, content: ByteArray, behavior: FakeBehavior = FakeBehavior(), bitrateBps: Long? = 1_411_200) {
+        sources[ref] = Source(content.size.toLong(), behavior, bitrateBps, content)
+    }
+
     /** The true content byte at [pos] of [ref] in [version]. */
     fun byteAt(ref: String, pos: Long, version: Int = version(ref)): Byte {
+        sources[ref]?.content?.let { return it[pos.toInt()] }
         var x = pos * 0x9E3779B97F4A7C15uL.toLong() + ref.hashCode() * 31L + version * 0x632BE59BD9B4E019L
         x = x xor (x ushr 29); x *= -0x4b47d5b1b8d4c3a5L; x = x xor (x ushr 32)
         return x.toByte()

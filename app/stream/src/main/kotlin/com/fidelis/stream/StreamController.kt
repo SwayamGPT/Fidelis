@@ -110,6 +110,8 @@ class StreamController(
 
     private fun admit(desc: SourceDescription, p: StreamProvider, role: Role): Record {
         records[desc.key]?.let { r ->
+            // A damaged entry is fetched again from scratch once nothing holds it (never reused).
+            if (r.entry.state() == SourceState.INTEGRITY_FAILURE && r.leases == 0 && desc.key !in background) { drop(r); return@let }
             if (r.entry.desc.sameResourceAs(desc)) return r
             // The source changed (C3): never mix; a leased entry can't be replaced under a reader.
             if (r.leases > 0 || desc.key in background) throw StreamRefusedException("source changed while in use")
@@ -259,6 +261,7 @@ class StreamController(
 
         fun start() {
             if (entry.complete) return // replay from the cache: no network (spec §3)
+            entry.clearUnavailable() // a new transfer (open or Retry) starts afresh; integrity failures stay
             val from = entry.missingFrom(0)?.toLong()?.times(entry.blockSize) ?: return
             transfer = rec.provider.start(ref, entry.desc, writer, from)
         }
@@ -280,6 +283,7 @@ class StreamController(
             return StreamStatus(
                 entry.key, entry.desc.size, entry.ranges(), ahead, br?.let { ahead * 8.0 / it }, entry.state(), ring != null,
                 if (ring != null && br != null) { val s = ring.slots.toLong() * ring.blockSize * 8.0 / br; (s * 2 / 3) to (s / 3) } else null,
+                ph,
             )
         }
 
@@ -363,20 +367,58 @@ class EntrySource(private val e: Entry) : ByteSource {
 
 /**
  * The decoder-facing adapter: the existing [ByteSource] interface over a [StreamHandle]. Each read uses
- * the handle's current context; non-byte results become typed exceptions the engine maps to states (C7).
+ * the handle's current context. A read that is not here yet waits (on the decode-ahead thread only):
+ * `Stalled` is reported to [onStall] and the read waits again; it re-aims the transfer at a position
+ * that is not buffered (latest aim wins, at most every 150 ms: C1 seek debounce). A changed generation
+ * becomes [ReadCancelledException]; a lost or damaged source becomes a typed exception (C7).
  */
-class ProgressiveByteSource(private val h: StreamHandle) : ByteSource {
+class ProgressiveByteSource(
+    private val h: StreamHandle,
+    private val onStall: () -> Unit = {},
+    private val waitOnStall: Boolean = true,
+) : ByteSource {
+    private var lastAimAt = 0L
+    private var lastAimPos = -1L
+
     override val length: Long get() = h.source().length
+    private var lastEnd = -1L
+
     override fun read(position: Long, dst: ByteArray, off: Int, len: Int): Int {
         if (len == 0) return 0
-        return when (val r = h.source().read(position, dst, off, len, h.readContext())) {
-            is ReadResult.Bytes -> r.n
-            ReadResult.Eof -> -1
-            ReadResult.Cancelled -> throw ReadCancelledException()
-            ReadResult.Stalled -> throw StreamStalledException()
-            is ReadResult.Unavailable -> throw StreamUnavailableException(r.why)
-            is ReadResult.Integrity -> throw StreamIntegrityException(r.why)
+        h.playhead(position)
+        if (lastEnd >= 0 && position != lastEnd) seekHint(position) // a jump: aim the transfer there now
+        val n = readLoop(position, dst, off, len)
+        if (n > 0) lastEnd = position + n
+        return n
+    }
+
+    private fun readLoop(position: Long, dst: ByteArray, off: Int, len: Int): Int {
+        while (true) {
+            if (Thread.currentThread().isInterrupted) throw ReadCancelledException()
+            when (val r = h.source().read(position, dst, off, len, h.readContext())) {
+                is ReadResult.Bytes -> return r.n
+                ReadResult.Eof -> return -1
+                ReadResult.Cancelled -> throw ReadCancelledException()
+                ReadResult.Stalled -> {
+                    onStall()
+                    if (!waitOnStall) throw StreamStalledException()
+                    maybeAim(position)
+                }
+                is ReadResult.Unavailable -> throw StreamUnavailableException(r.why)
+                is ReadResult.Integrity -> throw StreamIntegrityException(r.why)
+            }
         }
     }
+
+    private fun maybeAim(position: Long) {
+        val now = System.nanoTime()
+        if (position == lastAimPos || now - lastAimAt < 150_000_000) return
+        lastAimAt = now; lastAimPos = position
+        h.aim(position, now)
+    }
+
+    /** Re-aims at once when a read lands outside the buffered data (a seek). */
+    fun seekHint(position: Long) { lastAimAt = 0; maybeAim(position) }
+
     override fun close() {}
 }
