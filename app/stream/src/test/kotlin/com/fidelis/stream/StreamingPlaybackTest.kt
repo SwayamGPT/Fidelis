@@ -115,7 +115,11 @@ class StreamingPlaybackTest {
             }
             // The last seek plays before the pause (a slow runner may still be buffering after a fixed delay).
             Thread.sleep(100)
-            waitUntil(20_000, "playing after the last seek") { rec.state == PlayState.PLAYING }
+            // Playing, or already played to the end (the last target can be 1 s before the end of this 8 s track).
+            runCatching { waitUntil(20_000, "playing after the last seek") { rec.state == PlayState.PLAYING || rec.state == PlayState.ENDED } }.onFailure {
+                val st = c.entry(SourceKey("fake", "a"))?.let { en -> "complete=${en.complete} blocks=${en.bitmap().cardinality()}" }
+                throw AssertionError("stuck after the last seek: state ${rec.state}, last states ${rec.states.takeLast(12)}, entry $st, errors ${rec.messages}, targets $targets", it)
+            }
             Thread.sleep(500)
             e.pause()
         }
