@@ -1,0 +1,381 @@
+package com.fidelis.stream
+
+import com.fidelis.codec.flac.ByteSource
+import java.util.BitSet
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
+
+/** What a stream is to the cache (C5): only current/next streams may use the reserved area. */
+enum class Role { CURRENT_OR_NEXT, OTHER }
+
+enum class Pool { UNRESERVED, RESERVED, RING }
+
+/** What "Save to library" does for a handle (spec §3). */
+sealed interface SaveAction {
+    /** Complete: import the entry's own original bytes now. */
+    data object ImportNow : SaveAction
+    /** Partial: keep the transfer (KEEP_TRANSFER) and import when complete. */
+    data object KeepTransfer : SaveAction
+    /** Ring mode: a separate, normal download fetches the whole file. */
+    data object SeparateDownload : SaveAction
+}
+
+/**
+ * Owns stream lifecycles, generations, the stream cache, its leases and its two pools (spec §1, §3,
+ * C1, C4, C5). One per app.
+ */
+class StreamController(
+    private val fs: FileOps,
+    private val root: String,
+    val policy: CachePolicy = CachePolicy(),
+    providers: List<StreamProvider>,
+    /**
+     * Called before an old-format entry is deleted at start-up, for entries an unfinished import holds
+     * (C4): the acquisition layer moves it to the downloads area. Gate 1: optional.
+     */
+    private val onFormatChange: ((dir: String, desc: SourceDescription) -> Unit)? = null,
+) : AutoCloseable {
+    private val providers = providers.associateBy { it.name }
+    /** The controller lock: outermost (C1). */
+    private val lock = ReentrantLock()
+    private var generation = 0L
+
+    private inner class Record(val entry: Entry, var pool: Pool, val charge: Long, val provider: StreamProvider) {
+        var leases = 0
+        var lastAccess = System.nanoTime()
+        var evictFirst = false
+        var currentRoles = 0
+    }
+
+    private val records = HashMap<SourceKey, Record>()
+    private val background = HashMap<SourceKey, Background>()
+    var usedUnreserved = 0L; private set
+    var usedReserved = 0L; private set
+    var usedRing = 0L; private set
+    private var ringCount = 0
+
+    init {
+        fs.mkdirs("$root/entries")
+        val versionPath = "$root/FORMAT"
+        val current = readSmall(versionPath)
+        if (current != FORMAT_VERSION) {
+            for (d in fs.list("$root/entries")) {
+                val dir = "$root/entries/$d"
+                if (current != null) EntryStore.recover(fs, dir)?.let { r -> onFormatChange?.invoke(dir, r.store.desc); r.store.close() }
+                fs.delete(dir)
+            }
+            writeSmall(versionPath, FORMAT_VERSION)
+        }
+        fs.delete("$root/rings") // orphan rings (C5)
+        fs.mkdirs("$root/rings")
+        for (d in fs.list("$root/entries")) {
+            val dir = "$root/entries/$d"
+            val r = EntryStore.recover(fs, dir)
+            val p = r?.store?.desc?.key?.provider?.let { this.providers[it] }
+            if (r == null || p == null || r.store.blockSize != policy.blockSize) { r?.store?.close(); fs.delete(dir); continue }
+            val e = Entry(r.store.desc, policy, r.store, null, r.bitmap, r.complete)
+            e.verify = { i, b -> p.verifyBlock(i, b) }
+            val rec = Record(e, Pool.UNRESERVED, charge(r.store.desc), p)
+            records[e.key] = rec
+            usedUnreserved += rec.charge
+        }
+        lock.withLock { evictUntil(Pool.UNRESERVED, 0) }
+    }
+
+    private fun charge(d: SourceDescription) = EntryStore.blocksFor(d.size, policy.blockSize).toLong() * policy.blockSize
+    private fun unreservedCapacity() = policy.quotaBytes - policy.reservedBytes
+
+    // ---- admission and eviction (C5) ----------------------------------------------------------
+
+    /** Evicts unleased entries of [pool] (complete first, then partial, oldest access first) until [need] fits. */
+    private fun evictUntil(pool: Pool, need: Long): Boolean {
+        fun used() = if (pool == Pool.UNRESERVED) usedUnreserved else usedReserved
+        val cap = if (pool == Pool.UNRESERVED) unreservedCapacity() else policy.reservedBytes
+        if (used() + need <= cap) return true
+        val candidates = records.values.filter { it.pool == pool && it.leases == 0 && it.entry.key !in background }
+            .sortedWith(compareByDescending<Record> { it.evictFirst }.thenByDescending { it.entry.complete }.thenBy { it.lastAccess })
+        for (c in candidates) {
+            if (used() + need <= cap) break
+            drop(c)
+        }
+        return used() + need <= cap
+    }
+
+    private fun drop(r: Record) {
+        records.remove(r.entry.key)
+        when (r.pool) { Pool.UNRESERVED -> usedUnreserved -= r.charge; Pool.RESERVED -> usedReserved -= r.charge; Pool.RING -> { usedRing -= r.charge; ringCount-- } }
+        r.entry.closeStorage()
+        if (r.pool != Pool.RING) fs.delete(r.entry.store!!.dir)
+    }
+
+    private fun admit(desc: SourceDescription, p: StreamProvider, role: Role): Record {
+        records[desc.key]?.let { r ->
+            if (r.entry.desc.sameResourceAs(desc)) return r
+            // The source changed (C3): never mix; a leased entry can't be replaced under a reader.
+            if (r.leases > 0 || desc.key in background) throw StreamRefusedException("source changed while in use")
+            drop(r)
+        }
+        val c = charge(desc)
+        val dir = "$root/entries/${desc.key.fileName}"
+        fun persistent(pool: Pool): Record {
+            if (fs.freeSpace(root) < c + policy.diskMarginBytes) throw StreamRefusedException("Not enough free space on the device")
+            fs.delete(dir)
+            val st = EntryStore.create(fs, dir, desc, policy.blockSize)
+            val e = Entry(desc, policy, st, null, BitSet(), false)
+            e.verify = { i, b -> p.verifyBlock(i, b) }
+            val r = Record(e, pool, c, p)
+            records[desc.key] = r
+            if (pool == Pool.UNRESERVED) usedUnreserved += c else usedReserved += c
+            return r
+        }
+        if (evictUntil(Pool.UNRESERVED, c)) return persistent(Pool.UNRESERVED)
+        if (role == Role.CURRENT_OR_NEXT && evictUntil(Pool.RESERVED, c)) return persistent(Pool.RESERVED)
+        if (role != Role.CURRENT_OR_NEXT) throw StreamRefusedException("Cache full")
+        if (!p.supportsRing) throw StreamRefusedException("Cache full: free space or increase the cache to stream this")
+        // Ring mode (C5).
+        val required = desc.bitrateBps?.let { 90L * it / 8 } ?: policy.maxRingBytes
+        val bytes = minOf(required, policy.maxRingBytes).coerceAtLeast(3L * policy.blockSize)
+        val slots = ((bytes + policy.blockSize - 1) / policy.blockSize).toInt()
+        val ringBytes = slots.toLong() * policy.blockSize
+        if (ringCount >= policy.maxRings || usedRing + ringBytes > policy.ringAllowanceBytes)
+            throw StreamRefusedException("Cache full: no room for another temporary stream")
+        if (fs.freeSpace(root) < policy.ringAllowanceBytes + policy.diskMarginBytes) throw StreamRefusedException("Not enough free space on the device")
+        val ring = RingStore(fs, "$root/rings/${desc.key.fileName}.${System.nanoTime()}", policy.blockSize, slots)
+        val e = Entry(desc, policy, null, ring, BitSet(), false)
+        e.verify = { i, b -> p.verifyBlock(i, b) }
+        val r = Record(e, Pool.RING, ringBytes, p)
+        records[desc.key] = r
+        usedRing += ringBytes; ringCount++
+        return r
+    }
+
+    /** When an entry stops being current/next: move it out of the reserved pool if there is room (C5). */
+    private fun leaveReserved(r: Record) {
+        if (r.pool != Pool.RESERVED || r.currentRoles > 0) return
+        if (evictUntil(Pool.UNRESERVED, r.charge)) {
+            usedReserved -= r.charge; usedUnreserved += r.charge; r.pool = Pool.UNRESERVED; r.evictFirst = false
+        } else r.evictFirst = true
+    }
+
+    private fun release(r: Record, role: Role?) = lock.withLock {
+        r.leases--
+        r.lastAccess = System.nanoTime()
+        if (role == Role.CURRENT_OR_NEXT) r.currentRoles--
+        check(r.leases >= 0)
+        if (r.leases == 0 && r.pool == Pool.RING && records[r.entry.key] === r) drop(r)
+        else leaveReserved(r)
+    }
+
+    // ---- streams ------------------------------------------------------------------------------
+
+    /** Opens [ref] from provider [providerName] (spec §1). Network work (describe, start) runs outside the lock. */
+    fun open(providerName: String, ref: String, role: Role = Role.CURRENT_OR_NEXT): StreamHandle {
+        val p = providers[providerName] ?: throw StreamRefusedException("no provider $providerName")
+        val desc = p.describe(ref)
+        val (rec, gen) = lock.withLock {
+            val r = admit(desc, p, role)
+            r.leases++; if (role == Role.CURRENT_OR_NEXT) r.currentRoles++
+            r.lastAccess = System.nanoTime()
+            r to ++generation
+        }
+        val h = Handle(rec, gen, role, ref)
+        h.start()
+        return h
+    }
+
+    /** Lease-protected reader of a complete entry, for import (spec §3). */
+    fun openCompleted(key: SourceKey): Pair<ByteSource, AutoCloseable>? = lock.withLock {
+        val r = records[key]?.takeIf { it.entry.complete && it.pool != Pool.RING } ?: return null
+        r.leases++
+        val src = EntrySource(r.entry)
+        var released = false
+        src to AutoCloseable { lock.withLock { if (!released) { released = true; release(r, null) } } }
+    }
+
+    fun isLeased(key: SourceKey) = lock.withLock { (records[key]?.leases ?: 0) > 0 || key in background }
+    fun poolOf(key: SourceKey): Pool? = lock.withLock { records[key]?.pool }
+    fun entry(key: SourceKey): Entry? = lock.withLock { records[key]?.entry }
+    fun backgroundKeys(): Set<SourceKey> = lock.withLock { background.keys.toSet() }
+
+    /** Asserts the accounting invariants (C5); used by tests. */
+    fun checkInvariants() = lock.withLock {
+        val u = records.values.filter { it.pool == Pool.UNRESERVED }.sumOf { it.charge }
+        val v = records.values.filter { it.pool == Pool.RESERVED }.sumOf { it.charge }
+        check(u == usedUnreserved && v == usedReserved) { "counters drifted: $u/$usedUnreserved $v/$usedReserved" }
+        check(usedUnreserved <= unreservedCapacity()) { "unreserved over capacity" }
+        check(usedUnreserved + usedReserved <= policy.quotaBytes) { "over quota" }
+        check(usedRing <= policy.ringAllowanceBytes && ringCount <= policy.maxRings)
+    }
+
+    /** Cancels a background transfer kept by KEEP_TRANSFER. */
+    fun cancelBackground(key: SourceKey) { lock.withLock { background[key] }?.finish(cancel = true) }
+
+    override fun close() {
+        lock.withLock { background.values.toList() }.forEach { it.finish(cancel = true) }
+        lock.withLock { records.values.toList().forEach { r -> r.entry.flush(); r.entry.closeStorage(); if (r.pool == Pool.RING) fs.delete(r.entry.ring!!.path) } ; records.clear() }
+    }
+
+    /** Writes for a ticket that can be handed over atomically (KEEP_TRANSFER). */
+    private inner class Writer(val rec: Record, @Volatile var ticket: WriterTicket) : BlockWriter {
+        override val blockSize get() = rec.entry.blockSize
+        override val blockCount get() = rec.entry.blockCount
+        override fun commit(index: Int, bytes: ByteArray): Boolean {
+            val ok = rec.entry.commit(ticket, index, bytes)
+            if (ok && rec.pool != Pool.RING && rec.entry.missingFrom(0) == null) onFull(rec)
+            return ok
+        }
+        override fun missingFrom(from: Int) = rec.entry.missingFrom(from)
+        override fun unavailable(why: String) = rec.entry.unavailable(why)
+        override fun integrityFailure(why: String) = rec.entry.integrityFailure(why)
+    }
+
+    private fun onFull(rec: Record) {
+        if (rec.entry.tryComplete { rec.provider.verifyComplete(EntrySource(rec.entry)) })
+            lock.withLock { background[rec.entry.key] }?.finish(cancel = false)
+    }
+
+    /** The owner of a transfer that outlives its handle (KEEP_TRANSFER, C1). */
+    private inner class Background(val rec: Record, val transfer: Transfer?, val writer: Writer) {
+        private var done = false
+        fun finish(cancel: Boolean) {
+            lock.withLock { if (done) return; done = true }
+            if (cancel) transfer?.cancel()
+            rec.entry.revoke(writer.ticket)
+            transfer?.join(policy.writerJoinMs)
+            rec.entry.flush()
+            lock.withLock { background.remove(rec.entry.key); release(rec, null) }
+        }
+    }
+
+    private inner class Handle(val rec: Record, override val sourceGeneration: Long, val role: Role, val ref: String) : StreamHandle {
+        private val entry = rec.entry
+        private val rs = ReadState(sourceGeneration, 0, CancellationToken.root())
+        private val writer = Writer(rec, entry.issueTicket(sourceGeneration))
+        @Volatile private var transfer: Transfer? = null
+        private var lastEpoch = Long.MIN_VALUE
+        private val closeLock = Any()
+        @Volatile private var closed = false
+
+        fun start() {
+            if (entry.complete) return // replay from the cache: no network (spec §3)
+            val from = entry.missingFrom(0)?.toLong()?.times(entry.blockSize) ?: return
+            transfer = rec.provider.start(ref, entry.desc, writer, from)
+        }
+
+        private val view = object : ProgressiveSource {
+            override val length get() = entry.desc.size
+            override fun read(offset: Long, buf: ByteArray, off: Int, len: Int, ctx: ReadContext) = entry.read(rs, offset, buf, off, len, ctx)
+        }
+
+        override fun source(): ProgressiveSource = view
+        override fun readContext(): ReadContext = entry.lock.withLock { ReadContext(rs.sourceGeneration, rs.readGeneration, rs.scope) }
+        override fun newReadGeneration(): ReadContext = entry.newReadGeneration(rs)
+
+        override fun status(): StreamStatus {
+            val ph = entry.lock.withLock { rs.playhead }
+            val ahead = entry.aheadBytes(ph)
+            val br = entry.desc.bitrateBps
+            val ring = entry.ring
+            return StreamStatus(
+                entry.key, entry.desc.size, entry.ranges(), ahead, br?.let { ahead * 8.0 / it }, entry.state(), ring != null,
+                if (ring != null && br != null) { val s = ring.slots.toLong() * ring.blockSize * 8.0 / br; (s * 2 / 3) to (s / 3) } else null,
+            )
+        }
+
+        override fun aim(offset: Long, seekEpoch: Long) {
+            synchronized(closeLock) {
+                if (closed || seekEpoch < lastEpoch) return // an older seek never overrides a newer one (C1)
+                lastEpoch = seekEpoch
+            }
+            entry.aim(offset)
+            transfer?.aim(offset)
+        }
+
+        override fun playhead(offset: Long) {
+            entry.lock.withLock { rs.playhead = offset }
+            entry.ringPlayhead(offset)
+        }
+
+        override fun cancelTransfer() { transfer?.cancel() }
+
+        override fun close(mode: CloseMode) {
+            synchronized(closeLock) { if (closed) return; closed = true }
+            entry.closeReads(rs) // 1. cancel all reads
+            // One background owner per entry: a second KEEP for the same source closes normally (its
+            // bytes are already being fetched by the first), so there is never a duplicate transfer or import.
+            val keep = mode == CloseMode.KEEP_TRANSFER && rec.pool != Pool.RING && !entry.complete && transfer != null &&
+                lock.withLock { if (entry.key in background) false else { rec.leases++; true } }
+            if (keep) {
+                // 2. hand the writer to a TransferOwner, which took its own lease first: no gap.
+                writer.ticket = entry.handOver(writer.ticket, sourceGeneration)
+                val b = Background(rec, transfer, writer)
+                lock.withLock { background[entry.key] = b }
+                release(rec, role)
+                if (entry.missingFrom(0) == null) onFull(rec)
+                return
+            }
+            transfer?.cancel()           // 2. stop the provider writer
+            entry.revoke(writer.ticket)  //    nothing it sends from now on can land
+            transfer?.join(policy.writerJoinMs) // 3. join: no in-flight commit
+            entry.flush()                // 4. final checkpoint and index
+            release(rec, role)           // 5. only then release the lease
+        }
+
+        fun saveAction(): SaveAction = when {
+            rec.pool == Pool.RING -> SaveAction.SeparateDownload
+            entry.complete -> SaveAction.ImportNow
+            else -> SaveAction.KeepTransfer
+        }
+    }
+
+    /** What Save to library does for [h] (spec §3). */
+    fun saveAction(h: StreamHandle): SaveAction = (h as Handle).saveAction()
+
+    private fun readSmall(path: String): String? = if (!fs.exists(path)) null else fs.open(path).use { h ->
+        val b = ByteArray(h.size().toInt()); h.read(0, b, 0, b.size); String(b).trim()
+    }
+
+    private fun writeSmall(path: String, v: String) {
+        val tmp = "$path.tmp"
+        fs.open(tmp).use { it.write(0, v.toByteArray(), 0, v.length); it.sync() }
+        fs.rename(tmp, path); fs.syncDir(root)
+    }
+
+    companion object { const val FORMAT_VERSION = "stream-cache-1" }
+}
+
+/** A plain [ByteSource] over the committed bytes of an entry (imports, completion checks). */
+class EntrySource(private val e: Entry) : ByteSource {
+    override val length: Long get() = e.desc.size
+    override fun read(position: Long, dst: ByteArray, off: Int, len: Int): Int {
+        if (position >= length) return -1
+        val n = e.lock.withLock { e.contiguousFrom(position, len) }
+        if (n <= 0) throw StreamUnavailableException("bytes at $position are not cached")
+        val tmp = ByteArray(n)
+        val st = e.store ?: throw StreamUnavailableException("ring entries cannot be read whole")
+        if (st.readAt(position, tmp, 0, n) != n) throw java.io.IOException("short read")
+        System.arraycopy(tmp, 0, dst, off, n)
+        return n
+    }
+    override fun close() {}
+}
+
+/**
+ * The decoder-facing adapter: the existing [ByteSource] interface over a [StreamHandle]. Each read uses
+ * the handle's current context; non-byte results become typed exceptions the engine maps to states (C7).
+ */
+class ProgressiveByteSource(private val h: StreamHandle) : ByteSource {
+    override val length: Long get() = h.source().length
+    override fun read(position: Long, dst: ByteArray, off: Int, len: Int): Int {
+        if (len == 0) return 0
+        return when (val r = h.source().read(position, dst, off, len, h.readContext())) {
+            is ReadResult.Bytes -> r.n
+            ReadResult.Eof -> -1
+            ReadResult.Cancelled -> throw ReadCancelledException()
+            ReadResult.Stalled -> throw StreamStalledException()
+            is ReadResult.Unavailable -> throw StreamUnavailableException(r.why)
+            is ReadResult.Integrity -> throw StreamIntegrityException(r.why)
+        }
+    }
+    override fun close() {}
+}

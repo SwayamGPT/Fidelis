@@ -54,6 +54,7 @@ or slskd. The hub and slskd remain an optional route. Sharing and data rules:
 | `audio/api` | `AudioEngine`, `AudioFormatNegotiator`, `AudioOutputStatus{mode, verificationLevel, sourceFormat, outputFormat, device, reason}` |
 | `audio/android`, `audio/windows` | Platform backends |
 | `design` (`app/design`) | Design system: semantic colour roles, typography, shapes, effects, 12 themes x light/dark, contrast validation, theme preferences. Pure Kotlin; each app renders it (Material 3 on Android, Compose Desktop on Windows). Never depends on playback. |
+| `stream` (`app/stream`) | Streaming core (R1, gate 1): `ProgressiveSource`, read and source generations, cancellation, the crash-safe stream cache (journal + index, two pools, leases, rings), `StreamController`. Providers (Soulseek, BitTorrent, Internet Archive) plug in through `StreamProvider`. Pure Kotlin. |
 | `hub/server`, `ui/compose`, `androidApp`, `desktopApp` | Hub service, shared UI, app shells |
 
 JVM-only libraries stay in platform source sets.
@@ -159,6 +160,28 @@ Studio tracks allow about ±3 s of duration difference. Live recordings, pregaps
 - Startup reconciles the files and the database.
 
 Only acquire music you have the right to.
+
+## Streaming (R1, in progress)
+Streams play from a size-limited cache and never enter the library unless saved (`app/stream`;
+specification and gate reports in `docs/evidence/streaming-dj/`).
+- **Original bytes stay separate from content identity.** Cache entries are keyed by the remote resource
+  (`source_key`) and hold its original bytes. Two sources are never merged, and ranges are never combined
+  across sources.
+- **Three lifetimes:**
+  - `sourceGeneration`: a track or source change, which cancels reads and the transfer;
+  - `readGeneration`: a seek, which cancels reads while the transfer continues;
+  - `seekEpoch`: the latest aim wins.
+  - Bytes are copied to a reader only under the entry lock, after both generations and the
+    cancellation token are checked.
+- **Lock order:** controller → journal coordinator (all I/O) → entry lock (memory only).
+- **Crash safety:** blocks are appended with a journal record (block CRC32C). A checkpoint makes them
+  durable (every 4 MB or 5 s). A compaction writes the index atomically before older journal segments
+  are deleted. Recovery keeps a block only if its data matches its record's CRC.
+- **Accounting:** one quota with a reserved area that only the current and next streams may use.
+  Leased entries are never evicted. Rings (bounded windows) are used when everything is leased, except
+  for BitTorrent.
+- File I/O uses non-interruptible `RandomAccessFile` access: writers are cancelled by interruption, and
+  an interrupted thread closes a `FileChannel` for every user.
 
 ## Hub API v1
 - **Library:** `GET /library`, `/tracks/{id}`, `/albums/{id}`, `/audio/{id}` (Range requests).

@@ -1,0 +1,177 @@
+package com.fidelis.stream
+
+import java.util.concurrent.CopyOnWriteArrayList
+
+/*
+ * The R1 streaming contracts (spec Part C, C1–C3). These types are frozen once gate 1 passes:
+ * later gates extend implementations, never these signatures.
+ */
+
+/** Identifies a remote resource (C3). Two different keys are never merged, even if their audio is equal. */
+data class SourceKey(val provider: String, val id: String) {
+    /** Stable file-system name for the entry's folder. */
+    val fileName: String get() = sha256Hex("$provider\u0000$id").take(32)
+}
+
+/**
+ * What a provider reports about a source before and during transfer. Compared on every attempt:
+ * a mismatch invalidates the entry (C3).
+ */
+data class SourceDescription(
+    val key: SourceKey,
+    val size: Long,
+    /** Metadata that must stay equal for reuse (bitrate, length, ETag, md5, info-hash...). */
+    val metadata: Map<String, String> = emptyMap(),
+    /** Average audio bitrate in bits per second, if known. */
+    val bitrateBps: Long? = null,
+) {
+    fun sameResourceAs(o: SourceDescription) = key == o.key && size == o.size && metadata == o.metadata
+}
+
+/** Cancellation scope (C1). Thread-safe and idempotent; children are cancelled with their parent. */
+class CancellationToken private constructor(private val parent: CancellationToken?) {
+    @Volatile private var cancelled = false
+    private val callbacks = CopyOnWriteArrayList<() -> Unit>()
+    private val children = CopyOnWriteArrayList<CancellationToken>()
+
+    val isCancelled: Boolean get() = cancelled || (parent?.isCancelled ?: false)
+
+    fun child(): CancellationToken {
+        val c = CancellationToken(this)
+        children += c
+        if (isCancelled) c.cancel()
+        return c
+    }
+
+    /** Registers [cb], run once on cancellation (immediately if already cancelled), outside any lock. */
+    fun onCancel(cb: () -> Unit): AutoCloseable {
+        callbacks += cb
+        if (isCancelled) { callbacks.remove(cb); cb() }
+        return AutoCloseable { callbacks.remove(cb) }
+    }
+
+    /** Idempotent. Callbacks run on the caller's thread; they must not block. */
+    fun cancel() {
+        if (cancelled) return
+        cancelled = true
+        val cbs = callbacks.toList(); callbacks.clear()
+        cbs.forEach { runCatching(it) }
+        children.forEach { it.cancel() }
+    }
+
+    companion object { fun root() = CancellationToken(null) }
+}
+
+/** Every read carries the lifetimes it belongs to (C1). */
+class ReadContext(val sourceGeneration: Long, val readGeneration: Long, val cancellation: CancellationToken)
+
+sealed interface ReadResult {
+    /** [n] ≥ 1, except for a zero-length request (C1). */
+    data class Bytes(val n: Int) : ReadResult
+    data object Eof : ReadResult
+    data object Cancelled : ReadResult
+    /** This read exceeded its waiting budget (C2). Not a lost source. */
+    data object Stalled : ReadResult
+    /** The provider knows the resource has gone (C2). */
+    data class Unavailable(val why: String) : ReadResult
+    data class Integrity(val why: String) : ReadResult
+}
+
+/** A file that is still arriving (C1/C2). */
+interface ProgressiveSource {
+    val length: Long
+    fun read(offset: Long, buf: ByteArray, off: Int, len: Int, ctx: ReadContext): ReadResult
+}
+
+enum class CloseMode { CANCEL_TRANSFER, KEEP_TRANSFER }
+
+/** Controller-level stream state the engine shows (C2, C7). */
+enum class SourceState { ACTIVE, RETRY_REQUIRED, SOURCE_UNAVAILABLE, INTEGRITY_FAILURE, COMPLETE }
+
+data class StreamStatus(
+    val key: SourceKey,
+    val size: Long,
+    /** Committed ranges as [start, endExclusive) byte pairs. */
+    val bufferedRanges: List<LongRange>,
+    /** Bytes ahead of the read position until the first missing byte (C6). */
+    val bufferedAheadBytes: Long,
+    /** Seconds of audio ahead of the playhead, when the bitrate is known (C6). */
+    val bufferedAheadSeconds: Double?,
+    val state: SourceState,
+    val ring: Boolean,
+    /** For a ring: the actual window it can hold, in seconds ahead/behind (C5). */
+    val ringWindowSeconds: Pair<Double, Double>?,
+)
+
+/** One stream as the player sees it (spec §1). Obtained from [StreamController.open]. */
+interface StreamHandle {
+    val sourceGeneration: Long
+    fun source(): ProgressiveSource
+    /** The current read context; [newReadGeneration] invalidates it. */
+    fun readContext(): ReadContext
+    /** Abandons all reads of the current generation; the transfer continues (C1). */
+    fun newReadGeneration(): ReadContext
+    fun status(): StreamStatus
+    /** Re-aims the transfer; an aim with an older epoch than the last applied one is ignored. */
+    fun aim(offset: Long, seekEpoch: Long)
+    /** Tells the cache where playback is (ring windows and "buffered ahead" are measured from here). */
+    fun playhead(offset: Long)
+    fun cancelTransfer()
+    fun close(mode: CloseMode)
+}
+
+/** Writes blocks into a cache entry; refuses them once its ticket is revoked (C1). */
+interface BlockWriter {
+    /** Commits whole block [index]. Returns false if refused (revoked ticket, outside a ring window, bad block). */
+    fun commit(index: Int, bytes: ByteArray): Boolean
+    /** Blocks the source still needs, in priority order from [from]. */
+    fun missingFrom(from: Int): Int?
+    fun unavailable(why: String)
+    fun integrityFailure(why: String)
+    val blockSize: Int
+    val blockCount: Int
+}
+
+/** A running transfer, owned by the controller (or a TransferOwner after KEEP_TRANSFER). */
+interface Transfer {
+    fun aim(offset: Long)
+    fun cancel()
+    /** Waits for the writer thread to stop (bounded by the caller). */
+    fun join(timeoutMs: Long): Boolean
+}
+
+/**
+ * A streaming provider (Soulseek, BitTorrent, Internet Archive; spec §1, §6). The controller turns a
+ * provider's transfer into a [StreamHandle]; providers never touch the cache directly.
+ */
+interface StreamProvider {
+    val name: String
+    /** Describes [ref] now (size, metadata). Throws when the source is unreachable. */
+    fun describe(ref: String): SourceDescription
+    /** Starts fetching from [fromOffset] into [writer]. */
+    fun start(ref: String, desc: SourceDescription, writer: BlockWriter, fromOffset: Long): Transfer
+    /** Source-level check for a complete block (torrent piece hash...), or null when there is none. */
+    fun verifyBlock(index: Int, bytes: ByteArray): Boolean? = null
+    /**
+     * The completion rule for a full entry (C4 table): Archive md5, a Soulseek full decode check; true
+     * for providers whose blocks were each verified (torrent pieces) or that have no check.
+     */
+    fun verifyComplete(content: com.fidelis.codec.flac.ByteSource): Boolean = true
+    /** Whether this provider can stream through a bounded ring (BitTorrent cannot: C5). */
+    val supportsRing: Boolean get() = true
+    /** The label for a complete entry (C4 table). */
+    fun completionLabel(): String
+}
+
+class StreamRefusedException(message: String) : Exception(message)
+class ReadCancelledException : java.io.InterruptedIOException("read cancelled (generation changed)")
+class StreamStalledException : java.io.IOException("stream stalled")
+class StreamUnavailableException(why: String) : java.io.IOException(why)
+class StreamIntegrityException(why: String) : java.io.IOException(why)
+
+internal fun sha256Hex(s: String): String =
+    java.security.MessageDigest.getInstance("SHA-256").digest(s.toByteArray()).joinToString("") { "%02x".format(it) }
+
+internal fun crc32c(b: ByteArray, off: Int = 0, len: Int = b.size): Int {
+    val c = java.util.zip.CRC32C(); c.update(b, off, len); return c.value.toInt()
+}

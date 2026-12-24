@@ -27,6 +27,7 @@ include(":soulseek")      // built-in Soulseek client (no slskd): server, peers,
 include(":acquisition")   // acquisition engine: MusicBrainz identity, Soulseek (built-in or slskd), verify-then-promote imports
 include(":torrent")         // BitTorrent provider (experimental): librqbit engine over a C ABI, transfer groups, Torznab
 include(":spotify")         // Spotify provider (policy-gated): PKCE, Connect control, live search, session arbiter
+include(":stream")        // streaming core: ProgressiveSource, crash-safe stream cache, generations, leases
 include(":netsource")     // network sources: Subsonic (original files), WebDAV/HTTP range reads, SMB; block cache
 include(":design")     // design system: tokens, palettes, contrast, theme prefs (pure Kotlin)
 include(":update")        // app updates from GitHub Releases (checked, SHA-256 verified)

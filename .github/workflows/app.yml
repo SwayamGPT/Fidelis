@@ -235,6 +235,9 @@ jobs:
       - name: Golden PCM and decoder tests on Windows (cross-platform determinism)
         run: ./gradlew --no-daemon :codec-flac:test :core-playback:test --tests "*CorePipelineTest*" --tests "*ChannelOrderTest*"
 
+      - name: Streaming cache on NTFS (crash recovery with real process kills, C15)
+        run: ./gradlew --no-daemon :stream:test
+
       - name: Package the MSI (DLL bundled)
         env:
           VERSION: ${{ needs.version.outputs.name }}
