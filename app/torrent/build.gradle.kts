@@ -13,6 +13,7 @@ kotlin {
 }
 
 dependencies {
+    api(project(":dj-model")) // online checking of the DJ model's ideas (Soulseek, Internet Archive)
     api(project(":acquisition"))
     implementation("net.java.dev.jna:jna:5.15.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0") // Torznab client (pinned DNS, manual redirects)

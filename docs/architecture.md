@@ -194,6 +194,22 @@ specification and gate reports in `docs/evidence/streaming-dj/`).
   download takes over from a stream of the same file.
 - **Release soak:** Actions → Streaming soak (2–4 hours on Linux and Windows) before each release.
 
+## Analysis and the DJ (R2)
+- **`:analysis`** (pure Kotlin) measures tempo, key, energy, brightness, beat strength and edges from three
+  30 s windows through the C10 analysis PCM (exact downmix and a pinned resampler; independent NumPy
+  reference vectors in `tools/analysis-ref`). Results are keyed by content (`pcm:`/`bytes:`), checkpointed per
+  window, and re-queued on a version change. `LibraryAnalysis` schedules it; the apps run it only while the DJ is on.
+- **`:dj`** turns player events into listens (how each ended, who chose it), builds taste (C11), and
+  recommends in two stages with reasons that are never claimed from unknown features. History stays on the
+  device; retention rolls old events up; forgetting is checked on the database files.
+
+## The optional model (R3)
+- A **separate process** (`native/model-host`, llama.cpp pinned) answers length-prefixed JSON; the app's
+  `:dj-model` validates every answer against one of three schemas (C13) and uses grammars so even a weak model
+  produces valid JSON. The model proposes constraints and text; the DJ alone picks songs.
+- Models are downloaded on first use, only when pinned (revision, file, size, SHA-256), verified before use,
+  admitted by memory, and removable with all their data.
+
 ## Hub API v1
 - **Library:** `GET /library`, `/tracks/{id}`, `/albums/{id}`, `/audio/{id}` (Range requests).
 - **Downloads:** `POST|GET|DELETE /downloads[/{id}]`, plus `GET /downloads/events` (SSE).

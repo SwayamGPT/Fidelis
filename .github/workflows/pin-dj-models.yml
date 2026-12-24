@@ -1,0 +1,23 @@
+name: Pin DJ models
+
+# Resolves each catalogue model to an immutable revision, file name, size and SHA-256 (C12), from the model
+# host itself. Run by hand; review the result and commit it. Nothing is pinned by hand or guessed.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pin:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+      - name: Resolve the pins (downloads each file once to hash it)
+        run: python3 -I tools/model-ref/pin_models.py app/dj-model/src/main/resources/com/fidelis/djmodel/models-v1.json pinned.json | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v5
+        with:
+          name: models-v1-pinned
+          path: pinned.json
+          if-no-files-found: error

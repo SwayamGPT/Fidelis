@@ -269,10 +269,20 @@ class DesktopApp(private val options: Options) : AutoCloseable {
     val collections = com.fidelis.desktop.library.DesktopCollections(File(com.fidelis.desktop.spotify.userConfigDir(), "collections.db"))
     /** The DJ (off by default); background analysis only while playback is stable. */
     val dj by lazy { com.fidelis.desktop.dj.DesktopDj(collections) { acquire.streaming.resources.allow(com.fidelis.stream.ResourceManager.Work.ANALYSIS) } }
+    /** The optional DJ model (downloaded on first use; a child process). */
+    val djModel by lazy { com.fidelis.desktop.dj.DesktopDjModel(dj) { acquire.soulseekClient() } }
     init {
         // Listening history is recorded when each listen ends, with its signals (spec §9).
         player?.listens = dj.listens
-        player?.onDjTrack = { index, size, session -> dj.maybeExtend(index, size, session) { more -> player?.appendTracks(more) } }
+        player?.onDjTrack = { index, size, session ->
+            dj.maybeExtend(index, size, session) { more -> player?.appendTracks(more) }
+            val p = player; val cur = p?.ui?.value?.queue?.getOrNull(index)
+            if (session != null && cur != null && !cur.key.startsWith("intro:")) dj.pickAfter(cur.key)?.let { (next, prev) ->
+                djModel.prepareIntro(next, prev, p.ui.value.plan?.mode?.name, { p.ui.value.queue.getOrNull(p.ui.value.index)?.key == cur.key }) { wav ->
+                    p.insertNextTrack(com.fidelis.desktop.library.DesktopTrack("intro:${wav.name}", "DJ", "", "", 0, 0, 0, "intro", "WAV") { com.fidelis.codec.flac.ChannelSource.open(wav) })
+                }
+            }
+        }
     }
 
     private fun load(src: LibrarySource) {

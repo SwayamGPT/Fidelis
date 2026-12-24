@@ -1,0 +1,74 @@
+package com.fidelis.djmodel
+
+import com.fidelis.dj.DjTrack
+
+/**
+ * C13 constraint handling, in its exact order:
+ * 1. key and mode are hard filters → pool H; empty H stops with a message;
+ * 2. numeric constraints apply inside H; relaxation only widens them, up to 4 rounds, until ≥ 8 candidates:
+ *    BPM ±5 % of its centre per side per round, then energy ±10 points, then brightness ±0.1;
+ * 3. after 4 rounds: ≥ 1 candidate plays ("Only N tracks match"); none → "Nothing matches even with wider
+ *    ranges" and an ordinary session limited to H is offered;
+ * 4. deterministic: the same request on the same library gives the same rounds and result.
+ * A track whose feature a constraint needs is unknown does not match that constraint.
+ */
+object ConstraintSolver {
+    const val TARGET = 8
+
+    data class Result(val pool: List<DjTrack>, val hardPool: List<DjTrack>, val rounds: Int, val used: Ranges, val messages: List<String>, val stop: Boolean)
+
+    /** The numeric ranges as they are after relaxation (brightness: a target with a tolerance). */
+    data class Ranges(val bpmMin: Double?, val bpmMax: Double?, val energyMin: Double?, val energyMax: Double?, val bright: Double?, val brightTol: Double = 0.1)
+
+    private const val BRIGHT_MAX_HZ = 4000.0
+
+    fun apply(tracks: List<DjTrack>, c: RequestConstraints): Result {
+        val msgs = ArrayList<String>()
+        val hard = tracks.filter { t -> (c.key == null || t.features?.key == c.key) && (c.minor == null || t.features?.minor == c.minor) }
+        var r = Ranges(c.bpmMin, c.bpmMax, c.energyMin, c.energyMax, c.brightness)
+        if (hard.isEmpty()) {
+            val what = listOfNotNull(c.key?.let { StrictParser.KEYS[it] }, c.minor?.let { if (it) "minor" else "major" }).joinToString(" ")
+            msgs += "No tracks in $what in your library"
+            return Result(emptyList(), emptyList(), 0, r, msgs, stop = true)
+        }
+        // Each round widens the next kind present, in the fixed order BPM → energy → brightness (cycling).
+        val kinds = listOfNotNull("bpm".takeIf { r.bpmMin != null || r.bpmMax != null }, "energy".takeIf { r.energyMin != null || r.energyMax != null }, "bright".takeIf { r.bright != null })
+        var pool = filter(hard, r)
+        var rounds = 0
+        while (pool.size < TARGET && rounds < 4 && kinds.isNotEmpty()) {
+            r = widen(r, kinds[rounds % kinds.size])
+            rounds++
+            pool = filter(hard, r)
+        }
+        if (rounds > 0) msgs += "Widened to " + describe(r)
+        when {
+            pool.isEmpty() -> { msgs += "Nothing matches even with wider ranges"; return Result(emptyList(), hard, rounds, r, msgs, stop = true) }
+            pool.size < TARGET -> msgs += "Only ${pool.size} tracks match"
+        }
+        return Result(pool.sortedBy { it.recordingId }, hard, rounds, r, msgs, stop = false)
+    }
+
+    private fun widen(r: Ranges, kind: String): Ranges = when (kind) {
+        "bpm" -> { val centre = listOfNotNull(r.bpmMin, r.bpmMax).average(); r.copy(bpmMin = r.bpmMin?.let { it - 0.05 * centre }, bpmMax = r.bpmMax?.let { it + 0.05 * centre }) }
+        "energy" -> r.copy(energyMin = r.energyMin?.let { maxOf(0.0, it - 10) }, energyMax = r.energyMax?.let { minOf(100.0, it + 10) })
+        else -> r.copy(brightTol = r.brightTol + 0.1)
+    }
+
+    private fun filter(h: List<DjTrack>, r: Ranges) = h.filter { t ->
+        val bpm = t.features?.bpm; val energy = t.features?.energy; val bright = t.features?.brightnessHz
+        (r.bpmMin == null || (bpm != null && bpm >= r.bpmMin)) && (r.bpmMax == null || (bpm != null && bpm <= r.bpmMax)) &&
+            (r.energyMin == null || (energy != null && energy >= r.energyMin)) && (r.energyMax == null || (energy != null && energy <= r.energyMax)) &&
+            (r.bright == null || (bright != null && Math.abs(bright / BRIGHT_MAX_HZ - r.bright) <= r.brightTol + 1e-9))
+    }
+
+    fun describe(r: Ranges): String = listOfNotNull(
+        if (r.bpmMin != null || r.bpmMax != null) "${r.bpmMin?.let { "%.0f".format(java.util.Locale.ROOT, it) } ?: "any"}–${r.bpmMax?.let { "%.0f".format(java.util.Locale.ROOT, it) } ?: "any"} BPM" else null,
+        if (r.energyMin != null || r.energyMax != null) "energy ${r.energyMin?.let { "%.0f".format(java.util.Locale.ROOT, it) } ?: "0"}–${r.energyMax?.let { "%.0f".format(java.util.Locale.ROOT, it) } ?: "100"}" else null,
+        r.bright?.let { "brightness %.1f ± %.1f".format(java.util.Locale.ROOT, it, r.brightTol) },
+    ).joinToString(", ")
+
+    /** Requests the DJ cannot honour (spec §15): vocals. */
+    private val VOCALS = Regex("(?i)\\b(vocals?|vocal-free|instrumental|singing|singer|lyrics|no voice|without voice|a cappella)\\b")
+    fun vocalsRequested(userText: String) = VOCALS.containsMatchIn(userText)
+    const val VOCALS_MESSAGE = "Can't filter by vocals yet"
+}

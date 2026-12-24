@@ -110,6 +110,28 @@ object DjController {
         refresh(); maybeAnalyse()
     }
 
+    /** A session over a given pool (a model request's matching tracks, spec §15). */
+    fun startWith(pool: List<com.fidelis.dj.DjTrack>, play: (List<QueueItem>, String) -> Unit) = io.execute {
+        if (pool.isEmpty()) return@execute
+        val all = store.tracks()
+        val id = java.util.UUID.randomUUID().toString()
+        val r = Recommender(pool, store.taste(all), System.currentTimeMillis(), java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY), id)
+        recommender = r; store.saveSession(r)
+        val picks = r.nextSegment() + r.nextSegment()
+        store.savePicks(id, picks)
+        _ui.update { it.copy(sessionId = id, kind = SessionKind.MIX, picks = picks.map(::ui)) }
+        queueItems(picks).takeIf { it.isNotEmpty() }?.let { play(it, id) }
+        refresh()
+    }
+
+    /** The session's pick that follows [recordingId], if any (for intros). */
+    fun pickAfter(fileId: Long?): Pair<Pick, Pick?>? {
+        val r = recommender ?: return null
+        val i = r.picks.indexOfFirst { it.track.fileId == fileId }
+        if (i < 0 || i + 1 >= r.picks.size) return null
+        return r.picks[i + 1] to r.picks[i]
+    }
+
     /** Skip segment: the next segment replaces what is left of the current one. */
     fun skipSegment(replace: (List<QueueItem>) -> Unit) = io.execute {
         val r = recommender ?: return@execute

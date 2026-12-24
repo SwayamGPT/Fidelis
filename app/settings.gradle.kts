@@ -30,6 +30,7 @@ include(":spotify")         // Spotify provider (policy-gated): PKCE, Connect co
 include(":stream")        // streaming core: ProgressiveSource, crash-safe stream cache, generations, leases
 include(":analysis")      // music analysis for the DJ (pure Kotlin): analysis PCM, BPM, key, energy, edges
 include(":dj")            // the deterministic DJ: listening signals, taste, recommender, sessions (no model)
+include(":dj-model")      // the optional DJ model: C13 parser and grammars, catalogue, download, admission, host client
 include(":netsource")     // network sources: Subsonic (original files), WebDAV/HTTP range reads, SMB; block cache
 include(":design")     // design system: tokens, palettes, contrast, theme prefs (pure Kotlin)
 include(":update")        // app updates from GitHub Releases (checked, SHA-256 verified)

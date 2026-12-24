@@ -163,6 +163,7 @@ class PlayerService : Service() {
 
     override fun onCreate() {
         com.fidelis.player.dj.DjController.init(this)
+        com.fidelis.player.dj.DjModelController.init(this)
         running = this
         super.onCreate()
         spotify = AndroidSpotify(this, object : LocalSession {
@@ -636,6 +637,15 @@ class PlayerService : Service() {
         override fun onTrackChanged(index: Int, item: QueueItem, plan: OutputPlan) {
             listens.trackChanged(item.id, null, plan.mode.name)
             com.fidelis.player.dj.DjController.maybeExtend(index, _ui.value.queue.size, djSession) { more -> engine.append(more) }
+            if (djSession != null && !item.id.startsWith("intro:")) collectionsIo.execute {
+                // The next pick's intro (spec §15): text always; spoken only between tracks, on shared outputs, if ready in time.
+                val fileId = trackFor(item.id)?.file_id
+                com.fidelis.player.dj.DjController.pickAfter(fileId)?.let { (next, prev) ->
+                    com.fidelis.player.dj.DjModelController.prepareIntro(next, prev, plan.mode.name, { _ui.value.queue.getOrNull(_ui.value.index)?.id }, item.id) { wav ->
+                        engine.insertNext(listOf(QueueItem("intro:${wav.lastModified()}", "DJ", "", "", open = { com.fidelis.codec.flac.ChannelSource.open(wav) })))
+                    }
+                }
+            }
             onTrackForCollections(item, plan.mode.name)
             main.post { updateWake() }
             if (_ui.value.sleepAtTrackEnd && index != _ui.value.index) { main.post { pause(); setSleepTimer(null) } }

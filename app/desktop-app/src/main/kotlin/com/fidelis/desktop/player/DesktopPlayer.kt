@@ -325,6 +325,12 @@ class DesktopPlayer(
         _ui.update { it.copy(queue = keep + tracks) }
         playback.replaceQueue((keep + tracks).map { it.toQueueItem() })
     }
+    /** Plays [t] right after the current track (a DJ intro, between tracks). */
+    fun insertNextTrack(t: DesktopTrack) {
+        val u = _ui.value
+        _ui.update { it.copy(queue = u.queue.take(u.index + 1) + t + u.queue.drop(u.index + 1)) }
+        playback.insertNext(listOf(t.toQueueItem()))
+    }
     fun appendTracks(tracks: List<DesktopTrack>) {
         originalQueue = originalQueue + tracks
         _ui.update { it.copy(queue = it.queue + tracks) }

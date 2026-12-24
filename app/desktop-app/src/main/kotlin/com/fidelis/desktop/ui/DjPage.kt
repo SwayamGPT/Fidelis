@@ -67,6 +67,31 @@ fun DjPage(app: DesktopApp) {
             }
         }
         item {
+            val m by app.djModel.ui.collectAsState()
+            Column(Modifier.widthIn(max = 700.dp)) {
+                if (m.installed.isNotEmpty()) {
+                    var req by remember { mutableStateOf("") }
+                    androidx.compose.material3.OutlinedTextField(req, { req = it.take(500) }, label = { Text("Ask the DJ (e.g. \"calm, around 90 BPM\")") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(enabled = req.isNotBlank(), onClick = { app.djModel.request(req) { tracks, id -> p?.playQueue(tracks, 0, id) } }) { Text("Play this") }
+                        if (m.offlineIdeas || m.onlineIdeas) TextButton(onClick = { app.djModel.findIdeas() }) { Text("New ideas") }
+                    }
+                }
+                m.message?.let { Text(it, color = Fx.c.warning) }
+                m.intro?.let { Text("Up next: $it", color = MaterialTheme.colorScheme.primary) }
+                m.introNote?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Fx.c.textTertiary) }
+                for (idea in m.ideas) {
+                    val stage = when (idea.stage) {
+                        com.fidelis.djmodel.IdeaStage.SUGGESTED_NOT_CHECKED -> "Suggested · not checked"
+                        com.fidelis.djmodel.IdeaStage.SEARCHED_NOT_FOUND -> "Searched · not found"
+                        com.fidelis.djmodel.IdeaStage.FOUND_IN_SEARCH -> "Found in search · ${idea.where}"
+                        com.fidelis.djmodel.IdeaStage.SOURCE_AVAILABLE -> "Available · ${idea.where}"
+                    }
+                    Text("${idea.suggestion.artist}${idea.suggestion.title?.let { " · $it" } ?: ""} — ${listOfNotNull(stage, idea.suggestion.reason).joinToString(" · ")}", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+        item {
             Column(Modifier.widthIn(max = 600.dp)) {
                 Control("Familiar", "Exploratory", exploratory) { exploratory = it }
                 Control("Relaxed", "Energetic", energetic) { energetic = it }
@@ -138,4 +163,28 @@ fun PrivacySettingsUi(app: DesktopApp) {
         TextButton(onClick = { app.dj.forgetHistory(); confirm = false }) { Text("Forget", color = Fx.c.error) }
         TextButton(onClick = { confirm = false }) { Text("Cancel") }
     }
+}
+
+/** Settings → DJ model (optional): download, size, remove; ideas; spoken intros; remove model data. */
+@Composable
+fun DjModelSettingsUi(app: DesktopApp) {
+    val m by app.djModel.ui.collectAsState()
+    val c = app.djModel
+    SettingRow("Model", when {
+        !m.runtimeIncluded -> "The model runtime is not included in this build."
+        m.offered.isEmpty() -> "No model is available for this PC in this version yet. The DJ works fully without one."
+        else -> "Plain-language requests, intros and new-song ideas from a model that runs on this PC."
+    }) {}
+    for (e in m.offered) SettingRow(e.name + if (e.optIn) " (opt-in)" else "", "${"%.1f".format(java.util.Locale.ROOT, e.bytes / 1e9)} GB · ${e.licence}" + if (e.nonCommercial) " · non-commercial use only" else "") {
+        when {
+            m.downloading == e.id -> Text("${(m.progress * 100).toInt()} %")
+            e.id in m.installed -> TextButton(onClick = { c.remove(e) }) { Text("Remove") }
+            else -> TextButton(onClick = { c.download(e) }) { Text("Download") }
+        }
+    }
+    SettingRow("Offline ideas", "Suggestions from the model alone, marked \"not checked\".") { Switch(m.offlineIdeas, { c.setOfflineIdeas(it) }) }
+    SettingRow("Online ideas", "Sends artist and title searches to Soulseek and the Internet Archive (at most 5 per request).") { Switch(m.onlineIdeas, { c.setOnlineIdeas(it) }) }
+    SettingRow("Spoken intros", "Between tracks, with an installed Windows voice, only when Fidelis does not have exclusive use of your DAC.") { Switch(m.spokenIntros, { c.setSpokenIntros(it) }) }
+    m.message?.let { Text(it, color = Fx.c.warning) }
+    TextButton(onClick = { c.removeAll() }) { Text("Remove model data", color = Fx.c.error) }
 }

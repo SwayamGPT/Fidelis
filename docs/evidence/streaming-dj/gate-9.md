@@ -1,0 +1,82 @@
+# Gate 9: the optional model: acceptance report
+
+**Scope** (spec "Delivery", steps 11–13; §14, §15, C12, C13). On `feature/dj`, built before gates 6–8 passed
+(their open items are in their reports).
+
+| | |
+|---|---|
+| Branch | `feature/dj` |
+| Date | 2026-12-24 |
+| Status | **Not passed yet.** The runtime, isolation, parser, grammars, constraints, download, admission, ideas and intro rules are built and pass on Linux with the real model host and a tiny test model. Open: **no Qwen model is pinned yet** (this sandbox cannot reach the model host; the pin workflow resolves them), so no real model has run; the Qwen2.5 3B licence text has not been read; all device measurements. |
+
+## What was built
+- **Model host** (`native/model-host`): a small C++ program over **llama.cpp b13706** (`830f776c…`, MIT),
+  in its own process on both platforms, answering length-prefixed JSON on stdin/stdout. It loads one GGUF,
+  applies the model's chat template, samples with a **GBNF grammar** (greedy or seeded), caps output at
+  **256 tokens**, enforces a **timeout**, and never touches files, the network or anything else.
+  - Android: shipped as `libfidelis_model_host.so` in the APK's native library folder (the only place apps may
+    execute from; native libraries are now extracted at install) and started as a child process.
+    **Deviation from the letter of C12:** the spec names an Android `:dj_model` service process with binder *or*
+    a pipe; Fidelis uses the same separate-process-plus-pipe design on both platforms. A crash or
+    out-of-memory there cannot reach playback, and unloading is ending the process, which is the guarantee
+    C12 asks for.
+  - Windows: `fidelis-model-host.exe` bundled in the MSI.
+- **`:dj-model`** (Kotlin):
+  - the three C13 outputs, the **strict parser** (duplicate keys, nesting > 3, unknown fields,
+    NaN/Infinity, out-of-range numbers, control characters, **bidi overrides and invisible characters** (added:
+    they could disguise displayed text), length limits, NFC) and a **grammar per output**;
+  - the **constraint solver** in C13's exact order (key and mode hard; numeric relaxation over 4 rounds in
+    the fixed order BPM → energy → brightness; the messages; the ordinary session limited to H); vocals →
+    "Can't filter by vocals yet";
+  - the **catalogue** (Qwen3 0.6B/1.7B/4B; Qwen2.5 0.5B/1.5B fallback; Qwen2.5 3B opt-in, non-commercial):
+    a model is offered **only when its immutable revision, file, size and SHA-256 are pinned**, and a
+    non-commercial one only after its licence text was read by a person. None is pinned yet; none is invented;
+  - **download** (C12): disk space before every start and resume, resumable temp file, length and SHA-256
+    verified, GGUF header and architecture checked, atomic rename, a working model never replaced, orphans
+    cleaned, remove = model + temp + partial + cache, runtime change → "needs update";
+  - **admission**: the C12 memory formula with the KV cache from the file's own GGUF header, then a real load
+    in the host; a failed load remembered per model and runtime;
+  - the **host client**: timeouts, crash → "model unavailable", restart at most once a session;
+  - **ideas**: offline "Suggested · not checked"; online only with its switch: ≤ 5 searches per request, one at
+    a time, Soulseek ≥ 5 s apart and the Archive at 1 s, de-duplicated for a day; stages shown only as
+    reached (not checked / searched, not found / found in search / available); Play only when a stream can
+    open, Download only when a download can;
+  - **intros**: written only from the recommender's facts (model text, or the DJ's own reasons without a model);
+    spoken only between tracks, only on shared outputs, only with an offline voice (Android: voices that need
+    no network, embedded synthesis requested; Windows: installed SAPI voices), synthesised during the previous
+    track and **skipped if not ready**. On exclusive outputs the UI says "Spoken intros are off while Fidelis
+    has exclusive use of your DAC".
+- **Both apps:** Settings → DJ model (download with size and licence, remove, Wi-Fi only on the phone, offline
+  ideas, online ideas with its disclosure, spoken intros, remove model data); the DJ screen's request box,
+  ideas and the next intro.
+- **CI:** `DJ model` workflow builds the host on Linux, Windows and Android arm64 and runs the model tests with
+  it (they fail, not skip, without the host); the App workflow bundles the host and its MIT notice in the APK
+  and MSI; `Pin DJ models` resolves the pins from the model host and records licence-file hashes.
+- **Licence audit** (`docs/licenses.md`): llama.cpp and nlohmann/json MIT (notice bundled); Qwen3 and Qwen2.5
+  0.5B/1.5B Apache-2.0 (downloaded, never bundled); Qwen2.5 3B non-commercial only, to be removed if Fidelis
+  becomes commercial.
+
+## Results (Linux, real host, tiny random-weights model)
+| Test | Measured | Threshold | Result |
+|---|---|---|---|
+| Host: load, chat template, grammar-constrained answers (20 requests) | every answer parses or is cleanly rejected; suggestions: 8 of 10 parsed from **random weights** | schema-valid or rejected | pass |
+| Host: 10 000 tokens asked | ≤ 256 produced | 256 | pass |
+| Host: spent time budget | "timeout" | — | pass |
+| Host killed: next call restarts it once; killed again: "model unavailable" | as listed | once a session | pass |
+| Facade: a vocals request; the answer becomes a pool or an ordinary session; over the memory budget → no model | as listed | — | pass |
+| C13 parser: every rejection case; NFC; hostile text (injection, markup, URLs, shell) stays inert data; extra fields (an "action", a URL) rejected; huge and truncated output rejected | as listed | — | pass |
+| Constraints: key/mode hard with the message; rounds BPM → energy; key never relaxed; "Only N match"; "Nothing matches" with H offered after 4 rounds; deterministic; unknown features never match | as listed | — | pass |
+| Download: interrupted → resumed with Range and verified; wrong hash, oversize, non-GGUF and wrong architecture rejected with nothing installed; disk space refused before resume; a working model kept through a failed download; runtime change → needs update; orphans and removal leave nothing | as listed | — | pass |
+| Catalogue: nothing offered until pinned; Qwen2.5 3B non-commercial; memory formula exact | as listed | — | pass |
+| Ideas: 50 hallucinated ideas → **5 searches**, ≥ 5 s apart; 45 "not checked", 4 "searched, not found", 1 available; repeat uses the cache; switch off → 0 searches | as listed | ≤ 5 | pass |
+| Intros: refused on bit-perfect, direct USB and exclusive outputs with the reason; no offline voice → text with the reason; not ready → skipped, never waited for | as listed | — | pass |
+| Full suites: dj-model 24, dj 18, analysis 19, library 56, torrent 53, stream 65, acquisition 60, soulseek 13, core-playback 38, desktop 37; Android compile + lint; desktop compile | 0 failures | 0 | pass |
+
+## Not done yet (gate 9 does not pass without these)
+| Item | How |
+|---|---|
+| **Pin the models** (revision, file, size, SHA-256) | Actions → Pin DJ models; review; commit the result |
+| **Read the Qwen2.5 3B licence** at the pinned revision; then set `licenceChecked` | a person, with the licence file the pin run hashed |
+| A Qwen3 model through the whole path (download, load, requests, intros, ideas) on the phone and the PC | after pinning |
+| R3 measurements (p50/p95): download incl. an interrupted one, time to first token, latency, memory, battery and temperature over an hour | the user's devices |
+| Windows and Android host builds and the Windows model tests | the DJ model workflow (CI) |

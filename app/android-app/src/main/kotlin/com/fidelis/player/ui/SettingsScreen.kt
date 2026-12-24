@@ -81,6 +81,7 @@ fun SettingsScreen(svc: PlayerService, onBack: () -> Unit) {
         }
         SettingsGroup("BitTorrent (experimental)") { TorrentPreferences() }
         SettingsGroup("DJ") { DjPreferences() }
+        SettingsGroup("DJ model (optional)") { DjModelPreferences() }
         SettingsGroup("Privacy") { PrivacyPreferences() }
         SettingsGroup("Updates") {
             val upd by com.fidelis.player.update.AppUpdater.state.collectAsState()
@@ -187,4 +188,36 @@ private fun PrivacyPreferences() {
         androidx.compose.material3.TextButton(onClick = { c.forgetHistory(); confirm = false }) { Text("Forget", color = Fx.c.error) }
         androidx.compose.material3.TextButton(onClick = { confirm = false }) { Text("Cancel") }
     }
+}
+
+/** Settings → DJ model (spec §14, §15): download, size, remove; ideas; spoken intros; remove model data. */
+@Composable
+private fun DjModelPreferences() {
+    val m by com.fidelis.player.dj.DjModelController.ui.collectAsState()
+    val c = com.fidelis.player.dj.DjModelController
+    Text("Plain-language requests, intros and new-song ideas, from a small model that runs on this phone. The DJ works fully without it.",
+        style = MaterialTheme.typography.bodySmall, color = Fx.c.textSecondary)
+    when {
+        !m.runtimeIncluded -> Text("The model runtime is not included in this build.", style = MaterialTheme.typography.bodySmall, color = Fx.c.textTertiary)
+        m.offered.isEmpty() -> Text("No model is available for this device in this version yet.", style = MaterialTheme.typography.bodySmall, color = Fx.c.textTertiary)
+    }
+    for (e in m.offered) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(e.name + if (e.optIn) " (opt-in)" else "", style = MaterialTheme.typography.bodyMedium)
+                Text("${"%.1f".format(java.util.Locale.ROOT, e.bytes / 1e9)} GB · ${e.licence}" + if (e.nonCommercial) " · non-commercial use only" else "", style = MaterialTheme.typography.bodySmall, color = Fx.c.textTertiary)
+            }
+            when {
+                m.downloading == e.id -> Text("${(m.progress * 100).toInt()} %")
+                e.id in m.installed -> androidx.compose.material3.TextButton(onClick = { c.remove(e) }) { Text("Remove") }
+                else -> androidx.compose.material3.TextButton(onClick = { c.download(e) }) { Text("Download") }
+            }
+        }
+    }
+    Toggle("Download only on Wi-Fi", "The model is large.", m.wifiOnly) { c.setWifiOnly(it) }
+    Toggle("Offline ideas", "Suggestions from the model alone, marked \"not checked\".", m.offlineIdeas) { c.setOfflineIdeas(it) }
+    Toggle("Online ideas", "Sends artist and title searches to Soulseek and the Internet Archive (at most 5 per request) to check what exists.", m.onlineIdeas) { c.setOnlineIdeas(it) }
+    Toggle("Spoken intros", "Between tracks, with an offline voice, and only when Fidelis does not have exclusive use of your DAC.", m.spokenIntros) { c.setSpokenIntros(it) }
+    m.message?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Fx.c.warning) }
+    androidx.compose.material3.TextButton(onClick = { c.removeAll() }) { Text("Remove model data", color = Fx.c.error) }
 }

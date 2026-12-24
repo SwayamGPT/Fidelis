@@ -67,6 +67,28 @@ fun DjScreen(svc: PlayerService, ui: PlayerUiState, onBack: () -> Unit) {
             }
         }
         item {
+            val m by com.fidelis.player.dj.DjModelController.ui.collectAsState()
+            if (m.installed.isNotEmpty()) {
+                var req by remember { mutableStateOf("") }
+                androidx.compose.material3.OutlinedTextField(req, { req = it.take(500) }, label = { Text("Ask the DJ (e.g. \"calm, around 90 BPM\")") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    androidx.compose.material3.TextButton(enabled = req.isNotBlank(), onClick = { com.fidelis.player.dj.DjModelController.request(req) { items, id -> svc.playQueue(items, 0, id) } }) { Text("Play this") }
+                    if (m.offlineIdeas || m.onlineIdeas) androidx.compose.material3.TextButton(onClick = { com.fidelis.player.dj.DjModelController.findIdeas() }) { Text("New ideas") }
+                }
+            }
+            m.message?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Fx.c.warning) }
+            m.intro?.let { Text("Up next: $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
+            m.introNote?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Fx.c.textTertiary) }
+            for (idea in m.ideas) {
+                val stage = when (idea.stage) {
+                    com.fidelis.djmodel.IdeaStage.SUGGESTED_NOT_CHECKED -> "Suggested · not checked"
+                    com.fidelis.djmodel.IdeaStage.SEARCHED_NOT_FOUND -> "Searched · not found"
+                    com.fidelis.djmodel.IdeaStage.FOUND_IN_SEARCH -> "Found in search · ${idea.where}"
+                    com.fidelis.djmodel.IdeaStage.SOURCE_AVAILABLE -> "Available · ${idea.where}"
+                }
+                Text("${idea.suggestion.artist}${idea.suggestion.title?.let { " · $it" } ?: ""}", style = MaterialTheme.typography.bodyMedium)
+                Text(listOfNotNull(stage, idea.suggestion.reason).joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = Fx.c.textTertiary)
+            }
             Control("Familiar", "Exploratory", exploratory) { exploratory = it }
             Control("Relaxed", "Energetic", energetic) { energetic = it }
             Control("Smooth", "Varied", varied) { varied = it }

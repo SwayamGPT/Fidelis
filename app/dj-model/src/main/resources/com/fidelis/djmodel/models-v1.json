@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "runtime": { "name": "llama.cpp", "commit": "830f776cda5508e407b4fe307090337060b7b63e", "tag": "b13706", "licence": "MIT" },
+  "note": "A model is offered only once its revision, file, size and SHA-256 are pinned here (resolved by the 'Pin DJ models' workflow; nothing is filled in by hand). Q4_K_M preferred.",
+  "models": [
+    { "id": "qwen3-0.6b", "name": "Qwen3 0.6B", "tier": "SMALL", "family": "qwen3", "repo": "Qwen/Qwen3-0.6B-GGUF", "quant": "Q4_K_M",
+      "minRamGb": 3, "licence": "Apache-2.0", "licenceUrl": "https://www.apache.org/licenses/LICENSE-2.0", "nonCommercial": false, "optIn": false,
+      "layers": 28, "kvDim": 1024, "approxBytes": 480000000,
+      "revision": null, "file": null, "size": null, "sha256": null },
+    { "id": "qwen3-1.7b", "name": "Qwen3 1.7B", "tier": "MEDIUM", "family": "qwen3", "repo": "Qwen/Qwen3-1.7B-GGUF", "quant": "Q4_K_M",
+      "minRamGb": 6, "licence": "Apache-2.0", "licenceUrl": "https://www.apache.org/licenses/LICENSE-2.0", "nonCommercial": false, "optIn": false,
+      "layers": 28, "kvDim": 1024, "approxBytes": 1100000000,
+      "revision": null, "file": null, "size": null, "sha256": null },
+    { "id": "qwen3-4b", "name": "Qwen3 4B", "tier": "LARGE", "family": "qwen3", "repo": "Qwen/Qwen3-4B-GGUF", "quant": "Q4_K_M",
+      "minRamGb": 12, "licence": "Apache-2.0", "licenceUrl": "https://www.apache.org/licenses/LICENSE-2.0", "nonCommercial": false, "optIn": true,
+      "layers": 36, "kvDim": 1024, "approxBytes": 2600000000,
+      "revision": null, "file": null, "size": null, "sha256": null },
+    { "id": "qwen2.5-0.5b", "name": "Qwen2.5 0.5B Instruct (fallback)", "tier": "SMALL", "family": "qwen2", "repo": "Qwen/Qwen2.5-0.5B-Instruct-GGUF", "quant": "Q4_K_M",
+      "minRamGb": 3, "licence": "Apache-2.0", "licenceUrl": "https://www.apache.org/licenses/LICENSE-2.0", "nonCommercial": false, "optIn": false, "fallback": true,
+      "layers": 24, "kvDim": 128, "approxBytes": 400000000,
+      "revision": null, "file": null, "size": null, "sha256": null },
+    { "id": "qwen2.5-1.5b", "name": "Qwen2.5 1.5B Instruct (fallback)", "tier": "MEDIUM", "family": "qwen2", "repo": "Qwen/Qwen2.5-1.5B-Instruct-GGUF", "quant": "Q4_K_M",
+      "minRamGb": 6, "licence": "Apache-2.0", "licenceUrl": "https://www.apache.org/licenses/LICENSE-2.0", "nonCommercial": false, "optIn": false, "fallback": true,
+      "layers": 28, "kvDim": 256, "approxBytes": 1000000000,
+      "revision": null, "file": null, "size": null, "sha256": null },
+    { "id": "qwen2.5-3b", "name": "Qwen2.5 3B Instruct", "tier": "LARGE", "family": "qwen2", "repo": "Qwen/Qwen2.5-3B-Instruct-GGUF", "quant": "Q4_K_M",
+      "minRamGb": 8, "licence": "Qwen Research License (non-commercial use only)", "licenceUrl": null, "nonCommercial": true, "optIn": true,
+      "licenceChecked": false,
+      "layers": 36, "kvDim": 256, "approxBytes": 2000000000,
+      "revision": null, "file": null, "size": null, "sha256": null }
+  ]
+}

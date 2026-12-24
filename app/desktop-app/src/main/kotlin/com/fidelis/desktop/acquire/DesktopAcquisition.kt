@@ -370,6 +370,9 @@ class DesktopAcquisition(private val configDir: File, private val musicDir: () -
     fun cancel(id: String) = bg.execute { acquirer?.cancel(id); refresh() }
     fun select(id: String, candidate: String) = bg.execute { acquirer?.select(id, candidate); refresh() }
     fun dismissMessage() = update { it.copy(message = null) }
+    /** The signed-in Soulseek client (for the DJ model's online ideas), or null. */
+    fun soulseekClient(): com.fidelis.soulseek.SoulseekClient? = acquirer?.client
+
     fun connectionLog(): String = acquirer?.client?.let { "Fidelis Soulseek log · ${it.stats}\n" + it.logText() } ?: "Not signed in."
 
     override fun close() { search?.close(); runCatching { streaming.close() }; acquirer?.close(); torrent?.close(); bg.shutdownNow() }

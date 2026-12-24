@@ -69,6 +69,26 @@ class DesktopDj(private val collections: DesktopCollections, private val allowBa
         refresh(); maybeAnalyse()
     }
 
+    fun startWith(pool: List<com.fidelis.dj.DjTrack>, play: (List<DesktopTrack>, String) -> Unit) = io.execute {
+        if (pool.isEmpty()) return@execute
+        val id = java.util.UUID.randomUUID().toString()
+        val r = Recommender(pool, store.taste(store.tracks()), System.currentTimeMillis(), java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY), id)
+        recommender = r; store.saveSession(r)
+        val picks = r.nextSegment() + r.nextSegment()
+        store.savePicks(id, picks)
+        _ui.update { it.copy(sessionId = id, picks = picks.map(::ui)) }
+        desktopTracks(picks).takeIf { it.isNotEmpty() }?.let { play(it, id) }
+        refresh()
+    }
+
+    /** The session's pick that follows the track with [key] ("path:…"), for intros. */
+    fun pickAfter(key: String): Pair<Pick, Pick?>? {
+        val r = recommender ?: return null
+        val file = collections.trackOfKey(key)?.file_id ?: return null
+        val i = r.picks.indexOfFirst { it.track.fileId == file }
+        return if (i < 0 || i + 1 >= r.picks.size) null else r.picks[i + 1] to r.picks[i]
+    }
+
     fun skipSegment(replace: (List<DesktopTrack>) -> Unit) = io.execute {
         val r = recommender ?: return@execute
         val next = r.nextSegment()
