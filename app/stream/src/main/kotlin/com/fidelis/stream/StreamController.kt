@@ -40,14 +40,30 @@ class StreamController(
     private val lock = ReentrantLock()
     private var generation = 0L
 
-    private inner class Record(val entry: Entry, var pool: Pool, val charge: Long, val provider: StreamProvider) {
+    /** What the accounting needs from any cached source (C5). */
+    private abstract inner class Rec(var pool: Pool, val charge: Long, val provider: StreamProvider) {
         var leases = 0
         var lastAccess = System.nanoTime()
         var evictFirst = false
         var currentRoles = 0
+        abstract val key: SourceKey
+        abstract val complete: Boolean
+    }
+
+    private inner class Record(val entry: Entry, pool: Pool, charge: Long, provider: StreamProvider) : Rec(pool, charge, provider) {
+        override val key get() = entry.key
+        override val complete get() = entry.complete
+    }
+
+    /** A source whose payload its provider owns (C5): only accounted, leased and evicted here. */
+    private inner class DRecord(override val key: SourceKey, val desc: SourceDescription, pool: Pool, charge: Long, provider: StreamProvider) : Rec(pool, charge, provider) {
+        @Volatile var group: DirectGroup? = null
+        override val complete get() = group?.finished == true
     }
 
     private val records = HashMap<SourceKey, Record>()
+    private val directs = HashMap<SourceKey, DRecord>()
+    private val directBackground = HashMap<SourceKey, Thread>()
     private val background = HashMap<SourceKey, Background>()
     var usedUnreserved = 0L; private set
     var usedReserved = 0L; private set
@@ -92,8 +108,8 @@ class StreamController(
         fun used() = if (pool == Pool.UNRESERVED) usedUnreserved else usedReserved
         val cap = if (pool == Pool.UNRESERVED) unreservedCapacity() else policy.reservedBytes
         if (used() + need <= cap) return true
-        val candidates = records.values.filter { it.pool == pool && it.leases == 0 && it.entry.key !in background }
-            .sortedWith(compareByDescending<Record> { it.evictFirst }.thenByDescending { it.entry.complete }.thenBy { it.lastAccess })
+        val candidates = (records.values + directs.values).filter { it.pool == pool && it.leases == 0 && it.key !in background && it.key !in directBackground }
+            .sortedWith(compareByDescending<Rec> { it.evictFirst }.thenByDescending { it.complete }.thenBy { it.lastAccess })
         for (c in candidates) {
             if (used() + need <= cap) break
             drop(c)
@@ -101,7 +117,14 @@ class StreamController(
         return used() + need <= cap
     }
 
-    private fun drop(r: Record) {
+    private fun drop(r: Rec) {
+        if (r is DRecord) {
+            directs.remove(r.key)
+            if (r.pool == Pool.UNRESERVED) usedUnreserved -= r.charge else usedReserved -= r.charge
+            runCatching { r.group?.remove() } // the owner deletes its payload (C8)
+            return
+        }
+        r as Record
         records.remove(r.entry.key)
         when (r.pool) { Pool.UNRESERVED -> usedUnreserved -= r.charge; Pool.RESERVED -> usedReserved -= r.charge; Pool.RING -> { usedRing -= r.charge; ringCount-- } }
         r.entry.closeStorage()
@@ -152,19 +175,19 @@ class StreamController(
     }
 
     /** When an entry stops being current/next: move it out of the reserved pool if there is room (C5). */
-    private fun leaveReserved(r: Record) {
+    private fun leaveReserved(r: Rec) {
         if (r.pool != Pool.RESERVED || r.currentRoles > 0) return
         if (evictUntil(Pool.UNRESERVED, r.charge)) {
             usedReserved -= r.charge; usedUnreserved += r.charge; r.pool = Pool.UNRESERVED; r.evictFirst = false
         } else r.evictFirst = true
     }
 
-    private fun release(r: Record, role: Role?) = lock.withLock {
+    private fun release(r: Rec, role: Role?) = lock.withLock {
         r.leases--
         r.lastAccess = System.nanoTime()
         if (role == Role.CURRENT_OR_NEXT) r.currentRoles--
         check(r.leases >= 0)
-        if (r.leases == 0 && r.pool == Pool.RING && records[r.entry.key] === r) drop(r)
+        if (r is Record && r.leases == 0 && r.pool == Pool.RING && records[r.entry.key] === r) drop(r)
         else leaveReserved(r)
     }
 
@@ -174,6 +197,7 @@ class StreamController(
     fun open(providerName: String, ref: String, role: Role = Role.CURRENT_OR_NEXT): StreamHandle {
         val p = providers[providerName] ?: throw StreamRefusedException("no provider $providerName")
         val desc = p.describe(ref)
+        if (p is DirectStreamProvider) return openDirect(p, ref, desc, role)
         val (rec, gen) = lock.withLock {
             val r = admit(desc, p, role)
             r.leases++; if (role == Role.CURRENT_OR_NEXT) r.currentRoles++
@@ -187,6 +211,12 @@ class StreamController(
 
     /** Lease-protected reader of a complete entry, for import (spec §3). */
     fun openCompleted(key: SourceKey): Pair<ByteSource, AutoCloseable>? = lock.withLock {
+        directs[key]?.let { d ->
+            val src = d.group?.takeIf { it.finished }?.completedSource() ?: return null
+            d.leases++
+            var released = false
+            return src to AutoCloseable { lock.withLock { if (!released) { released = true; release(d, null) } } }
+        }
         val r = records[key]?.takeIf { it.entry.complete && it.pool != Pool.RING } ?: return null
         r.leases++
         val src = EntrySource(r.entry)
@@ -194,15 +224,17 @@ class StreamController(
         src to AutoCloseable { lock.withLock { if (!released) { released = true; release(r, null) } } }
     }
 
-    fun isLeased(key: SourceKey) = lock.withLock { (records[key]?.leases ?: 0) > 0 || key in background }
-    fun poolOf(key: SourceKey): Pool? = lock.withLock { records[key]?.pool }
+    fun isLeased(key: SourceKey) = lock.withLock { ((records[key] ?: directs[key])?.leases ?: 0) > 0 || key in background || key in directBackground }
+    fun poolOf(key: SourceKey): Pool? = lock.withLock { (records[key] ?: directs[key])?.pool }
+    fun directGroup(key: SourceKey): DirectGroup? = lock.withLock { directs[key]?.group }
     fun entry(key: SourceKey): Entry? = lock.withLock { records[key]?.entry }
     fun backgroundKeys(): Set<SourceKey> = lock.withLock { background.keys.toSet() }
 
     /** Asserts the accounting invariants (C5); used by tests. */
     fun checkInvariants() = lock.withLock {
-        val u = records.values.filter { it.pool == Pool.UNRESERVED }.sumOf { it.charge }
-        val v = records.values.filter { it.pool == Pool.RESERVED }.sumOf { it.charge }
+        val all = records.values + directs.values
+        val u = all.filter { it.pool == Pool.UNRESERVED }.sumOf { it.charge }
+        val v = all.filter { it.pool == Pool.RESERVED }.sumOf { it.charge }
         check(u == usedUnreserved && v == usedReserved) { "counters drifted: $u/$usedUnreserved $v/$usedReserved" }
         check(usedUnreserved <= unreservedCapacity()) { "unreserved over capacity" }
         check(usedUnreserved + usedReserved <= policy.quotaBytes) { "over quota" }
@@ -214,6 +246,7 @@ class StreamController(
 
     override fun close() {
         lock.withLock { background.values.toList() }.forEach { it.finish(cancel = true) }
+        lock.withLock { directBackground.values.toList() }.forEach { it.interrupt(); it.join(2000) }
         lock.withLock { records.values.toList().forEach { r -> r.entry.flush(); r.entry.closeStorage(); if (r.pool == Pool.RING) fs.delete(r.entry.ring!!.path) } ; records.clear() }
     }
 
@@ -335,7 +368,157 @@ class StreamController(
     }
 
     /** What Save to library does for [h] (spec §3). */
-    fun saveAction(h: StreamHandle): SaveAction = (h as Handle).saveAction()
+    fun saveAction(h: StreamHandle): SaveAction = when (h) {
+        is DirectHandle -> h.saveAction()
+        else -> (h as Handle).saveAction()
+    }
+
+    // ---- sources whose payload a provider owns (BitTorrent; C5, C8) -------------------------------
+
+    private fun admitDirect(desc: SourceDescription, p: StreamProvider, role: Role): DRecord {
+        directs[desc.key]?.let { r ->
+            if (r.desc.sameResourceAs(desc) && r.group?.lost() == null) return r
+            if (r.leases > 0 || desc.key in directBackground) throw StreamRefusedException("source changed while in use")
+            drop(r)
+        }
+        val c = desc.size
+        val pool = when {
+            evictUntil(Pool.UNRESERVED, c) -> Pool.UNRESERVED
+            role == Role.CURRENT_OR_NEXT && evictUntil(Pool.RESERVED, c) -> Pool.RESERVED
+            // No ring for an owned payload (librqbit stores pieces on disk): refused cleanly (C5).
+            else -> throw StreamRefusedException("Cache full: free space or increase the cache to stream this")
+        }
+        if (fs.freeSpace(root) < c + policy.diskMarginBytes) throw StreamRefusedException("Not enough free space on the device")
+        val r = DRecord(desc.key, desc, pool, c, p)
+        directs[desc.key] = r
+        if (pool == Pool.UNRESERVED) usedUnreserved += c else usedReserved += c
+        return r
+    }
+
+    private fun openDirect(p: DirectStreamProvider, ref: String, desc: SourceDescription, role: Role): StreamHandle {
+        val (rec, gen) = lock.withLock {
+            val r = admitDirect(desc, p, role)
+            r.leases++; if (role == Role.CURRENT_OR_NEXT) r.currentRoles++
+            r.lastAccess = System.nanoTime()
+            r to ++generation
+        }
+        try {
+            // The engine call (adding or re-adding the torrent) runs outside the controller lock.
+            val g = rec.group ?: p.openGroup(ref, desc).also { rec.group = it }
+            return DirectHandle(rec, g, g.openStream(), gen, role)
+        } catch (t: Throwable) {
+            lock.withLock { release(rec, role); if (rec.leases == 0 && rec.group == null) drop(rec) }
+            throw t
+        }
+    }
+
+    /** A handle over an owned payload: the same generations, cancellation and states as a cached one (C1, C2). */
+    private inner class DirectHandle(private val rec: DRecord, private val group: DirectGroup, private val stream: DirectStream,
+                                     override val sourceGeneration: Long, private val role: Role) : StreamHandle {
+        private val l = Any()
+        private var readGeneration = 0L
+        private var scope = CancellationToken.root()
+        @Volatile private var closed = false
+        @Volatile private var playhead = 0L
+        @Volatile private var stalls = 0
+        private var lastEpoch = Long.MIN_VALUE
+        private val readIds = java.util.concurrent.atomic.AtomicLong()
+        private val size = rec.desc.size
+
+        private fun valid(ctx: ReadContext) = !closed && ctx.sourceGeneration == sourceGeneration && ctx.readGeneration == readGeneration && !ctx.cancellation.isCancelled
+        private fun total() = group.ranges().sumOf { it.last - it.first + 1 }
+
+        private val view = object : ProgressiveSource {
+            override val length get() = size
+            override fun read(offset: Long, buf: ByteArray, off: Int, len: Int, ctx: ReadContext): ReadResult {
+                if (len == 0) return ReadResult.Bytes(0)
+                require(offset >= 0 && off >= 0 && len > 0 && off + len <= buf.size)
+                val start = System.nanoTime()
+                var lastProgress = start
+                var seen = total()
+                val id = readIds.incrementAndGet()
+                val reg = ctx.cancellation.onCancel { runCatching { stream.cancelRead(id) } }
+                try {
+                    while (true) {
+                        synchronized(l) { if (!valid(ctx)) return ReadResult.Cancelled }
+                        if (offset >= size) return ReadResult.Eof
+                        group.lost()?.let { return ReadResult.Unavailable(it) }
+                        val now = System.nanoTime()
+                        val budget = minOf(lastProgress + policy.progressTimeoutNanos, start + policy.readDeadlineNanos) - now
+                        if (budget <= 0) { stalls++; return ReadResult.Stalled }
+                        val scratch = ByteArray(minOf(len, policy.maxCopyBytes))
+                        when (val r = stream.read(offset, scratch, 0, scratch.size, maxOf(1L, minOf(budget / 1_000_000, 500L)).toInt(), id)) {
+                            is DirectRead.Bytes -> synchronized(l) {
+                                // The copy happens only while this read's generations are still current (C1).
+                                if (!valid(ctx)) return ReadResult.Cancelled
+                                System.arraycopy(scratch, 0, buf, off, r.n)
+                                stalls = 0
+                                return ReadResult.Bytes(r.n)
+                            }
+                            DirectRead.Eof -> return ReadResult.Eof
+                            DirectRead.Cancelled -> return ReadResult.Cancelled
+                            DirectRead.Removed -> return ReadResult.Unavailable("the torrent was removed")
+                            DirectRead.Timeout -> { val t = total(); if (t != seen) { seen = t; lastProgress = System.nanoTime() } }
+                        }
+                    }
+                } finally { reg.close() }
+            }
+        }
+
+        override fun source(): ProgressiveSource = view
+        override fun readContext(): ReadContext = synchronized(l) { ReadContext(sourceGeneration, readGeneration, scope) }
+        override fun newReadGeneration(): ReadContext {
+            val old: CancellationToken
+            val ctx = synchronized(l) { old = scope; readGeneration++; scope = CancellationToken.root(); ReadContext(sourceGeneration, readGeneration, scope) }
+            old.cancel() // outside the lock (C1)
+            return ctx
+        }
+
+        override fun status(): StreamStatus {
+            val ranges = group.ranges()
+            val ph = playhead
+            val ahead = ranges.firstOrNull { ph in it }?.let { it.last + 1 - ph } ?: 0L
+            val br = rec.desc.bitrateBps
+            val state = when {
+                group.lost() != null -> SourceState.SOURCE_UNAVAILABLE
+                group.finished -> SourceState.COMPLETE
+                stalls >= 3 -> SourceState.RETRY_REQUIRED
+                else -> SourceState.ACTIVE
+            }
+            return StreamStatus(rec.key, size, ranges, ahead, br?.let { ahead * 8.0 / it }, state, false, null, ph,
+                if (group.finished) rec.provider.completionLabel() else null)
+        }
+
+        override fun aim(offset: Long, seekEpoch: Long) {
+            synchronized(l) { if (closed || seekEpoch < lastEpoch) return; lastEpoch = seekEpoch }
+            // The owner prioritises pieces from each read position itself (librqbit streams).
+        }
+
+        override fun playhead(offset: Long) { playhead = offset }
+        override fun cancelTransfer() {}
+
+        override fun close(mode: CloseMode) {
+            val old: CancellationToken
+            synchronized(l) { if (closed) return; closed = true; old = scope }
+            old.cancel()
+            stream.close() // cancels this stream's reads first, then frees it (C8)
+            if (mode == CloseMode.KEEP_TRANSFER && !group.finished && lock.withLock { rec.key !in directBackground }) {
+                // Save to library: keep the payload leased until it is complete, then release it.
+                lock.withLock {
+                    rec.leases++
+                    val t = Thread({
+                        try { while (!group.finished && group.lost() == null) Thread.sleep(200) } catch (_: InterruptedException) {}
+                        lock.withLock { directBackground.remove(rec.key); release(rec, null) }
+                    }, "fidelis-keep-direct").apply { isDaemon = true }
+                    directBackground[rec.key] = t
+                    t.start()
+                }
+            }
+            release(rec, role)
+        }
+
+        fun saveAction(): SaveAction = if (group.finished) SaveAction.ImportNow else SaveAction.KeepTransfer
+    }
 
     private fun readSmall(path: String): String? = if (!fs.exists(path)) null else fs.open(path).use { h ->
         val b = ByteArray(h.size().toInt()); h.read(0, b, 0, b.size); String(b).trim()

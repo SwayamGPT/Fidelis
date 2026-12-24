@@ -28,6 +28,12 @@ pub const FT_E_UNSAFE_PATH: i32 = -9;
 pub const FT_E_RESOURCE: i32 = -10;
 pub const FT_E_NOT_FOUND: i32 = -11;
 pub const FT_E_NOT_COMPLETE: i32 = -12;
+/// A stream read waited its whole deadline (the pieces did not arrive): not a lost source.
+pub const FT_E_TIMEOUT: i32 = -13;
+/// A stream read was cancelled (`ft_stream_cancel_read(s)`, or the stream is closing): nothing was copied.
+pub const FT_E_CANCELLED: i32 = -14;
+/// The stream's torrent is being removed: every open and read is refused.
+pub const FT_E_REMOVED: i32 = -15;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -82,7 +88,7 @@ fn code_of(e: &anyhow::Error) -> i32 {
     let m = format!("{e:#}");
     for (tag, code) in [("FT_E_UNSAFE_PATH", FT_E_UNSAFE_PATH), ("FT_E_BAD_TORRENT", FT_E_BAD_TORRENT), ("FT_E_NO_SPACE", FT_E_NO_SPACE),
         ("FT_E_INVALID_ARG", FT_E_INVALID_ARG), ("FT_E_NOT_FOUND", FT_E_NOT_FOUND), ("FT_E_RESOURCE", FT_E_RESOURCE),
-        ("FT_E_NOT_COMPLETE", FT_E_NOT_COMPLETE), ("FT_E_DUPLICATE", FT_E_DUPLICATE)] {
+        ("FT_E_NOT_COMPLETE", FT_E_NOT_COMPLETE), ("FT_E_DUPLICATE", FT_E_DUPLICATE), ("FT_E_REMOVED", FT_E_REMOVED)] {
         if m.contains(tag) { return code; }
     }
     if let Some(io) = e.downcast_ref::<std::io::Error>() { if io.raw_os_error() == Some(28) || io.raw_os_error() == Some(112) { return FT_E_NO_SPACE; } }
@@ -285,6 +291,105 @@ pub unsafe extern "C" fn ft_open_file(h: u64, id: u64, index: u32, out: *mut FtF
             #[cfg(unix)] { use std::os::unix::io::IntoRawFd; unsafe { *out = f.into_raw_fd(); } }
             #[cfg(windows)] { use std::os::windows::io::IntoRawHandle; unsafe { *out = f.into_raw_handle() as isize; } }
             Ok(())
+        })
+    })
+}
+
+// ---- streaming (C8) ---------------------------------------------------------------------------------
+
+/// Runs [f] on the live engine of [h]; [f] returns the code itself (stream reads have several outcomes).
+fn with_engine_code(h: u64, f: impl FnOnce(&Engine) -> anyhow::Result<i32>) -> i32 {
+    let e = match lookup(h) { Lookup::Live(e) => e, Lookup::ShutDown => return FT_E_SHUT_DOWN, Lookup::Invalid => return FT_E_INVALID_HANDLE };
+    let g = e.read();
+    let Some(engine) = g.as_ref() else { return FT_E_SHUT_DOWN };
+    match f(engine) { Ok(c) => c, Err(e) => { set_error(format!("{e:#}")); code_of(&e) } }
+}
+
+/// Opens a stream of file [file] of torrent [id]. `out` receives a stream id (generation-tagged).
+///
+/// # Safety
+/// `out` must be non-NULL; on failure it holds 0.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ft_stream_open(h: u64, id: u64, file: u32, out: *mut u64) -> i32 {
+    guard(|| {
+        if out.is_null() { set_error("out is NULL".into()); return FT_E_INVALID_ARG; }
+        unsafe { *out = 0; }
+        with_engine(h, |e| { let sid = e.stream_open(tid(id)?, file as usize)?; unsafe { *out = sid; } Ok(()) })
+    })
+}
+
+/// Reads up to [len] bytes at [offset] of the stream's file, waiting at most [timeout_ms] for pieces.
+/// FT_OK with `*out_n` bytes (0 = end of file); FT_E_TIMEOUT; FT_E_CANCELLED (nothing copied);
+/// FT_E_REMOVED. Several reads of one stream may run at once (they are served one by one).
+///
+/// # Safety
+/// `buf` must hold [len] writable bytes; `out_n` must be non-NULL (0 on failure).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ft_stream_read(h: u64, stream: u64, read_id: u64, offset: u64, buf: *mut u8, len: usize, timeout_ms: u32, out_n: *mut usize) -> i32 {
+    guard(|| {
+        if out_n.is_null() || (buf.is_null() && len > 0) { set_error("buf or out_n is NULL".into()); return FT_E_INVALID_ARG; }
+        unsafe { *out_n = 0; }
+        if len == 0 { return FT_OK; }
+        let b = unsafe { std::slice::from_raw_parts_mut(buf, len) };
+        with_engine_code(h, |e| {
+            use crate::stream::ReadOutcome as R;
+            Ok(match e.stream_read(stream, read_id, offset, b, std::time::Duration::from_millis(timeout_ms as u64))? {
+                R::Bytes(n) => { unsafe { *out_n = n; } FT_OK }
+                R::Eof => FT_OK,
+                R::Timeout => FT_E_TIMEOUT,
+                R::Cancelled => FT_E_CANCELLED,
+                R::Removed => FT_E_REMOVED,
+            })
+        })
+    })
+}
+
+#[unsafe(no_mangle)] pub extern "C" fn ft_stream_cancel_read(h: u64, stream: u64, read_id: u64) -> i32 { guard(|| with_engine(h, |e| e.stream_cancel_read(stream, read_id))) }
+#[unsafe(no_mangle)] pub extern "C" fn ft_stream_cancel_reads(h: u64, stream: u64) -> i32 { guard(|| with_engine(h, |e| e.stream_cancel_reads(stream))) }
+/// Cancels the stream's reads, waits for them to return (bounded), then frees it.
+#[unsafe(no_mangle)] pub extern "C" fn ft_stream_close(h: u64, stream: u64) -> i32 { guard(|| with_engine(h, |e| e.stream_close(stream))) }
+
+/// `{"file_len", "have": [[start, end), ...], "finished", "state"}`; only hash-verified pieces count.
+///
+/// # Safety
+/// `out` must be non-NULL; free the buffer with `ft_buf_free`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ft_stream_status_json(h: u64, stream: u64, out: *mut FtBuf) -> i32 {
+    guard(|| {
+        if out.is_null() { set_error("out is NULL".into()); return FT_E_INVALID_ARG; }
+        unsafe { *out = FtBuf::EMPTY; }
+        with_engine(h, |e| { let j = e.stream_status_json(stream)?; unsafe { *out = make_buf(j.as_bytes(), true); } Ok(()) })
+    })
+}
+
+/// The same JSON as `ft_stream_status_json`, for file [file] of torrent [id] without a stream.
+///
+/// # Safety
+/// `out` must be non-NULL; free the buffer with `ft_buf_free`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ft_file_status_json(h: u64, id: u64, file: u32, out: *mut FtBuf) -> i32 {
+    guard(|| {
+        if out.is_null() { set_error("out is NULL".into()); return FT_E_INVALID_ARG; }
+        unsafe { *out = FtBuf::EMPTY; }
+        with_engine(h, |e| { let j = e.file_status_json(tid(id)?, file as usize)?; unsafe { *out = make_buf(j.as_bytes(), true); } Ok(()) })
+    })
+}
+
+/// Removes a stream group: Removing now (opens and reads refused, reads woken, seeding stopped);
+/// Removed when its last stream closes. Poll `ft_group_state`.
+#[unsafe(no_mangle)] pub extern "C" fn ft_group_remove(h: u64, id: u64, delete_payload: bool) -> i32 { guard(|| with_engine(h, |e| e.group_remove(tid(id)?, delete_payload))) }
+
+/// 0 active, 1 removing, 2 removed.
+///
+/// # Safety
+/// `out` must be non-NULL.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ft_group_state(h: u64, id: u64, out: *mut i32) -> i32 {
+    guard(|| {
+        if out.is_null() { set_error("out is NULL".into()); return FT_E_INVALID_ARG; }
+        with_engine(h, |e| {
+            let v = match e.group_state(tid(id)?) { crate::stream::GroupState::Active => 0, crate::stream::GroupState::Removing => 1, crate::stream::GroupState::Removed => 2 };
+            unsafe { *out = v; } Ok(())
         })
     })
 }

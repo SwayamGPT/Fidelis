@@ -23,3 +23,11 @@ Nothing else is modified. The original licence is in LICENSE.
 
 - `src/torrent_state/live/mod.rs`: `add_peer_if_not_seen` is `pub` (was `pub(crate)`), so Fidelis can
   add a known peer; every connection still passes `PEER_FILTER`.
+
+## Streaming (gate 4)
+
+- `src/lib.rs`: `FileStream` is exported, so Fidelis' stream table can own a `ManagedTorrent::stream`
+  (no behaviour change).
+- `src/torrent_state/mod.rs`: `ManagedTorrent::file_have_ranges(file_id)` returns the byte ranges of a
+  file covered by pieces that are present and hash-verified, for the stream status (read-only, uses the
+  existing chunk tracker).

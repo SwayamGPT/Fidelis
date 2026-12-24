@@ -100,3 +100,68 @@ pub extern "system" fn Java_com_fidelis_torrent_TorrentJni_lastError<'l>(env: JN
     let text = if b.ptr.is_null() { String::new() } else { let t = String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(b.ptr, b.len) }).into_owned(); ft_buf_free(b); t };
     env.new_string(text).map(|s| s.into_raw()).unwrap_or(std::ptr::null_mut())
 }
+
+// ---- streaming (C8) -------------------------------------------------------------------------------
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_fidelis_torrent_TorrentJni_streamOpen<'l>(mut env: JNIEnv<'l>, _c: JClass<'l>, h: jlong, id: jlong, file: jint, out: JLongArray<'l>) -> jint {
+    let mut sid = 0u64;
+    let rc = unsafe { ft_stream_open(h as u64, id as u64, file as u32, &mut sid) };
+    put_long(&mut env, &out, sid);
+    rc
+}
+
+/// Reads into a native buffer, then copies the bytes read into `buf[off..]` (nothing on failure).
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_fidelis_torrent_TorrentJni_streamRead<'l>(mut env: JNIEnv<'l>, _c: JClass<'l>, h: jlong, stream: jlong, read_id: jlong, offset: jlong,
+    buf: JByteArray<'l>, off: jint, len: jint, timeout_ms: jint, out_n: JIntArray<'l>) -> jint {
+    if len <= 0 || off < 0 || timeout_ms < 0 { return FT_E_INVALID_ARG; }
+    let mut tmp = vec![0u8; len as usize];
+    let mut n = 0usize;
+    let rc = unsafe { ft_stream_read(h as u64, stream as u64, read_id as u64, offset as u64, tmp.as_mut_ptr(), tmp.len(), timeout_ms as u32, &mut n) };
+    if rc == FT_OK && n > 0 {
+        let signed: Vec<i8> = tmp[..n].iter().map(|b| *b as i8).collect();
+        if env.set_byte_array_region(&buf, off, &signed).is_err() { return FT_E_INVALID_ARG; }
+    }
+    let _ = env.set_int_array_region(&out_n, 0, &[n as jint]);
+    rc
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_fidelis_torrent_TorrentJni_streamControl<'l>(_env: JNIEnv<'l>, _c: JClass<'l>, which: jint, h: jlong, stream: jlong, read_id: jlong) -> jint {
+    match which {
+        0 => ft_stream_cancel_read(h as u64, stream as u64, read_id as u64),
+        1 => ft_stream_cancel_reads(h as u64, stream as u64),
+        2 => ft_stream_close(h as u64, stream as u64),
+        _ => FT_E_INVALID_ARG,
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_fidelis_torrent_TorrentJni_streamStatus<'l>(mut env: JNIEnv<'l>, _c: JClass<'l>, h: jlong, stream: jlong, out: JObjectArray<'l>) -> jint {
+    let mut b = FtBuf::EMPTY;
+    let rc = unsafe { ft_stream_status_json(h as u64, stream as u64, &mut b) };
+    put_buf(&mut env, &out, b);
+    rc
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_fidelis_torrent_TorrentJni_groupRemove<'l>(_env: JNIEnv<'l>, _c: JClass<'l>, h: jlong, id: jlong, delete_payload: jboolean) -> jint {
+    ft_group_remove(h as u64, id as u64, delete_payload != 0)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_fidelis_torrent_TorrentJni_groupState<'l>(mut env: JNIEnv<'l>, _c: JClass<'l>, h: jlong, id: jlong, out: JIntArray<'l>) -> jint {
+    let mut v = 0i32;
+    let rc = unsafe { ft_group_state(h as u64, id as u64, &mut v) };
+    let _ = env.set_int_array_region(&out, 0, &[v]);
+    rc
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_fidelis_torrent_TorrentJni_fileStatus<'l>(mut env: JNIEnv<'l>, _c: JClass<'l>, h: jlong, id: jlong, file: jint, out: JObjectArray<'l>) -> jint {
+    let mut b = FtBuf::EMPTY;
+    let rc = unsafe { ft_file_status_json(h as u64, id as u64, file as u32, &mut b) };
+    put_buf(&mut env, &out, b);
+    rc
+}

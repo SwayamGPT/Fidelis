@@ -119,7 +119,8 @@ pub use session::{
     SUPPORTED_SCHEMES, Session, SessionOptions, SessionPersistenceConfig,
 };
 pub use stream_connect::ConnectionOptions;
-pub use torrent_state::{
+// FIDELIS PATCH: FileStream exported (streaming reads, C8).
+pub use torrent_state::{FileStream, 
     ManagedTorrent, ManagedTorrentShared, ManagedTorrentState, TorrentMetadata, TorrentStats,
     TorrentStatsState,
 };

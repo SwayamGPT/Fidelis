@@ -191,3 +191,44 @@ internal fun sha256Hex(s: String): String =
 internal fun crc32c(b: ByteArray, off: Int = 0, len: Int = b.size): Int {
     val c = java.util.zip.CRC32C(); c.update(b, off, len); return c.value.toInt()
 }
+
+/**
+ * A provider whose payload is owned elsewhere (BitTorrent: librqbit owns the bytes, C5). Reads go
+ * straight to the owner and nothing is copied into the stream cache; the controller still accounts for
+ * its size, leases it and evicts it (through [DirectGroup.remove], never by deleting files itself).
+ * [StreamProvider.start] is not used for it.
+ */
+interface DirectStreamProvider : StreamProvider {
+    /** Opens (or re-opens) the owned payload of [ref]. May block on the engine; never on the UI thread. */
+    fun openGroup(ref: String, desc: SourceDescription): DirectGroup
+}
+
+/** The owned payload of one source (one torrent file). */
+interface DirectGroup {
+    fun openStream(): DirectStream
+    /** Byte ranges that are present and verified (C7 labels: "pieces verified so far"). */
+    fun ranges(): List<LongRange>
+    val finished: Boolean
+    /** Why the source is gone (removed, lost), or null. */
+    fun lost(): String?
+    /** A reader of the complete file for import, or null when not complete. */
+    fun completedSource(): com.fidelis.codec.flac.ByteSource?
+    /** Removes the payload through its owner (C8); deleted once no stream holds it. */
+    fun remove()
+}
+
+interface DirectStream {
+    /** Waits at most [timeoutMs]; a cancelled read copies nothing. */
+    fun read(offset: Long, buf: ByteArray, off: Int, len: Int, timeoutMs: Int, readId: Long): DirectRead
+    fun cancelRead(readId: Long)
+    /** Cancels pending reads first, then frees the stream (C8). */
+    fun close()
+}
+
+sealed interface DirectRead {
+    data class Bytes(val n: Int) : DirectRead
+    data object Eof : DirectRead
+    data object Timeout : DirectRead
+    data object Cancelled : DirectRead
+    data object Removed : DirectRead
+}

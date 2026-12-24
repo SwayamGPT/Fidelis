@@ -23,6 +23,15 @@ object TorrentJni {
     @JvmStatic external fun selectFiles(h: Long, id: Long, selected: String, out: LongArray): Int
     @JvmStatic external fun control(which: Int, h: Long, id: Long, flag: Boolean, a: Int, b: Int): Int
     @JvmStatic external fun openFile(h: Long, id: Long, index: Int, out: IntArray): Int
+    @JvmStatic external fun streamOpen(h: Long, id: Long, file: Int, out: LongArray): Int
+    /** Bytes read into [buf] from [off] in [outN][0]; returns the C ABI code. */
+    @JvmStatic external fun streamRead(h: Long, stream: Long, readId: Long, offset: Long, buf: ByteArray, off: Int, len: Int, timeoutMs: Int, outN: IntArray): Int
+    /** 0 cancel_read, 1 cancel_reads, 2 close. */
+    @JvmStatic external fun streamControl(which: Int, h: Long, stream: Long, readId: Long): Int
+    @JvmStatic external fun streamStatus(h: Long, stream: Long, out: Array<String?>): Int
+    @JvmStatic external fun fileStatus(h: Long, id: Long, file: Int, out: Array<String?>): Int
+    @JvmStatic external fun groupRemove(h: Long, id: Long, deletePayload: Boolean): Int
+    @JvmStatic external fun groupState(h: Long, id: Long, out: IntArray): Int
     @JvmStatic external fun lastError(): String?
 
     /** Loads libfidelis_torrent.so; false when it is not in the APK (the feature then stays unavailable). */
@@ -87,6 +96,26 @@ class JniTorrentEngine private constructor(private val session: Long, private va
         check(o[0] >= 0) { "engine returned the invalid descriptor sentinel" }
         return adoptFd(o[0])
     }
+
+    override fun streamOpen(id: Long, file: Int): Long { val o = longArrayOf(0); check(TorrentJni.streamOpen(session, id, file, o)); return o[0] }
+
+    override fun streamRead(stream: Long, readId: Long, offset: Long, buf: ByteArray, off: Int, len: Int, timeoutMs: Int): Int {
+        if (len == 0) return 0
+        val n = intArrayOf(0)
+        return when (val rc = TorrentJni.streamRead(session, stream, readId, offset, buf, off, len, timeoutMs, n)) {
+            0 -> n[0]
+            FtError.TIMEOUT.code, FtError.CANCELLED.code, FtError.REMOVED.code -> rc
+            else -> { check(rc); rc }
+        }
+    }
+
+    override fun streamCancelRead(stream: Long, readId: Long) = check(TorrentJni.streamControl(0, session, stream, readId))
+    override fun streamCancelReads(stream: Long) = check(TorrentJni.streamControl(1, session, stream, 0))
+    override fun streamClose(stream: Long) = check(TorrentJni.streamControl(2, session, stream, 0))
+    override fun streamStatus(stream: Long): StreamFileStatus { val o = arrayOfNulls<String>(1); check(TorrentJni.streamStatus(session, stream, o)); return StreamFileStatus.parse(o[0] ?: "{}") }
+    override fun fileStatus(id: Long, file: Int): StreamFileStatus { val o = arrayOfNulls<String>(1); check(TorrentJni.fileStatus(session, id, file, o)); return StreamFileStatus.parse(o[0] ?: "{}") }
+    override fun groupRemove(id: Long, deletePayload: Boolean) = check(TorrentJni.groupRemove(session, id, deletePayload))
+    override fun groupState(id: Long): Int { val o = intArrayOf(0); check(TorrentJni.groupState(session, id, o)); return o[0] }
 
     override fun close() { if (closed) return; closed = true; TorrentJni.shutdown(session) }
 }

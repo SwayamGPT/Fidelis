@@ -626,8 +626,10 @@ fun ProgressiveSource.read(offset: Long, buf: ByteArray, off: Int, len: Int, ctx
 - Ring files are deleted at process start (orphans) and on close.
 - **Library downloads** (including Save to library from ring mode) use the existing downloads rules
   and their own free-space check, never the stream quota.
-- **Torrent stream groups:** **librqbit owns the physical bytes**, under
-  `<stream-cache>/torrent/<info-hash>/`. There is no second copy in the Kotlin block cache. The
+- **Torrent stream groups:** **librqbit owns the physical bytes**. Changed at gate 4: the engine allows one
+  session per process, so stream groups live in the main session as `g-s-<info-hash>/` (the `s-` prefix);
+  the crash manifest (`stream-groups.json`) and the start-up clean-up cover only those groups, never
+  library downloads. There is no second copy in the Kotlin block cache. The
   `StreamCache` counts their size from Rust's status, and deletes only by asking Rust (C8).
 
 ## C6. Adaptive buffering

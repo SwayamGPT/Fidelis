@@ -277,6 +277,25 @@ impl ManagedTorrent {
         }
     }
 
+    /// FIDELIS PATCH: byte ranges `[start, end)` within file [file_id] covered by pieces that are
+    /// present and hash-verified (only those are readable by a stream). For Fidelis' stream status.
+    pub fn file_have_ranges(&self, file_id: usize) -> anyhow::Result<Vec<(u64, u64)>> {
+        let md = self.metadata.load_full().context("torrent is not resolved")?;
+        let fi = md.file_infos.get(file_id).context("invalid file")?.clone();
+        let pl = md.lengths().default_piece_length() as u64;
+        let have: Vec<bool> = self.with_chunk_tracker(|ct| ct.get_have_pieces().as_slice().iter().map(|b| *b).collect())?;
+        let mut out: Vec<(u64, u64)> = Vec::new();
+        for p in fi.piece_range.clone() {
+            if !have.get(p as usize).copied().unwrap_or(false) { continue; }
+            let ps = p as u64 * pl;
+            let start = ps.max(fi.offset_in_torrent) - fi.offset_in_torrent;
+            let end = (ps + pl).min(fi.offset_in_torrent + fi.len) - fi.offset_in_torrent;
+            if end <= start { continue; }
+            match out.last_mut() { Some(l) if l.1 == start => l.1 = end, _ => out.push((start, end)) }
+        }
+        Ok(out)
+    }
+
     /// Get the live state if the torrent is live.
     pub fn live(&self) -> Option<Arc<TorrentStateLive>> {
         let g = self.locked.read();

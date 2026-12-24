@@ -26,6 +26,10 @@ pub struct EngineOptions {
     pub state_dir: Option<std::path::PathBuf>,
 }
 
+/// Stream groups (C8) are the groups whose name starts with this; only they are in `stream-groups.json`
+/// and only they are cleaned at start. Library groups are never touched by it.
+pub const STREAM_GROUP_PREFIX: &str = "s-";
+
 /// The DHT's settings: its state file is always an explicit path in Fidelis' state folder (or none),
 /// never librqbit's default, which asks the OS for a desktop "project directory" (absent on Android).
 pub fn dht_config(state_dir: Option<&std::path::Path>) -> librqbit::DhtSessionConfig {
@@ -48,6 +52,7 @@ pub struct Engine {
     limit: parking_lot::Mutex<Option<u32>>,
     root_path: std::path::PathBuf,
     groups: parking_lot::Mutex<std::collections::HashMap<usize, Group>>,
+    streams: crate::stream::Streams,
 }
 
 /// What Fidelis knows about one added torrent: its group, selection and validated file paths.
@@ -108,7 +113,10 @@ impl Engine {
             }),
             ..Default::default()
         }))?;
-        Ok(Self { rt: Some(rt), session, root, limit: parking_lot::Mutex::new(None), root_path: payload_root.to_path_buf(), groups: Default::default() })
+        let e = Self { rt: Some(rt), session, root, limit: parking_lot::Mutex::new(None), root_path: payload_root.to_path_buf(), groups: Default::default(),
+            streams: Default::default() };
+        e.clean_by_manifest();
+        Ok(e)
     }
 
     pub fn listen_addr(&self) -> Option<SocketAddr> { self.session.listen_addr() }
@@ -169,6 +177,7 @@ impl Engine {
             let paths = paths::validate(&s.files).map_err(|e| anyhow::anyhow!("FT_E_UNSAFE_PATH: {e}"))?;
             self.groups.lock().insert(id, Group { group: group.to_string(), selected: h.only_files(), paths, lengths: s.files.iter().map(|f| f.length).collect(),
                 info_len: m.info_bytes.len() as u64, pieces: s.pieces, piece_len: s.piece_length, queued: queue });
+            self.write_manifest();
             // A magnet's size is known only now: over the whole budget → paused with the reason.
             let need = crate::ledger::worst_case(m.info_bytes.len() as u64, s.pieces, s.piece_length);
             if need > crate::ledger::BUDGET {
@@ -358,6 +367,97 @@ impl Engine {
         self.rt().block_on(self.session.delete(id.into(), false))?;
         if delete_payload { if let Some(g) = g { let _ = self.root.remove_dir_all(format!("g-{}", g.group)); } }
         Ok(())
+    }
+
+    // ---- streaming (C8) ---------------------------------------------------------------------------
+
+    /// Opens a stream of file [file] of torrent [id] (its pieces around the read position come first).
+    pub fn stream_open(&self, id: usize, file: usize) -> anyhow::Result<u64> {
+        if self.streams.group_state(id) != crate::stream::GroupState::Active { bail!("FT_E_REMOVED: the torrent is being removed"); }
+        let h = self.session.get(id.into()).context("FT_E_NOT_FOUND")?;
+        let fs = self.rt().block_on(async { tokio::time::timeout(Duration::from_secs(60), h.clone().stream(file)).await })
+            .context("FT_E_RESOURCE: timed out opening the stream")??;
+        self.streams.insert(id, file, fs)
+    }
+
+    pub fn stream_read(&self, sid: u64, read_id: u64, offset: u64, buf: &mut [u8], timeout: Duration) -> anyhow::Result<crate::stream::ReadOutcome> {
+        self.streams.read(self.rt(), sid, read_id, offset, buf, timeout)
+    }
+
+    pub fn stream_cancel_read(&self, sid: u64, read_id: u64) -> anyhow::Result<()> { self.streams.cancel_read(sid, read_id) }
+    pub fn stream_cancel_reads(&self, sid: u64) -> anyhow::Result<()> { self.streams.cancel_reads(sid) }
+
+    /// Closes a stream (its reads are cancelled first); a group being removed is deleted with its last stream.
+    pub fn stream_close(&self, sid: u64) -> anyhow::Result<()> {
+        if let Some(t) = self.streams.close(sid, Duration::from_secs(5))? { self.finish_group_removal(t)?; }
+        Ok(())
+    }
+
+    /// The stream's file status (see [file_status_json]).
+    pub fn stream_status_json(&self, sid: u64) -> anyhow::Result<String> {
+        let (t, file) = self.streams.target_of(sid).context("FT_E_NOT_FOUND: no such stream")?;
+        self.file_status_json(t, file)
+    }
+
+    /// A file's verified byte ranges (hash-verified pieces only), its length, and the group state; no
+    /// stream needed (opening one would steer piece priority).
+    pub fn file_status_json(&self, t: usize, file: usize) -> anyhow::Result<String> {
+        let h = self.session.get(t.into()).context("FT_E_NOT_FOUND")?;
+        let ranges = h.file_have_ranges(file)?;
+        let len = self.groups.lock().get(&t).and_then(|g| g.lengths.get(file).copied()).unwrap_or(0);
+        let state = match self.streams.group_state(t) { crate::stream::GroupState::Active => "active", crate::stream::GroupState::Removing => "removing", crate::stream::GroupState::Removed => "removed" };
+        Ok(serde_json::json!({ "file_len": len, "have": ranges.iter().map(|(a, b)| [a, b]).collect::<Vec<_>>(),
+            "finished": ranges.len() == 1 && ranges[0] == (0, len), "state": state }).to_string())
+    }
+
+    /// Removes a stream group (C8): seeding stops now, new opens and reads are refused, pending reads are
+    /// woken; the payload is deleted when the last stream closes (now, if none is open).
+    pub fn group_remove(&self, id: usize, delete_payload: bool) -> anyhow::Result<()> {
+        let _ = self.pause(id);
+        let free = self.streams.begin_remove(id, delete_payload);
+        self.write_manifest();
+        if free { self.finish_group_removal(id)?; }
+        Ok(())
+    }
+
+    pub fn group_state(&self, id: usize) -> crate::stream::GroupState { self.streams.group_state(id) }
+
+    fn finish_group_removal(&self, id: usize) -> anyhow::Result<()> {
+        let del = self.streams.delete_payload(id);
+        if self.session.get(id.into()).is_some() { self.remove(id, del)?; }
+        self.streams.finish_remove(id);
+        self.write_manifest();
+        Ok(())
+    }
+
+    /// `stream-groups.json`: every stream group and whether it is being removed (temp + rename).
+    fn write_manifest(&self) {
+        let groups = self.groups.lock().clone();
+        let list: Vec<_> = groups.iter().filter(|(_, g)| g.group.starts_with(STREAM_GROUP_PREFIX)).map(|(id, g)| serde_json::json!({ "group": g.group,
+            "removing": self.streams.group_state(*id) != crate::stream::GroupState::Active })).collect();
+        let body = serde_json::json!({ "groups": list }).to_string();
+        let tmp = self.root_path.join("stream-groups.json.tmp");
+        if std::fs::write(&tmp, body.as_bytes()).is_ok() {
+            if let Ok(f) = std::fs::File::open(&tmp) { let _ = f.sync_all(); }
+            let _ = std::fs::rename(&tmp, self.root_path.join("stream-groups.json"));
+        }
+    }
+
+    /// At start: delete stream-group directories not in the manifest, or that were being removed. Library
+    /// groups (any other name) are never touched.
+    fn clean_by_manifest(&self) {
+        let keep: std::collections::HashSet<String> = std::fs::read(self.root_path.join("stream-groups.json")).ok()
+            .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+            .and_then(|v| v.get("groups").and_then(|g| g.as_array()).cloned())
+            .map(|a| a.iter().filter(|g| !g.get("removing").and_then(|r| r.as_bool()).unwrap_or(true))
+                .filter_map(|g| g.get("group").and_then(|n| n.as_str()).map(|n| format!("g-{n}"))).collect())
+            .unwrap_or_default();
+        if let Ok(rd) = std::fs::read_dir(&self.root_path) {
+            for e in rd.flatten() {
+                let n = e.file_name().to_string_lossy().to_string();
+                if n.starts_with(&format!("g-{STREAM_GROUP_PREFIX}")) && !keep.contains(&n) { let _ = self.root.remove_dir_all(&n); }
+            }
+        }
     }
 
     /// Blocks while it stops every torrent and joins the runtime. Never call on a UI thread.

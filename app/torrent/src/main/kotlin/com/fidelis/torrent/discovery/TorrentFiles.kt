@@ -46,4 +46,40 @@ object TorrentFiles {
             ((m["path.utf-8"] ?: m["path"]) as? List<*> ?: throw BadTorrent("bad path")).joinToString("/") { str(it) ?: throw BadTorrent("bad path") }
         }
     }
+
+    /** One file of a torrent, in the torrent's own order (its index is the engine's file index). */
+    data class Entry(val index: Int, val path: String, val length: Long)
+
+    data class Summary(val infoHash: String, val files: List<Entry>)
+
+    /**
+     * The v1 info hash (SHA-1 of the raw `info` value) and the files with their lengths, for streaming
+     * (a stream reference names the info hash and one file index).
+     */
+    fun summary(torrent: ByteArray): Summary {
+        if (torrent.size > 2 * 1024 * 1024) throw BadTorrent("larger than 2 MB")
+        val p = P(torrent)
+        if (p.peek() != 'd') throw BadTorrent("not a dictionary")
+        p.i++
+        var span: IntRange? = null
+        var info: Map<*, *>? = null
+        while (p.peek() != 'e') {
+            val k = String(p.bytes(), Charsets.UTF_8)
+            val start = p.i
+            val v = p.value(1)
+            if (k == "info") { span = start until p.i; info = v as? Map<*, *> }
+        }
+        val i = info ?: throw BadTorrent("no info dictionary")
+        val raw = torrent.copyOfRange(span!!.first, span.last + 1)
+        val hash = java.security.MessageDigest.getInstance("SHA-1").digest(raw).joinToString("") { "%02x".format(it) }
+        fun str(x: Any?) = (x as? ByteArray)?.toString(Charsets.UTF_8)
+        val files = i["files"] as? List<*>
+        val entries = if (files == null) listOf(Entry(0, str(i["name.utf-8"] ?: i["name"]) ?: "", (i["length"] as? Long) ?: throw BadTorrent("no length")))
+        else files.mapIndexed { idx, f ->
+            val m = f as? Map<*, *> ?: throw BadTorrent("bad file entry")
+            val path = ((m["path.utf-8"] ?: m["path"]) as? List<*> ?: throw BadTorrent("bad path")).joinToString("/") { str(it) ?: throw BadTorrent("bad path") }
+            Entry(idx, path, (m["length"] as? Long) ?: throw BadTorrent("no length"))
+        }
+        return Summary(hash, entries)
+    }
 }

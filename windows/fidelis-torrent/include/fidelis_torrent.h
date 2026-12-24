@@ -19,6 +19,9 @@
 #define FT_E_RESOURCE       -10
 #define FT_E_NOT_FOUND      -11
 #define FT_E_NOT_COMPLETE   -12
+#define FT_E_TIMEOUT        -13
+#define FT_E_CANCELLED      -14
+#define FT_E_REMOVED        -15
 
 typedef struct { uint8_t *ptr; size_t len; } FtBuf;  /* free with ft_buf_free; {NULL,0} = empty */
 #ifdef _WIN32
@@ -48,5 +51,16 @@ int32_t ft_set_lan(uint64_t session, bool on);
 int32_t ft_open_file(uint64_t session, uint64_t id, uint32_t index, FtFileHandle *out); /* caller owns */
 FtBuf   ft_last_error_message(void);                  /* thread-local; UTF-8 + NUL (len excludes it) */
 void    ft_buf_free(FtBuf buf);                       /* exactly once per buffer */
+
+/* Streaming (C8). Stream ids are generation-tagged; reads carry a caller-chosen read id. */
+int32_t ft_stream_open(uint64_t h, uint64_t id, uint32_t file, uint64_t *out);
+int32_t ft_stream_read(uint64_t h, uint64_t stream, uint64_t read_id, uint64_t offset, uint8_t *buf, size_t len, uint32_t timeout_ms, size_t *out_n);
+int32_t ft_stream_cancel_read(uint64_t h, uint64_t stream, uint64_t read_id);
+int32_t ft_stream_cancel_reads(uint64_t h, uint64_t stream);
+int32_t ft_stream_close(uint64_t h, uint64_t stream);
+int32_t ft_stream_status_json(uint64_t h, uint64_t stream, FtBuf *out);
+int32_t ft_file_status_json(uint64_t h, uint64_t id, uint32_t file, FtBuf *out);
+int32_t ft_group_remove(uint64_t h, uint64_t id, bool delete_payload);
+int32_t ft_group_state(uint64_t h, uint64_t id, int32_t *out);
 
 #endif

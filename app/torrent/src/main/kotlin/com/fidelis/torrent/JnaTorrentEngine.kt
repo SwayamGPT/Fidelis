@@ -50,6 +50,15 @@ interface FtLib : Library {
     fun ft_set_limits(h: Long, down: Int, up: Int): Int
     fun ft_set_lan(h: Long, on: Boolean): Int
     fun ft_open_file(h: Long, id: Long, index: Int, out: Pointer): Int
+    fun ft_stream_open(h: Long, id: Long, file: Int, out: LongByReference): Int
+    fun ft_stream_read(h: Long, stream: Long, readId: Long, offset: Long, buf: Pointer, len: Long, timeoutMs: Int, outN: LongByReference): Int
+    fun ft_stream_cancel_read(h: Long, stream: Long, readId: Long): Int
+    fun ft_stream_cancel_reads(h: Long, stream: Long): Int
+    fun ft_stream_close(h: Long, stream: Long): Int
+    fun ft_stream_status_json(h: Long, stream: Long, out: FtBuf): Int
+    fun ft_file_status_json(h: Long, id: Long, file: Int, out: FtBuf): Int
+    fun ft_group_remove(h: Long, id: Long, deletePayload: Boolean): Int
+    fun ft_group_state(h: Long, id: Long, out: com.sun.jna.ptr.IntByReference): Int
     fun ft_last_error_message(): FtBuf.ByValue
     fun ft_buf_free(b: FtBuf.ByValue)
 }
@@ -152,6 +161,28 @@ class JnaTorrentEngine private constructor(private val lib: FtLib, private val s
     override fun setSeeding(id: Long, on: Boolean) = check(lib.ft_set_seeding(session, id, on))
     override fun setLimits(downBps: Int, upBps: Int) = check(lib.ft_set_limits(session, downBps, upBps))
     override fun setLan(on: Boolean) = check(lib.ft_set_lan(session, on))
+
+    override fun streamOpen(id: Long, file: Int): Long { val out = LongByReference(); check(lib.ft_stream_open(session, id, file, out)); return out.value }
+
+    override fun streamRead(stream: Long, readId: Long, offset: Long, buf: ByteArray, off: Int, len: Int, timeoutMs: Int): Int {
+        if (len == 0) return 0
+        val mem = Memory(len.toLong())
+        val n = LongByReference()
+        val rc = lib.ft_stream_read(session, stream, readId, offset, mem, len.toLong(), timeoutMs, n)
+        return when (rc) {
+            0 -> { val k = n.value.toInt(); if (k > 0) mem.read(0, buf, off, k); k }
+            FtError.TIMEOUT.code, FtError.CANCELLED.code, FtError.REMOVED.code -> rc
+            else -> { check(rc); rc }
+        }
+    }
+
+    override fun streamCancelRead(stream: Long, readId: Long) = check(lib.ft_stream_cancel_read(session, stream, readId))
+    override fun streamCancelReads(stream: Long) = check(lib.ft_stream_cancel_reads(session, stream))
+    override fun streamClose(stream: Long) = check(lib.ft_stream_close(session, stream))
+    override fun streamStatus(stream: Long) = StreamFileStatus.parse(jsonCall { lib.ft_stream_status_json(session, stream, it) })
+    override fun fileStatus(id: Long, file: Int) = StreamFileStatus.parse(jsonCall { lib.ft_file_status_json(session, id, file, it) })
+    override fun groupRemove(id: Long, deletePayload: Boolean) = check(lib.ft_group_remove(session, id, deletePayload))
+    override fun groupState(id: Long): Int { val out = com.sun.jna.ptr.IntByReference(); check(lib.ft_group_state(session, id, out)); return out.value }
 
     override fun openFile(id: Long, index: Int): TransferSource {
         val out = Memory(8).apply { setLong(0, -1) }
