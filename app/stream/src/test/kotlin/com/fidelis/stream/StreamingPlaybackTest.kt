@@ -113,7 +113,10 @@ class StreamingPlaybackTest {
                 targets += (ms * 44100 / 1000).toInt()
                 e.seekTo(ms)
             }
-            Thread.sleep(600)
+            // The last seek plays before the pause (a slow runner may still be buffering after a fixed delay).
+            Thread.sleep(100)
+            waitUntil(20_000, "playing after the last seek") { rec.state == PlayState.PLAYING }
+            Thread.sleep(500)
             e.pause()
         }
         // The output is a series of contiguous runs; every run starts at a requested position.
