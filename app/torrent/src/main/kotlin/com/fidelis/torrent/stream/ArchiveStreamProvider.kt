@@ -102,7 +102,7 @@ class ArchiveStreamProvider(
         override fun cancel() { cancelled = true; current?.close(); thread.interrupt() }
         override fun join(timeoutMs: Long): Boolean { thread.join(timeoutMs); return !thread.isAlive }
 
-        private fun invalid(why: String) { w.unavailable(why); cancelled = true }
+        private fun invalid(why: String) { w.invalidate(why); cancelled = true }
 
         private fun blockLength(b: Int): Int = if (b == w.blockCount - 1) (r.size - b.toLong() * w.blockSize).toInt() else w.blockSize
 

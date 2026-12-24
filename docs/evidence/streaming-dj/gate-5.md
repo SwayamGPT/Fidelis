@@ -26,6 +26,15 @@ again.
 | sequential reconnect compares cached bytes | a_sequential_reconnect_compares_cached_bytes_and_detects_a_change: the file changed between requests → SOURCE_UNAVAILABLE. **With the re-check disabled this test fails** (proven) | pass |
 | suites: torrent, stream, acquisition | 0 failures | pass |
 
+## Found after the first commit of this gate
+The first gate-5 commit went in with one intermittent failure (my commit command did not stop on it).
+The cause was real: a block detected as changed marked the source unavailable, but later blocks were
+still accepted, and once all were present the entry completed ("complete" outranks "unavailable").
+Fixed with an **invalid** state: a source known to have changed refuses every commit, never completes,
+is not cleared by Retry, and is fetched again from scratch on the next open. Providers that detect a
+change call `BlockWriter.invalidate`. A deterministic cache test covers it; the Archive suite then ran
+3 times clean.
+
 ## Changes outside the provider
 - **The cache compares a block that arrives again** with its stored copy, and marks the source
   changed on any difference. It protects every provider (C3), not only the Archive.

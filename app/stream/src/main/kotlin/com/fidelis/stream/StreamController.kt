@@ -134,7 +134,7 @@ class StreamController(
     private fun admit(desc: SourceDescription, p: StreamProvider, role: Role): Record {
         records[desc.key]?.let { r ->
             // A damaged entry is fetched again from scratch once nothing holds it (never reused).
-            if (r.entry.state() == SourceState.INTEGRITY_FAILURE && r.leases == 0 && desc.key !in background) { drop(r); return@let }
+            if ((r.entry.state() == SourceState.INTEGRITY_FAILURE || r.entry.invalid) && r.leases == 0 && desc.key !in background) { drop(r); return@let }
             if (r.entry.desc.sameResourceAs(desc)) return r
             // The source changed (C3): never mix; a leased entry can't be replaced under a reader.
             if (r.leases > 0 || desc.key in background) throw StreamRefusedException("source changed while in use")
@@ -262,6 +262,7 @@ class StreamController(
         override fun missingFrom(from: Int) = rec.entry.missingFrom(from)
         override val finished: Boolean get() = rec.pool != Pool.RING && rec.entry.missingFrom(0) == null
         override fun unavailable(why: String) = rec.entry.unavailable(why)
+        override fun invalidate(why: String) = rec.entry.invalidate(why)
         override fun integrityFailure(why: String) = rec.entry.integrityFailure(why)
     }
 

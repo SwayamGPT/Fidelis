@@ -201,7 +201,7 @@ class SoulseekStreamProvider(
                     }
                     TransferState.FAILED -> {
                         val why = d.error ?: "transfer failed"
-                        if (why.startsWith("the file changed")) { w.unavailable(why); return }
+                        if (why.startsWith("the file changed")) { w.invalidate(why); return }
                         // A stall or a dropped connection: try again a few times, then the source is gone.
                         if (++lostCount > 2 || why.contains("could not reach") || why.contains("offline")) { w.unavailable("The sender is unavailable: $why"); return }
                         retryStartedAt = System.currentTimeMillis()

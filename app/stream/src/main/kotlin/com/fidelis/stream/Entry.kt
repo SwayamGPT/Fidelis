@@ -53,6 +53,8 @@ class Entry internal constructor(
     private val validTickets = HashSet<Long>()
     private var ticketSeq = 0L
     private var unavailable: String? = null
+    /** The source is known to have changed (C3): no commit is accepted and the entry never completes. */
+    @Volatile var invalid = false; private set
     private var integrity: String? = null
     private var progress = 0L
     private var lastCommitBlock = -1
@@ -74,6 +76,7 @@ class Entry internal constructor(
     fun state(): SourceState = lock.withLock {
         when {
             integrity != null -> SourceState.INTEGRITY_FAILURE
+            invalid -> SourceState.SOURCE_UNAVAILABLE
             complete -> SourceState.COMPLETE
             unavailable != null -> SourceState.SOURCE_UNAVAILABLE
             stalls >= 3 -> SourceState.RETRY_REQUIRED
@@ -103,6 +106,7 @@ class Entry internal constructor(
      */
     internal fun commit(t: WriterTicket, index: Int, bytes: ByteArray): Boolean = coordinator.withLock {
         if (storageClosed) { if (lock.withLock { t.id in validTickets }) writesAfterClose.incrementAndGet(); return@withLock false }
+        if (invalid) return@withLock false
         val ok = lock.withLock {
             t.id in validTickets && index in 0 until blockCount && !bits[index] && bytes.size == blockLength(index) &&
                 integrity == null && (ring == null || index in ringLow until ringLow + ring.slots)
@@ -114,7 +118,7 @@ class Entry internal constructor(
                 val stored = ByteArray(bytes.size)
                 val st = store
                 val same = runCatching { st.readAt(index.toLong() * blockSize, stored, 0, stored.size) == stored.size && stored.contentEquals(bytes) }.getOrDefault(true)
-                if (!same) { unavailable("the source changed: block $index differs from the cached copy"); return@withLock false }
+                if (!same) { invalidate("the source changed: block $index differs from the cached copy"); return@withLock false }
             }
             return@withLock present
         }
@@ -167,7 +171,9 @@ class Entry internal constructor(
     internal fun aim(offset: Long) = lock.withLock { aimBlock = (offset / blockSize).toInt(); cond.signalAll() }
 
     fun unavailable(why: String) = lock.withLock { if (unavailable == null) unavailable = why; cond.signalAll() }
-    fun clearUnavailable() = lock.withLock { unavailable = null; stalls = 0 }
+    /** The source changed (C3): unavailable for good; a new open fetches it again from scratch. */
+    fun invalidate(why: String) = lock.withLock { invalid = true; unavailable = why; cond.signalAll() }
+    fun clearUnavailable() = lock.withLock { if (!invalid) unavailable = null; stalls = 0 }
     fun integrityFailure(why: String) = lock.withLock { if (integrity == null) integrity = why; cond.signalAll() }
 
     /**
@@ -175,7 +181,7 @@ class Entry internal constructor(
      * durable index (C4). Returns whether it is complete now.
      */
     internal fun tryComplete(sourceCheck: () -> Boolean): Boolean = coordinator.withLock {
-        val full = lock.withLock { bits.cardinality() == blockCount && integrity == null }
+        val full = lock.withLock { bits.cardinality() == blockCount && integrity == null && !invalid }
         if (!full || store == null) return@withLock false
         if (lock.withLock { complete }) return@withLock true
         if (!sourceCheck()) { integrityFailure("the complete file failed its source check"); return@withLock false }

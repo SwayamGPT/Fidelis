@@ -140,6 +140,8 @@ interface BlockWriter {
     /** Every block is stored (never true for a ring, which ends only when its stream closes). */
     val finished: Boolean
     fun unavailable(why: String)
+    /** The source changed (C3): never mixed, never completed; fetched again from scratch next time. */
+    fun invalidate(why: String) = unavailable(why)
     fun integrityFailure(why: String)
     val blockSize: Int
     val blockCount: Int

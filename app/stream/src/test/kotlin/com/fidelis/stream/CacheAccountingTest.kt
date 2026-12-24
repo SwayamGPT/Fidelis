@@ -169,4 +169,24 @@ class CacheAccountingTest {
         (fillers + r).forEach { it.close(CloseMode.CANCEL_TRANSFER) }
         c.close()
     }
+
+    @Test fun a_changed_block_invalidates_the_source_which_never_completes_and_is_refetched() {
+        val m = ManualProvider().apply { sizes["m"] = 3L * 4096 }
+        val c = StreamController(RealFileOps(), tempRoot(), testPolicy(), listOf(m))
+        val h = c.open("manual", "m")
+        val w = m.writer!!
+        val e = c.entry(SourceKey("manual", "m"))!!
+        assertTrue(w.commit(0, m.block("m", 0, 4096)))
+        assertTrue(w.commit(0, m.block("m", 0, 4096)), "the same bytes again are fine")
+        val other = m.block("m", 0, 4096).also { it[10] = (it[10] + 1).toByte() }
+        assertTrue(!w.commit(0, other), "different bytes for a cached block are refused")
+        assertTrue(e.invalid)
+        assertTrue(!w.commit(1, m.block("m", 1, 4096)) && !w.commit(2, m.block("m", 2, 4096)), "nothing more is accepted")
+        assertTrue(!e.complete)
+        assertEquals(SourceState.SOURCE_UNAVAILABLE, h.status().state)
+        h.close(CloseMode.CANCEL_TRANSFER)
+        val h2 = c.open("manual", "m") // fetched again from scratch
+        assertTrue(c.entry(SourceKey("manual", "m"))!!.let { !it.invalid && it.bitmap().isEmpty })
+        h2.close(CloseMode.CANCEL_TRANSFER); c.close()
+    }
 }
