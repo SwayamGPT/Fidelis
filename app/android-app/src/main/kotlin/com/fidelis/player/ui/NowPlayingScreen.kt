@@ -97,6 +97,7 @@ fun NowPlayingScreen(
                 Box {
                     IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "More", tint = Fx.c.textSecondary) }
                     DropdownMenu(menu, { menu = false }, containerColor = Fx.c.surfaceOverlay) {
+                        DropdownMenuItem({ Text("DJ") }, { menu = false; onOverlay(Overlay.DJ) })
                         DropdownMenuItem({ Text("Sound & EQ") }, { menu = false; onOverlay(Overlay.SOUND) })
                         DropdownMenuItem({ Text("Hub (optional)") }, { menu = false; onOverlay(Overlay.HUB) })
                         DropdownMenuItem({ Text("Network sources") }, { menu = false; onOverlay(Overlay.SOURCES) })

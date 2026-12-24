@@ -69,6 +69,8 @@ fun SettingsPage(app: DesktopApp) {
             Group("Playback and output") { PlaybackSettings(app) }
             Group("Downloads") { DownloadSettingsUi(app) }
             Group("BitTorrent (experimental)") { TorrentSettingsUi(app) }
+            Group("DJ") { DjSettingsUi(app) }
+            Group("Privacy") { PrivacySettingsUi(app) }
             Group("Updates") { UpdateSettings(app) }
             Group("Advanced") { AdvancedSettings(app) }
         }

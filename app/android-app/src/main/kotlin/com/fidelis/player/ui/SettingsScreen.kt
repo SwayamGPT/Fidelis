@@ -80,6 +80,8 @@ fun SettingsScreen(svc: PlayerService, onBack: () -> Unit) {
             DownloadPreferences()
         }
         SettingsGroup("BitTorrent (experimental)") { TorrentPreferences() }
+        SettingsGroup("DJ") { DjPreferences() }
+        SettingsGroup("Privacy") { PrivacyPreferences() }
         SettingsGroup("Updates") {
             val upd by com.fidelis.player.update.AppUpdater.state.collectAsState()
             var auto by remember { mutableStateOf(com.fidelis.player.update.AppUpdater.autoCheck(ctx)) }
@@ -154,5 +156,35 @@ private fun <T> Choice(title: String, current: T, options: List<T>, name: (T) ->
             OutlinedButton(onClick = { menu = true }) { Text(name(current), maxLines = 1) }
             DropdownMenu(menu, { menu = false }) { options.forEach { o -> DropdownMenuItem(text = { Text(name(o)) }, onClick = { menu = false; set(o) }) } }
         }
+    }
+}
+
+/** Settings → DJ (spec §13): off by default; analysis when charging or now. */
+@Composable
+private fun DjPreferences() {
+    val d by com.fidelis.player.dj.DjController.ui.collectAsState()
+    val c = com.fidelis.player.dj.DjController
+    Toggle("DJ", "Sessions from your own library, with a reason for each pick. Works offline; nothing leaves this phone.", d.enabled) { c.setEnabled(it) }
+    if (d.enabled) {
+        Toggle("Analyse only while charging", "Tempo, key and energy of your tracks, measured in the background (${d.analysed} done, ${d.queued} waiting${if (d.failed > 0) ", ${d.failed} unreadable" else ""}).", d.onlyWhenCharging) { c.setOnlyWhenCharging(it) }
+        androidx.compose.material3.TextButton(onClick = { c.analyseNow() }) { Text("Analyse now") }
+    }
+    androidx.compose.material3.TextButton(onClick = { c.clearSessions() }) { Text("Clear DJ sessions") }
+    androidx.compose.material3.TextButton(onClick = { c.clearAnalysis() }) { Text("Clear analysis") }
+}
+
+/** Settings → Privacy (C14): listening history, its retention, and forgetting it. */
+@Composable
+private fun PrivacyPreferences() {
+    val d by com.fidelis.player.dj.DjController.ui.collectAsState()
+    val c = com.fidelis.player.dj.DjController
+    Toggle("Listening history", "What you play, skip and finish, kept only on this phone. Off: nothing new is recorded and the DJ uses your library's tags only.", d.historyOn) { c.setHistoryOn(it) }
+    Choice("Keep history for", d.retentionDays, listOf(182, 365, 730, 1825, null), { when (it) { null -> "Forever"; 182 -> "6 months"; 365 -> "1 year"; 730 -> "2 years"; else -> "5 years" } }) { c.setRetention(it) }
+    var confirm by remember { mutableStateOf(false) }
+    if (!confirm) androidx.compose.material3.TextButton(onClick = { confirm = true }) { Text("Forget listening history", color = Fx.c.error) }
+    else Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("Deletes history, your taste profile and DJ sessions. Analysis is kept.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+        androidx.compose.material3.TextButton(onClick = { c.forgetHistory(); confirm = false }) { Text("Forget", color = Fx.c.error) }
+        androidx.compose.material3.TextButton(onClick = { confirm = false }) { Text("Cancel") }
     }
 }

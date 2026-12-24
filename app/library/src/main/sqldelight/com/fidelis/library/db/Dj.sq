@@ -183,3 +183,34 @@ LEFT JOIN release_tracks rt ON rt.id = f.release_track_id
 LEFT JOIN releases rel ON rel.id = rt.release_id
 WHERE f.scan_state = 'OK' AND f.duplicate_of IS NULL
 GROUP BY rec.id;
+
+-- The library as the DJ sees it, with current features and the first/last window energies, in one pass.
+-- (SQLite: bare columns come from the row that gave min(f.id), so features belong to that file.)
+djLibrary:
+SELECT rec.id AS recording_id, min(f.id) AS file_id, rec.title, rec.artist_id, a.name AS artist_name, rec.genre, rec.kind,
+       rel.id AS release_id, rel.title AS album, rel.year, f.added_at, rec.duration_ms,
+       af.analysis_key, af.analysis_version, af.energy_calibration_version,
+       af.bpm, af.bpm_confidence, af.musical_key, af.mode, af.key_confidence, af.energy, af.brightness,
+       (SELECT w.energy FROM audio_feature_windows w WHERE w.analysis_key = af.analysis_key AND w.silent = 0 ORDER BY w.window_index LIMIT 1) AS energy_first,
+       (SELECT w.energy FROM audio_feature_windows w WHERE w.analysis_key = af.analysis_key AND w.silent = 0 ORDER BY w.window_index DESC LIMIT 1) AS energy_last
+FROM audio_files f
+JOIN mastering_variants v ON v.id = f.variant_id
+JOIN recordings rec ON rec.id = v.recording_id
+JOIN artists a ON a.id = rec.artist_id
+LEFT JOIN release_tracks rt ON rt.id = f.release_track_id
+LEFT JOIN releases rel ON rel.id = rt.release_id
+LEFT JOIN track_analysis ta ON ta.file_id = f.id AND ta.state = 'DONE'
+LEFT JOIN audio_features af ON af.analysis_key = ta.analysis_key
+WHERE f.scan_state = 'OK' AND f.duplicate_of IS NULL
+GROUP BY rec.id;
+
+djHistory:
+SELECT h.recording_id, h.played_at, h.ms_played, h.ended, h.chosen_by, h.seeks, h.replay, h.local_hour, h.duration_ms, r.artist_id
+FROM playback_history h JOIN recordings r ON r.id = h.recording_id
+ORDER BY h.played_at, h.id;
+
+djFavourites:
+SELECT e.recording_id FROM playlist_entries e JOIN playlists p ON p.id = e.playlist_id WHERE p.name = 'Favourites';
+
+recordingArtist:
+SELECT artist_id FROM recordings WHERE id = ?;

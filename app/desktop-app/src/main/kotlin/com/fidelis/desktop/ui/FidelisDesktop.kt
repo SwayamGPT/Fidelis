@@ -99,11 +99,11 @@ fun formatMs(ms: Long): String { val s = ms / 1000; return "%d:%02d".format(s / 
 fun khz(rate: Int): String = if (rate % 1000 == 0) "${rate / 1000}" else "%.1f".format(java.util.Locale.ROOT, rate / 1000.0)
 fun mb(bytes: Long): String = if (bytes >= 1_000_000_000) "%.2f GB".format(bytes / 1e9) else "%.0f MB".format(bytes / 1e6)
 
-enum class Page(val label: String) { NOW("Now Playing"), LIBRARY("Library"), PLAYLISTS("Playlists"), SEARCH("Search"), SPOTIFY("Spotify"), DOWNLOADS("Downloads"), TORRENTS("Torrents"), NETWORK("Network"), SOUND("Sound"), SETTINGS("Settings") }
+enum class Page(val label: String) { NOW("Now Playing"), LIBRARY("Library"), PLAYLISTS("Playlists"), DJ("DJ"), SEARCH("Search"), SPOTIFY("Spotify"), DOWNLOADS("Downloads"), TORRENTS("Torrents"), NETWORK("Network"), SOUND("Sound"), SETTINGS("Settings") }
 
 /** Rail groups: Listen, Discover, Tools; Settings is pinned at the bottom. */
 private val RAIL_GROUPS = listOf(
-    "Listen" to listOf(Page.NOW, Page.LIBRARY, Page.PLAYLISTS),
+    "Listen" to listOf(Page.NOW, Page.LIBRARY, Page.PLAYLISTS, Page.DJ),
     "Discover" to listOf(Page.SEARCH, Page.SPOTIFY, Page.DOWNLOADS, Page.TORRENTS, Page.NETWORK),
     "Tools" to listOf(Page.SOUND),
 )
@@ -145,6 +145,7 @@ fun FidelisDesktop(app: DesktopApp, nav: NavRequests = remember { NavRequests() 
                             Page.SOUND -> DspPane(app, ui, Modifier.fillMaxSize())
                             Page.NETWORK -> NetworkPage(app)
                             Page.PLAYLISTS -> PlaylistsPage(app, st)
+                            Page.DJ -> DjPage(app)
                             Page.SPOTIFY -> SpotifyPane(app, sp, Modifier.fillMaxSize())
                             Page.SETTINGS -> SettingsPage(app)
                         }
@@ -165,7 +166,7 @@ class NavRequests { val pages = kotlinx.coroutines.flow.MutableSharedFlow<Page>(
 private fun Page.icon(): ImageVector = when (this) {
     Page.NOW -> FIcons.NowPlaying; Page.LIBRARY -> FIcons.Library; Page.SEARCH -> Icons.Default.Search
     Page.DOWNLOADS -> FIcons.Download; Page.TORRENTS -> Icons.Default.Share; Page.SOUND -> FIcons.Tune; Page.SPOTIFY -> FIcons.Spotify; Page.NETWORK -> FIcons.Network
-    Page.PLAYLISTS -> FIcons.Queue; Page.SETTINGS -> Icons.Default.Settings
+    Page.PLAYLISTS -> FIcons.Queue; Page.SETTINGS -> Icons.Default.Settings; Page.DJ -> FIcons.Wave
 }
 
 /** Fixed-width rail: grouped pages, a selected indicator bar, tooltips, Settings at the bottom. Floats as a card in Glass and Neon. */

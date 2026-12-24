@@ -90,8 +90,13 @@ class DesktopPlayer(
     private val background = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "fidelis-desktop-status").apply { isDaemon = true } }
 
     private val listener = object : PlaybackListener {
-        override fun onState(state: PlayState) = _ui.update { it.copy(state = state) }
+        override fun onState(state: PlayState) {
+            if (state == PlayState.ENDED) listens?.queueEnded(_ui.value.durationMs)
+            _ui.update { it.copy(state = state) }
+        }
         override fun onTrackChanged(index: Int, item: QueueItem, plan: OutputPlan) {
+            listens?.trackChanged(item.id, _ui.value.queue.firstOrNull { it.key == item.id }?.durationMs?.takeIf { it > 0 }, plan.mode.name)
+            onDjTrack?.invoke(index, _ui.value.queue.size, djSession)
             _ui.value.queue.firstOrNull { it.key == item.id }?.let { onTrackStarted?.invoke(it, plan.mode.name) }
             if (_ui.value.sleepAtTrackEnd && index != _ui.value.index) sleepAtTrackEnd()
             _ui.update { it.copy(index = index, plan = plan, error = null) }
@@ -100,10 +105,12 @@ class DesktopPlayer(
             val byKey = (_ui.value.queue + originalQueue).associateBy { it.key }
             _ui.update { it.copy(queue = items.mapNotNull { q -> byKey[q.id] }, index = index) }
         }
-        override fun onPosition(index: Int, positionMs: Long, durationMs: Long) = _ui.update { it.copy(positionMs = positionMs, durationMs = durationMs) }
+        override fun onPosition(index: Int, positionMs: Long, durationMs: Long) { listens?.position(positionMs); _ui.update { it.copy(positionMs = positionMs, durationMs = durationMs) } }
         override fun onTrackDecoded(index: Int, item: QueueItem, md5: Md5Status) = _ui.update { it.copy(md5 = it.md5 + (item.id to md5)) }
-        override fun onError(index: Int, item: QueueItem?, error: Throwable) =
+        override fun onError(index: Int, item: QueueItem?, error: Throwable) {
+            if (index == _ui.value.index) listens?.error()
             _ui.update { it.copy(error = (item?.let { i -> "${i.title}: " } ?: "") + (error.message ?: error.javaClass.simpleName)) }
+        }
     }
 
     private val prefs = java.util.prefs.Preferences.userRoot().node("fidelis/output")
@@ -208,9 +215,17 @@ class DesktopPlayer(
 
     init { background.scheduleWithFixedDelay(::poll, pollMs, pollMs, TimeUnit.MILLISECONDS) }
 
-    fun playQueue(tracks: List<DesktopTrack>, start: Int) {
+    /** Listening history (spec §9): set by the app. */
+    @Volatile var listens: com.fidelis.dj.PlaybackListens? = null
+    /** The DJ session the queue comes from; [onDjTrack] lets the DJ extend it. */
+    @Volatile var djSession: String? = null
+    @Volatile var onDjTrack: ((index: Int, size: Int, session: String?) -> Unit)? = null
+
+    fun playQueue(tracks: List<DesktopTrack>, start: Int, djSession: String? = null) {
         originalQueue = tracks
         val shuffleOn = _ui.value.shuffle
+        this.djSession = djSession
+        listens?.queueSet(tracks.getOrNull(start)?.key, shuffleOn, djSession)
         val order = if (shuffleOn) listOfNotNull(tracks.getOrNull(start)) + tracks.filterIndexed { i, _ -> i != start }.shuffled() else tracks
         val at = if (shuffleOn) 0 else start
         _ui.update { it.copy(queue = order, index = at, positionMs = 0, durationMs = order.getOrNull(at)?.durationMs ?: 0, error = null) }
@@ -297,11 +312,24 @@ class DesktopPlayer(
     /** Local audio can be heard: playing, or a pause not yet applied by the engine thread. */
     fun audible(): Boolean = _ui.value.state == PlayState.PLAYING
 
-    fun next() = playback.next()
-    fun previous() = playback.previous()
-    fun seek(ms: Long) = playback.seekTo(ms)
-    fun jumpTo(index: Int) = playback.jumpTo(index)
-    fun stop() = playback.stop()
+    fun next() { listens?.userSkipped(); playback.next() }
+    fun previous() { if (_ui.value.positionMs <= 3000) listens?.userSkipped(); playback.previous() }
+    fun seek(ms: Long) { listens?.userSought(_ui.value.positionMs, ms); playback.seekTo(ms) }
+    fun jumpTo(index: Int) { if (index != _ui.value.index) listens?.userSkipped(); playback.jumpTo(index) }
+    fun stop() { listens?.userStopped(); playback.stop() }
+    /** DJ: replace what follows the playing track, or add to the end. */
+    fun replaceUpcoming(tracks: List<DesktopTrack>) {
+        val u = _ui.value
+        val keep = u.queue.take(u.index + 1)
+        originalQueue = keep + tracks
+        _ui.update { it.copy(queue = keep + tracks) }
+        playback.replaceQueue((keep + tracks).map { it.toQueueItem() })
+    }
+    fun appendTracks(tracks: List<DesktopTrack>) {
+        originalQueue = originalQueue + tracks
+        _ui.update { it.copy(queue = it.queue + tracks) }
+        playback.append(tracks.map { it.toQueueItem() })
+    }
     fun setRepeat(mode: RepeatMode) { playback.setRepeat(mode); _ui.update { it.copy(repeat = mode) } }
 
     /** Moves output to another device: the stream is reopened there, paused at the same position. */

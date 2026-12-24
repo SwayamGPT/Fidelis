@@ -142,7 +142,7 @@ class DesktopApp(private val options: Options) : AutoCloseable {
             }
         }
         player?.message = { m -> update { it.copy(message = m) } }
-        player?.onTrackStarted = { t, mode -> Thread({ collections.trackOf(t)?.let { runCatching { collections.collections.recordPlay(it, "windows", 0, mode) } } }, "fidelis-history").apply { isDaemon = true; start() } }
+
     }
 
     // ---- sessions: local bit-perfect playback vs Spotify (never both) --------------------------------
@@ -267,6 +267,13 @@ class DesktopApp(private val options: Options) : AutoCloseable {
 
     /** Playlists, Favourites and listening history (Windows). */
     val collections = com.fidelis.desktop.library.DesktopCollections(File(com.fidelis.desktop.spotify.userConfigDir(), "collections.db"))
+    /** The DJ (off by default); background analysis only while playback is stable. */
+    val dj by lazy { com.fidelis.desktop.dj.DesktopDj(collections) { acquire.streaming.resources.allow(com.fidelis.stream.ResourceManager.Work.ANALYSIS) } }
+    init {
+        // Listening history is recorded when each listen ends, with its signals (spec §9).
+        player?.listens = dj.listens
+        player?.onDjTrack = { index, size, session -> dj.maybeExtend(index, size, session) { more -> player?.appendTracks(more) } }
+    }
 
     private fun load(src: LibrarySource) {
         currentFolder = (src as? FolderLibrarySource)?.root

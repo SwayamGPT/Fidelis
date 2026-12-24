@@ -11,7 +11,7 @@ import java.io.File
  * (paths as keys), so the shared [Collections] works the same as on the phone.
  */
 class DesktopCollections(dbFile: File) {
-    private val lib = Library.open(com.fidelis.desktop.acquire.DesktopAcquisition.openDb(dbFile))
+    val lib = Library.open(com.fidelis.desktop.acquire.DesktopAcquisition.openDb(dbFile))
     val collections = Collections(lib)
     @Volatile var all: List<AllTracks> = emptyList(); private set
     @Volatile private var byPath: Map<String, AllTracks> = emptyMap()
@@ -31,6 +31,12 @@ class DesktopCollections(dbFile: File) {
         ?.let { runCatching { File(it).toPath().toRealPath().toString() }.getOrNull() }
 
     fun trackOf(t: DesktopTrack): AllTracks? = real(t.key)?.let { byPath[it] }
+    /** The library row for a queue key ("path:…"). */
+    fun trackOfKey(key: String): AllTracks? = real(key)?.let { byPath[it] }
+    /** A library row as a playable desktop track (for DJ sessions, which may reach outside the loaded albums). */
+    fun desktopTrack(t: AllTracks): DesktopTrack = DesktopTrack("path:${t.path}", t.title, t.artist_name, t.album ?: "", t.disc?.toInt() ?: 1, t.position?.toInt() ?: 0,
+        if (t.sample_rate > 0) t.total_samples * 1000 / t.sample_rate else 0, "${t.bits_per_sample}/${t.sample_rate / 1000.0}".removeSuffix(".0"), t.codec) {
+        com.fidelis.codec.flac.ChannelSource.open(File(t.path)) }
 
     /** The desktop tracks for [tracks], from the albums loaded now (tracks of other folders are skipped). */
     fun desktopTracks(tracks: List<AllTracks>, albums: List<DesktopAlbum>): List<DesktopTrack> {

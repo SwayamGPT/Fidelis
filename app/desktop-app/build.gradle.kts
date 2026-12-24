@@ -16,6 +16,7 @@ kotlin {
 
 dependencies {
     implementation(project(":core-playback"))
+    implementation(project(":dj")) // the deterministic DJ (off by default)
     implementation(project(":hub-control"))
     implementation(project(":netsource")) // Subsonic (original files), WebDAV, SMB
     implementation(project(":cast")) // DLNA/UPnP casting

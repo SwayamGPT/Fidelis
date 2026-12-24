@@ -70,6 +70,7 @@ android {
 dependencies {
     implementation(project(":core-playback"))
     implementation(project(":library"))
+    implementation(project(":dj")) // the deterministic DJ (off by default): listening signals, analysis, sessions
     implementation(project(":spotify"))
     implementation(project(":hub-client"))
     implementation(project(":netsource")) // Subsonic (original files), WebDAV, SMB

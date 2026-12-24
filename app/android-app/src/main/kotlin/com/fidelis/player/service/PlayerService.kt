@@ -157,7 +157,12 @@ class PlayerService : Service() {
         }
     }
 
+    /** The DJ session the queue comes from (null for ordinary queues). */
+    @Volatile private var djSession: String? = null
+    private val listens get() = com.fidelis.player.dj.DjController.listens
+
     override fun onCreate() {
+        com.fidelis.player.dj.DjController.init(this)
         running = this
         super.onCreate()
         spotify = AndroidSpotify(this, object : LocalSession {
@@ -211,6 +216,7 @@ class PlayerService : Service() {
     override fun onBind(intent: Intent?): IBinder = LocalBinder()
 
     override fun onDestroy() {
+        runCatching { listens.interrupted() }
         running = null
         runCatching { am.removeOnModeChangedListener(modeListener) }
         com.fidelis.player.service.LockScreenArt.clear(this)
@@ -230,11 +236,13 @@ class PlayerService : Service() {
     }
 
     // ---- commands from the UI ----------------------------------------------------------------
-    fun playQueue(items: List<QueueItem>, start: Int) = startLocal {
+    fun playQueue(items: List<QueueItem>, start: Int, djSession: String? = null) = startLocal {
         requestDirectPermission()
         if (!requestFocus()) return@startLocal
         originalQueue = items
         val shuffleOn = _ui.value.shuffle
+        this.djSession = djSession
+        listens.queueSet(items.getOrNull(start)?.id, shuffleOn, djSession)
         val order = if (shuffleOn) com.fidelis.playback.QueueOrder.shuffled(items, start) else items
         val at = if (shuffleOn) 0 else start
         _ui.update { it.copy(queue = order, index = at, error = null, md5 = null, output = null) }
@@ -267,7 +275,7 @@ class PlayerService : Service() {
         originalQueue = originalQueue.filter { it.id !in ids }
         if (cur != null && cur.id in ids) {
             val rest = u.queue.filter { it.id !in ids }
-            if (rest.isEmpty()) { engine.stop(); _ui.update { it.copy(queue = emptyList(), index = -1) } }
+            if (rest.isEmpty()) { listens.userStopped(); engine.stop(); _ui.update { it.copy(queue = emptyList(), index = -1) } }
             else { val next = u.queue.drop(u.index + 1).firstOrNull { it.id !in ids }; playQueue(rest, next?.let { rest.indexOf(it) } ?: 0) }
         } else engine.replaceQueue(u.queue.filter { it.id !in ids })
     }
@@ -317,10 +325,13 @@ class PlayerService : Service() {
     fun pause() { pausedByFocus = false; engine.pause() }
     /** Retry the current stream (RETRY_REQUIRED or SOURCE_UNAVAILABLE). */
     fun retryStream() = engine.retry()
-    fun next() = engine.next()
-    fun jumpTo(index: Int) = engine.jumpTo(index)
-    fun previous() = engine.previous()
-    fun seekTo(ms: Long) = engine.seekTo(ms)
+    fun next() { listens.userSkipped(); engine.next() }
+    fun jumpTo(index: Int) { if (index != _ui.value.index) listens.userSkipped(); engine.jumpTo(index) }
+    fun previous() { if (_ui.value.positionMs <= 3000) listens.userSkipped(); engine.previous() }
+    fun seekTo(ms: Long) { listens.userSought(_ui.value.positionMs, ms); engine.seekTo(ms) }
+    /** DJ: the next segment replaces what is left of the queue after the playing track. */
+    fun replaceUpcoming(items: List<QueueItem>) { val u = _ui.value; engine.replaceQueue(u.queue.take(u.index + 1) + items) }
+    fun appendToQueue(items: List<QueueItem>) = engine.append(items)
     fun cycleRepeat() {
         val r = RepeatMode.entries[(_ui.value.repeat.ordinal + 1) % RepeatMode.entries.size]
         engine.setRepeat(r); _ui.update { it.copy(repeat = r) }
@@ -391,7 +402,6 @@ class PlayerService : Service() {
     private fun onTrackForCollections(item: QueueItem, mode: String?) = collectionsIo.execute {
         val t = trackFor(item.id) ?: run { _ui.update { it.copy(favourite = false) }; return@execute }
         _ui.update { it.copy(favourite = collections.isFavourite(t)) }
-        runCatching { collections.recordPlay(t, "phone", 0, mode) }
     }
 
     // ---- power -------------------------------------------------------------------------------------
@@ -609,6 +619,7 @@ class PlayerService : Service() {
     // ---- engine events (engine thread) --------------------------------------------------------
     private val listener = object : PlaybackListener {
         override fun onState(state: PlayState) {
+            if (state == PlayState.ENDED) listens.queueEnded(_ui.value.durationMs)
             _ui.update { it.copy(state = state) }
             updateWake()
             main.post {
@@ -623,6 +634,8 @@ class PlayerService : Service() {
         }
         override fun onQueueChanged(items: List<QueueItem>, index: Int) { _ui.update { it.copy(queue = items, index = index) } }
         override fun onTrackChanged(index: Int, item: QueueItem, plan: OutputPlan) {
+            listens.trackChanged(item.id, null, plan.mode.name)
+            com.fidelis.player.dj.DjController.maybeExtend(index, _ui.value.queue.size, djSession) { more -> engine.append(more) }
             onTrackForCollections(item, plan.mode.name)
             main.post { updateWake() }
             if (_ui.value.sleepAtTrackEnd && index != _ui.value.index) { main.post { pause(); setSleepTimer(null) } }
@@ -638,6 +651,7 @@ class PlayerService : Service() {
             scheduleVerify(1500)
         }
         override fun onPosition(index: Int, positionMs: Long, durationMs: Long) {
+            listens.position(positionMs)
             _ui.update { it.copy(positionMs = positionMs, durationMs = durationMs) }
         }
         override fun onTrackDecoded(index: Int, item: QueueItem, md5: Md5Status) {
@@ -645,6 +659,7 @@ class PlayerService : Service() {
             refreshPath()
         }
         override fun onError(index: Int, item: QueueItem?, error: Throwable) {
+            if (index == _ui.value.index) listens.error()
             _ui.update { it.copy(error = "${item?.title ?: "Track"}: ${error.message}") }
         }
     }
@@ -801,7 +816,7 @@ class PlayerService : Service() {
         override fun onSkipToNext() = engine.next()
         override fun onSkipToPrevious() = engine.previous()
         override fun onSeekTo(pos: Long) = engine.seekTo(pos)
-        override fun onStop() = engine.stop()
+        override fun onStop() { listens.userStopped(); engine.stop() }
     }
 
     private fun updateSession() {
