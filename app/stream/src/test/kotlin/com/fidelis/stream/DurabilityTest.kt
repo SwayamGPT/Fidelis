@@ -98,6 +98,7 @@ class DurabilityTest {
         val before = fs.syncs
         for (b in 0 until 64) p.writer!!.commit(b, p.block("a", b, 4096))
         val syncs = fs.syncs - before
+        println("fsyncs: $syncs for 64 blocks")
         // 64 blocks, a checkpoint every 4 blocks = 16 checkpoints × 2 fsyncs, plus completion's index write.
         assertTrue(syncs <= 16 * 2 + 8, "fsyncs: $syncs for 64 blocks")
         assertTrue(syncs < 64, "fewer fsyncs than blocks")
