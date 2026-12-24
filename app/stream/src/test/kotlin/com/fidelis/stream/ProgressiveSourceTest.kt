@@ -83,9 +83,10 @@ class ProgressiveSourceTest {
     }
 
     @Test fun a_slow_but_progressing_source_does_not_stall() {
-        // 4 KB blocks every ~200 ms is slower than one read's need, but each block resets the 300 ms
-        // progress timer (C2): the read waits and then delivers.
-        val (c, _) = setup("a" to FakeBehavior(bytesPerSecond = 20_000))
+        // 4 KB blocks every ~200 ms: reaching byte 24 000 takes ~1.2 s, longer than the 1 s progress timeout,
+        // but each block resets the timer (C2): the read waits and then delivers. (1 s rather than 300 ms, so a
+        // loaded CI runner's scheduling gaps don't count as a lack of progress.)
+        val (c, _) = setup("a" to FakeBehavior(bytesPerSecond = 20_000), policy = testPolicy().copy(progressTimeoutNanos = 1_000_000_000, readDeadlineNanos = 10_000_000_000))
         val h = c.open("fake", "a")
         val r = h.source().read(24_000, ByteArray(100), 0, 100, h.readContext())
         assertIs<ReadResult.Bytes>(r)
@@ -95,6 +96,9 @@ class ProgressiveSourceTest {
     @Test fun no_progress_stalls_three_stalls_mean_retry_required_not_unavailable() {
         val (c, _) = setup("a" to FakeBehavior(disconnectAfterBlocks = 2, disconnectPermanent = false, stallMs = 60_000))
         val h = c.open("fake", "a")
+        // The two blocks before the stall must be in first: a late one is progress and resets the count (C2).
+        waitUntil(what = "the blocks before the stall") { (c.entry(SourceKey("fake", "a"))?.bitmap()?.cardinality() ?: 0) >= 2 }
+        Thread.sleep(100)
         repeat(3) { assertEquals(ReadResult.Stalled, h.source().read(50_000, ByteArray(10), 0, 10, h.readContext())) }
         assertEquals(SourceState.RETRY_REQUIRED, h.status().state)
         h.close(CloseMode.CANCEL_TRANSFER); c.close()

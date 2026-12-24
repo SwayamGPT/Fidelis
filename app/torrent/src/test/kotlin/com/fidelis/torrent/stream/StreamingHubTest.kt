@@ -39,9 +39,10 @@ class StreamingHubTest {
                 }
             } catch (_: java.io.IOException) {}
         }
+        executor = java.util.concurrent.Executors.newCachedThreadPool() // like a real server: requests answered concurrently
         start()
     }
-    @AfterTest fun stop() { server.stop(0) }
+    @AfterTest fun stop() { server.stop(0); (server.executor as java.util.concurrent.ExecutorService).shutdownNow() }
 
     private val root = createTempDirectory("hub").toFile()
     private fun hub() = StreamingHub(root, { null }, { null },

@@ -74,9 +74,10 @@ class ArchiveStreamTest {
                 }
             } catch (_: java.io.IOException) {}
         }
+        executor = java.util.concurrent.Executors.newCachedThreadPool() // like a real server: requests answered concurrently
         start()
     }
-    @AfterTest fun stop() { server.stop(0) }
+    @AfterTest fun stop() { server.stop(0); (server.executor as java.util.concurrent.ExecutorService).shutdownNow() }
 
     private val base = "http://127.0.0.1:${server.address.port}".toHttpUrl()
     private fun rig(withMd5: Boolean = true): Triple<ArchiveStreamProvider, StreamController, String> {
