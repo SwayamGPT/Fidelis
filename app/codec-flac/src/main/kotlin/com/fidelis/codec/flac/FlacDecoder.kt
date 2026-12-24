@@ -406,6 +406,7 @@ class FlacDecoder(private val source: ByteSource) : TrackDecoder {
         }
         md5 = null
         if (md5Status != Md5Status.NOT_PRESENT) md5Status = Md5Status.INCOMPLETE
+        if (source is RemoteByteSource) return seekRemote(target)
         // Narrow the byte range with the seek table, then bisect on frame headers.
         var lo = audioStart
         var hi = source.length
@@ -427,6 +428,38 @@ class FlacDecoder(private val source: ByteSource) : TrackDecoder {
         }
         br.seek(cur.first); nextSample = cur.second
         return cur.second
+    }
+
+    /**
+     * Seeking over a network: no bisection (each probe would be a jump the transfer must chase). The
+     * seek table, or else the average bitrate, gives a starting point a little before the target;
+     * from there the frames are walked forward, which reads sequentially. If the estimate landed
+     * after the target, it steps back (rare: VBR far from the average).
+     */
+    private fun seekRemote(target: Long): Long {
+        val total = info.totalSamples.takeIf { it > 0 }
+        val span = source.length - audioStart
+        var margin = 64L * 1024
+        val fromTable = seekTable.lastOrNull { it.sample <= target }?.let { audioStart + it.offset }
+        repeat(6) {
+            val estimate = fromTable ?: if (total == null) audioStart
+                else (audioStart + span * target / total - margin).coerceIn(audioStart, maxOf(audioStart, source.length - 2))
+            val first = frameAt(estimate)
+            if (first == null || first.second > target) {
+                if (estimate == audioStart) { br.seek(audioStart); nextSample = 0; return 0 }
+                margin *= 4; return@repeat
+            }
+            var cur: Pair<Long, Long> = first
+            while (true) {
+                val next = frameAt(cur.first + 1) ?: break
+                if (next.second > target) break
+                cur = next
+            }
+            br.seek(cur.first); nextSample = cur.second
+            return cur.second
+        }
+        br.seek(audioStart); nextSample = 0
+        return 0
     }
 
     /** First valid frame header at or after [from]: (byte offset, first sample), or null. */

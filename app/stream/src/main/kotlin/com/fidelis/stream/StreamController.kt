@@ -284,6 +284,7 @@ class StreamController(
                 entry.key, entry.desc.size, entry.ranges(), ahead, br?.let { ahead * 8.0 / it }, entry.state(), ring != null,
                 if (ring != null && br != null) { val s = ring.slots.toLong() * ring.blockSize * 8.0 / br; (s * 2 / 3) to (s / 3) } else null,
                 ph,
+                (transfer as? TransferInfo)?.note(),
             )
         }
 
@@ -376,9 +377,11 @@ class ProgressiveByteSource(
     private val h: StreamHandle,
     private val onStall: () -> Unit = {},
     private val waitOnStall: Boolean = true,
-) : ByteSource {
+) : com.fidelis.codec.flac.RemoteByteSource {
     private var lastAimAt = 0L
     private var lastAimPos = -1L
+    @Volatile private var pendingAim = -1L
+    @Volatile private var aimScheduled = false
 
     override val length: Long get() = h.source().length
     private var lastEnd = -1L
@@ -417,8 +420,24 @@ class ProgressiveByteSource(
         h.aim(position, now)
     }
 
-    /** Re-aims at once when a read lands outside the buffered data (a seek). */
-    fun seekHint(position: Long) { lastAimAt = 0; maybeAim(position) }
+    /**
+     * A jump (a seek): the transfer is re-aimed 150 ms later at the latest position, so scrubbing makes
+     * one re-aim, not one per position (spec §6 debounce).
+     */
+    fun seekHint(position: Long) {
+        pendingAim = position
+        synchronized(this) { if (aimScheduled) return; aimScheduled = true }
+        DEBOUNCE.schedule({
+            synchronized(this) { aimScheduled = false }
+            val p = pendingAim
+            lastAimAt = System.nanoTime(); lastAimPos = p
+            h.aim(p, System.nanoTime())
+        }, 150, java.util.concurrent.TimeUnit.MILLISECONDS)
+    }
+
+    companion object {
+        private val DEBOUNCE = java.util.concurrent.Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "fidelis-seek-debounce").apply { isDaemon = true } }
+    }
 
     override fun close() {}
 }

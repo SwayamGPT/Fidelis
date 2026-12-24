@@ -60,8 +60,21 @@ sealed class ClientState {
 enum class TransferState { REQUESTED, QUEUED_REMOTELY, CONNECTING, TRANSFERRING, COMPLETED, FAILED, CANCELLED;
     val terminal get() = this == COMPLETED || this == FAILED || this == CANCELLED }
 
+/**
+ * Receives a streamed download's bytes instead of a `.part` file (streaming). The uploader is asked
+ * for [startOffset]; every chunk arrives with its absolute offset.
+ */
+interface StreamReceiver {
+    fun startOffset(): Long
+    /** Bytes at [offset]. Return false to stop the transfer. */
+    fun accept(offset: Long, buf: ByteArray, len: Int): Boolean
+}
+
 /** A download from one peer. Bytes land in `<dest>.part` and are renamed to [dest] when complete. */
 class Download internal constructor(val user: String, val path: String, size: Long, val dest: File, private val client: SoulseekClient) {
+    /** Set for a streamed download: bytes go to it, not to a file. */
+    @Volatile internal var receiver: StreamReceiver? = null
+    val streaming: Boolean get() = receiver != null
     @Volatile var size: Long = size; internal set
     @Volatile var state: TransferState = TransferState.REQUESTED; internal set
     @Volatile var bytes: Long = 0; internal set
@@ -440,7 +453,14 @@ class SoulseekClient(val config: SoulseekConfig) : Closeable {
             Peer.PLACE_IN_QUEUE_RESPONSE -> { val path = r.str(); val place = r.u32(); findDownload(c.user, path)?.let { it.placeInQueue = place; if (it.state == TransferState.REQUESTED) it.state = TransferState.QUEUED_REMOTELY; touch(it) } }
             Peer.PLACE_IN_QUEUE_REQUEST -> { val path = r.str(); val place = synchronized(uploadQueue) { uploadQueue.indexOfFirst { it.user == c.user && it.path == path } }
                 if (place >= 0) c.send(Peer.placeInQueueResponse(path, place + 1L)) }
-            Peer.UPLOAD_FAILED -> { val path = r.str(); findDownload(c.user, path)?.let { if (it.state != TransferState.TRANSFERRING) failDownload(it, "the sender's upload failed") } }
+            Peer.UPLOAD_FAILED -> { val path = r.str(); findDownload(c.user, path)?.let {
+                // The message names only the path. A stream restarted at a new offset (a seek) gets the
+                // sender's report about the transfer it just cancelled: only a stream that has been offered
+                // a transfer (CONNECTING) can be the one that failed.
+                val stale = it.streaming && it.state == TransferState.QUEUED_REMOTELY
+                // The sender dropped our new queue request as a duplicate while that old upload ran: ask again.
+                if (stale) pool.execute { runCatching { c.send(Peer.queueUpload(path)) } }
+                if (it.state != TransferState.TRANSFERRING && !stale) failDownload(it, "the sender's upload failed") } }
             Peer.UPLOAD_DENIED -> { val path = r.str(); val why = r.str(); findDownload(c.user, path)?.let { failDownload(it, "refused: $why") } }
             Peer.SHARED_FILE_LIST_REQUEST -> c.send(Peer.sharedFileListResponse(if (sharingEnabled) shares.folders else emptyList()))
             Peer.USER_INFO_REQUEST -> c.send(Peer.userInfoResponse(UserInfo(config.description, config.uploadSlots, synchronized(uploadQueue) { uploadQueue.size.toLong() }, slotFree())))
@@ -503,6 +523,30 @@ class SoulseekClient(val config: SoulseekConfig) : Closeable {
         }
     }
 
+    /**
+     * Streams [path] from [user] into [receiver], starting at the offset it asks for (the protocol's
+     * resume offset). A running stream of the same file is replaced; a normal download of it is not
+     * disturbed (the stream is refused).
+     */
+    fun stream(user: String, path: String, size: Long, receiver: StreamReceiver): Download {
+        synchronized(downloads) {
+            findDownload(user, path)?.let { if (it.receiver == null) throw IllegalStateException("$path is already being downloaded"); cancelDownload(it) }
+            val d = Download(user, path, size, File(""), this).also { it.receiver = receiver }
+            downloads += d
+            pool.execute {
+                try { d.state = TransferState.QUEUED_REMOTELY; touch(d); peer(user).send(Peer.queueUpload(path)) }
+                catch (e: Exception) { failDownload(d, e.message ?: "could not reach $user") }
+            }
+            return d
+        }
+    }
+
+    /** Asks the sender again to queue [d] (a request it dropped, e.g. while an earlier upload of the file ran). */
+    fun requeue(d: Download) {
+        if (d.state.terminal || d.state == TransferState.TRANSFERRING) return
+        pool.execute { runCatching { peer(d.user).send(Peer.queueUpload(d.path)) } }
+    }
+
     internal fun cancelDownload(d: Download) {
         if (d.state.terminal) return
         d.state = TransferState.CANCELLED; d.error = "cancelled"; touch(d)
@@ -525,6 +569,10 @@ class SoulseekClient(val config: SoulseekConfig) : Closeable {
         val d = findDownload(c.user, t.path)
         if (d == null) { c.send(Peer.transferResponse(t.token, false, Reasons.CANCELLED)); return }
         val size = t.size?.takeIf { it > 0 } ?: d.size
+        if (size != d.size && d.receiver != null) {
+            // A stream never mixes two versions of a file (C3): the source changed.
+            c.send(Peer.transferResponse(t.token, false, Reasons.CANCELLED)); failDownload(d, "the file changed at the sender (size $size, expected ${d.size})"); return
+        }
         if (size != d.size) { d.part.delete(); d.size = size }
         d.token = t.token; d.state = TransferState.CONNECTING; touch(d)
         c.send(Peer.transferResponse(t.token, true))
@@ -544,6 +592,7 @@ class SoulseekClient(val config: SoulseekConfig) : Closeable {
 
     private fun receive(d: Download, s: Socket, input: InputStream) {
         d.socket = s
+        d.receiver?.let { r -> receiveStream(d, r, s, input); return }
         try {
             d.dest.parentFile?.mkdirs()
             RandomAccessFile(d.part, "rw").use { raf ->
@@ -560,6 +609,25 @@ class SoulseekClient(val config: SoulseekConfig) : Closeable {
                 }
             }
             Files.move(d.part.toPath(), d.dest.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+            d.state = TransferState.COMPLETED; d.error = null; touch(d)
+        } catch (e: Exception) {
+            if (d.state != TransferState.CANCELLED) failDownload(d, (e as? SocketTimeoutException)?.let { "transfer stalled" } ?: (e.message ?: "transfer failed"))
+        } finally { runCatching { s.close() }; d.socket = null }
+    }
+
+    private fun receiveStream(d: Download, r: StreamReceiver, s: Socket, input: InputStream) {
+        try {
+            var offset = r.startOffset().coerceIn(0, d.size)
+            s.getOutputStream().apply { write(Writer().u64(offset).toByteArray()); flush() }
+            d.bytes = offset; d.state = TransferState.TRANSFERRING; touch(d)
+            val buf = ByteArray(64 * 1024)
+            while (offset < d.size) {
+                val n = input.read(buf, 0, minOf(buf.size.toLong(), d.size - offset).toInt())
+                if (n < 0) throw IOException("connection closed at $offset of ${d.size} bytes")
+                if (d.state == TransferState.CANCELLED) return
+                if (!r.accept(offset, buf, n)) { cancelDownload(d); return }
+                offset += n; d.bytes = offset; touch(d)
+            }
             d.state = TransferState.COMPLETED; d.error = null; touch(d)
         } catch (e: Exception) {
             if (d.state != TransferState.CANCELLED) failDownload(d, (e as? SocketTimeoutException)?.let { "transfer stalled" } ?: (e.message ?: "transfer failed"))

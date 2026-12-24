@@ -12,6 +12,13 @@ interface ByteSource : AutoCloseable {
     fun read(position: Long, dst: ByteArray, off: Int, len: Int): Int
 }
 
+/**
+ * Marks a [ByteSource] whose bytes come over a network (a stream): random jumps are expensive, so
+ * decoders seek with an estimate and a forward scan instead of a bisection (streaming spec, remote
+ * seeking).
+ */
+interface RemoteByteSource : ByteSource
+
 class ChannelSource(private val ch: FileChannel, private val onClose: () -> Unit = { ch.close() }) : ByteSource {
     override val length: Long get() = ch.size()
     override fun read(position: Long, dst: ByteArray, off: Int, len: Int): Int = ch.read(ByteBuffer.wrap(dst, off, len), position)

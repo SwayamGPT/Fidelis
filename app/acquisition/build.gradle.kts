@@ -16,6 +16,8 @@ dependencies {
     api(project(":library"))
     api(project(":hub-api"))
     api(project(":soulseek"))
+    api(project(":stream")) // streaming providers (Soulseek streaming)
+    testImplementation(testFixtures(project(":stream")))
     testImplementation("app.cash.sqldelight:sqlite-driver:2.0.2")
     testImplementation(testFixtures(project(":soulseek")))
     api("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.9.0")

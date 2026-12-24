@@ -243,13 +243,7 @@ class StreamingPlaybackTest {
         val sink = Sink(speed = 2.0); val rec = Rec()
         PlaybackEngine(sink, exact, rec, positionIntervalMs = 20).use { e ->
             e.setQueue(listOf(StreamItem(c, "fake", "a").queueItem("a", "A")))
-            val log = StringBuilder(); val t0 = System.currentTimeMillis()
-            while (rec.state != PlayState.ENDED && System.currentTimeMillis() - t0 < 30_000) {
-                val en = c.entry(SourceKey("fake", "a"))
-                log.append("${System.currentTimeMillis() - t0}ms state=${rec.state} stalls=${en?.stalls} bits=${en?.bitmap()?.cardinality()}\n")
-                Thread.sleep(100)
-            }
-            java.io.File("/tmp/claude-0/s/618585809924/scratchpad/stall.log").writeText(log.toString())
+            waitUntil(30_000, "end") { rec.state == PlayState.ENDED }
         }
         assertTrue(PlayState.RETRY_REQUIRED in rec.states, "the stall was shown: ${rec.states}")
         assertTrue(rec.errors.isEmpty(), "a stall is not an error: ${rec.messages}")

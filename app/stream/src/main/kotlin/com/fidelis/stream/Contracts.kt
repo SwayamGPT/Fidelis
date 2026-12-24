@@ -103,6 +103,8 @@ data class StreamStatus(
     val ringWindowSeconds: Pair<Double, Double>?,
     /** The playback position the "ahead" figures are measured from. */
     val playhead: Long = 0,
+    /** What the provider is doing, for the UI ("Waiting for the sender (#3 in queue)"). */
+    val note: String? = null,
 ) {
     /** Every byte from the playhead to the end of the file is here. */
     val bufferedToEnd: Boolean get() = playhead + bufferedAheadBytes >= size
@@ -142,6 +144,9 @@ interface BlockWriter {
     val blockSize: Int
     val blockCount: Int
 }
+
+/** Optional: a transfer that can describe what it is doing (queue position, restarts). */
+interface TransferInfo { fun note(): String? }
 
 /** A running transfer, owned by the controller (or a TransferOwner after KEEP_TRANSFER). */
 interface Transfer {
