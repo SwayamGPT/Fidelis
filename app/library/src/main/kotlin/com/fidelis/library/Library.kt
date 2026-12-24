@@ -65,8 +65,13 @@ class Library(val driver: SqlDriver, private val clock: () -> Long = System::cur
                 LibraryDatabase.Schema.create(driver)
                 driver.execute(null, "PRAGMA user_version = ${LibraryDatabase.Schema.version}", 0)
             } else if (version < LibraryDatabase.Schema.version) {
-                LibraryDatabase.Schema.migrate(driver, version, LibraryDatabase.Schema.version)
-                driver.execute(null, "PRAGMA user_version = ${LibraryDatabase.Schema.version}", 0)
+                // One transaction (spec §10): an interrupted migration leaves the old version intact and readable.
+                // SQLite DDL and PRAGMA user_version are both transactional.
+                // The driver's own transaction binds one connection on every platform (raw BEGIN/COMMIT does not on JDBC).
+                object : app.cash.sqldelight.TransacterImpl(driver) {}.transaction {
+                    LibraryDatabase.Schema.migrate(driver, version, LibraryDatabase.Schema.version)
+                    driver.execute(null, "PRAGMA user_version = ${LibraryDatabase.Schema.version}", 0)
+                }
             }
             return Library(driver, clock)
         }
@@ -161,8 +166,8 @@ class Library(val driver: SqlDriver, private val clock: () -> Long = System::cur
             byIsrc = { cat.recordingsByIsrc(it).executeAsList().map { r -> r.candidate() } },
             byName = { cat.recordingsByArtistTitle(artistId, titleKey).executeAsList().map { r -> r.candidate() } },
         )
-        val recordingId = match.recordingId?.also { cat.fillRecordingIds(t.recordingMbid, t.isrc, durationMs, it) } ?: run {
-            cat.insertRecording(artistId, t.title, titleKey, durationMs, t.kind.name, t.recordingMbid, t.isrc)
+        val recordingId = match.recordingId?.also { cat.fillRecordingIds(t.recordingMbid, t.isrc, durationMs, it); if (t.genre != null) cat.fillGenre(t.genre, it) } ?: run {
+            cat.insertRecording(artistId, t.title, titleKey, durationMs, t.kind.name, t.recordingMbid, t.isrc, t.genre)
             lastId()
         }
         for (ev in match.evidence) cat.upsertIdentifier(recordingId, ev.type.name, ev.value, ev.source, match.confidence, 0)

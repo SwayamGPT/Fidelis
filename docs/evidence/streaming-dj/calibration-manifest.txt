@@ -1,0 +1,3 @@
+# Energy calibration set (C10). One file per line:
+# <file name>  # <source> · <licence> · <licence URL>
+# Only CC0, CC BY or public domain. Empty until the set is assembled (see calibration-set.md).

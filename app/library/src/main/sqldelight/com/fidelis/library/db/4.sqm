@@ -1,0 +1,85 @@
+-- v4 -> v5 (R2: listening signals, analysis, taste, DJ). One transaction (Library.open wraps it).
+ALTER TABLE playback_history ADD COLUMN ended TEXT;
+ALTER TABLE playback_history ADD COLUMN chosen_by TEXT;
+ALTER TABLE playback_history ADD COLUMN context TEXT;
+ALTER TABLE playback_history ADD COLUMN seeks INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE playback_history ADD COLUMN replay INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE playback_history ADD COLUMN local_hour INTEGER;
+ALTER TABLE playback_history ADD COLUMN duration_ms INTEGER;
+ALTER TABLE recordings ADD COLUMN genre TEXT;
+
+CREATE TABLE audio_features (
+    analysis_key TEXT PRIMARY KEY,
+    analysis_version INTEGER NOT NULL,
+    energy_calibration_version INTEGER NOT NULL,
+    finalised INTEGER NOT NULL DEFAULT 0,
+    bpm REAL, bpm_confidence REAL, bpm_alt REAL,
+    musical_key INTEGER,
+    mode TEXT,
+    key_confidence REAL, key_windows_agree INTEGER, tuning_cents REAL,
+    energy REAL, energy_confidence REAL, energy_variation REAL,
+    brightness REAL, beat_strength REAL,
+    lead_silence_ms INTEGER, first_activity_ms INTEGER, first_beat_ms INTEGER, last_beat_ms INTEGER, trail_silence_ms INTEGER,
+    edges_confidence REAL,
+    near_full_scale REAL, clipping REAL,
+    features_json TEXT,
+    updated_at INTEGER NOT NULL
+);
+CREATE TABLE audio_feature_windows (
+    analysis_key TEXT NOT NULL,
+    window_index INTEGER NOT NULL,
+    start_ms INTEGER NOT NULL,
+    length_ms INTEGER NOT NULL,
+    silent INTEGER NOT NULL,
+    phase_anomaly INTEGER NOT NULL DEFAULT 0,
+    energy REAL,
+    result_json TEXT NOT NULL,
+    analysis_version INTEGER NOT NULL,
+    PRIMARY KEY (analysis_key, window_index)
+);
+CREATE TABLE track_analysis (
+    file_id INTEGER PRIMARY KEY REFERENCES audio_files(id) ON DELETE CASCADE,
+    analysis_key TEXT,
+    state TEXT NOT NULL,
+    priority INTEGER NOT NULL DEFAULT 0,
+    error TEXT,
+    updated_at INTEGER NOT NULL
+);
+CREATE INDEX track_analysis_queue ON track_analysis(state, priority);
+CREATE INDEX track_analysis_key ON track_analysis(analysis_key);
+CREATE TABLE history_rollup_tracks (
+    recording_id INTEGER PRIMARY KEY REFERENCES recordings(id) ON DELETE CASCADE,
+    plays INTEGER NOT NULL, completions INTEGER NOT NULL, skips INTEGER NOT NULL,
+    last_played INTEGER, affinity_long REAL NOT NULL DEFAULT 0
+);
+CREATE TABLE history_rollup_artists (
+    artist_id INTEGER PRIMARY KEY REFERENCES artists(id) ON DELETE CASCADE,
+    plays INTEGER NOT NULL, completions INTEGER NOT NULL, skips INTEGER NOT NULL
+);
+CREATE TABLE taste_profile (
+    kind TEXT NOT NULL,
+    item TEXT NOT NULL,
+    layer TEXT NOT NULL,
+    value REAL NOT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (kind, item, layer)
+);
+CREATE TABLE dj_sessions (
+    id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,
+    seed TEXT,
+    controls_json TEXT NOT NULL,
+    weights_version INTEGER NOT NULL,
+    started_at INTEGER NOT NULL,
+    ended_at INTEGER
+);
+CREATE TABLE dj_session_tracks (
+    session_id TEXT NOT NULL REFERENCES dj_sessions(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL,
+    segment INTEGER NOT NULL,
+    recording_id INTEGER NOT NULL REFERENCES recordings(id) ON DELETE CASCADE,
+    score REAL NOT NULL,
+    reasons_json TEXT NOT NULL,
+    feedback TEXT,
+    PRIMARY KEY (session_id, position)
+);

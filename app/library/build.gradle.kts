@@ -26,6 +26,7 @@ sqldelight {
 dependencies {
     api(project(":codec-flac"))
     api(project(":dsp"))
+    api(project(":analysis")) // music analysis for the DJ (pure Kotlin)
     api("app.cash.sqldelight:runtime:2.0.2")
     testImplementation("app.cash.sqldelight:sqlite-driver:2.0.2")
     testImplementation(kotlin("test"))
@@ -33,3 +34,12 @@ dependencies {
 }
 
 tasks.test { useJUnit() }
+
+// Energy calibration (C10): ./gradlew :library:calibrateEnergy -Pdir=<set> -Pout=<file.json> [-Pmanifest=<file>]
+tasks.register<JavaExec>("calibrateEnergy") {
+    group = "analysis"
+    description = "Computes the energy calibration constants from the documented calibration set."
+    classpath = sourceSets["main"].runtimeClasspath
+    mainClass.set("com.fidelis.library.tools.CalibrateEnergy")
+    args = listOfNotNull(project.findProperty("dir")?.toString() ?: "calibration-set", project.findProperty("out")?.toString() ?: "energy-calibration-v1.json", project.findProperty("manifest")?.toString())
+}

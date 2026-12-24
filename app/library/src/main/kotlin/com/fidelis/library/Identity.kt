@@ -58,6 +58,8 @@ data class TrackTags(
     /** Mastering label: "remaster 2011", or null when the tags say nothing about the master. */
     val masteringLabel: String?,
     val masteringYear: Int?,
+    /** The GENRE tag (first value), for the DJ. */
+    val genre: String? = null,
 ) {
     companion object {
         private val uuid = Regex("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
@@ -98,6 +100,7 @@ data class TrackTags(
                 kind = kind,
                 masteringLabel = rm?.let { if (rmYear != null) "remaster $rmYear" else "remaster" },
                 masteringYear = rmYear,
+                genre = t("GENRE")?.split(';', '/')?.first()?.trim()?.take(100)?.takeIf { it.isNotEmpty() },
             )
         }
     }

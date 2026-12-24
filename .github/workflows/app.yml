@@ -238,6 +238,9 @@ jobs:
       - name: Streaming cache on NTFS (crash recovery with real process kills, C15)
         run: ./gradlew --no-daemon :stream:test
 
+      - name: Music analysis on Windows (C10 determinism against the Linux golden values; library migration v5)
+        run: ./gradlew --no-daemon :analysis:test :library:test --tests "*LibraryAnalysisTest*" --tests "*LibraryIdentityTest*"
+
       - name: Package the MSI (DLL bundled)
         env:
           VERSION: ${{ needs.version.outputs.name }}

@@ -1,0 +1,185 @@
+-- v5: music analysis, taste and DJ sessions (spec §9–§13, C10, C11, C14).
+
+-- One row per analysed content (analysis_key = pcm:<canonical PCM sha256> | bytes:<file sha256>).
+CREATE TABLE audio_features (
+    analysis_key TEXT PRIMARY KEY,
+    analysis_version INTEGER NOT NULL,
+    energy_calibration_version INTEGER NOT NULL,
+    finalised INTEGER NOT NULL DEFAULT 0,      -- track-level values computed from the windows
+    bpm REAL, bpm_confidence REAL, bpm_alt REAL,
+    musical_key INTEGER,                       -- 0..11 (C = 0), NULL = unknown
+    mode TEXT,                                 -- major | minor, NULL = unknown
+    key_confidence REAL, key_windows_agree INTEGER, tuning_cents REAL,
+    energy REAL, energy_confidence REAL, energy_variation REAL,
+    brightness REAL, beat_strength REAL,
+    lead_silence_ms INTEGER, first_activity_ms INTEGER, first_beat_ms INTEGER, last_beat_ms INTEGER, trail_silence_ms INTEGER,
+    edges_confidence REAL,
+    near_full_scale REAL, clipping REAL,
+    features_json TEXT,                        -- the individual energy features, for inspection
+    updated_at INTEGER NOT NULL
+);
+
+-- Window checkpoints: an interrupted track resumes at its next window (C10).
+CREATE TABLE audio_feature_windows (
+    analysis_key TEXT NOT NULL,
+    window_index INTEGER NOT NULL,
+    start_ms INTEGER NOT NULL,
+    length_ms INTEGER NOT NULL,
+    silent INTEGER NOT NULL,
+    phase_anomaly INTEGER NOT NULL DEFAULT 0,
+    energy REAL,
+    result_json TEXT NOT NULL,                 -- the window's measures (onset envelope summary, chroma, features)
+    analysis_version INTEGER NOT NULL,
+    PRIMARY KEY (analysis_key, window_index)
+);
+
+-- Library files → analysis (several files may share one analysis_key).
+CREATE TABLE track_analysis (
+    file_id INTEGER PRIMARY KEY REFERENCES audio_files(id) ON DELETE CASCADE,
+    analysis_key TEXT,                         -- NULL until the key is known
+    state TEXT NOT NULL,                       -- QUEUED | RUNNING | DONE | FAILED | UNSUPPORTED
+    priority INTEGER NOT NULL DEFAULT 0,       -- higher first (a DJ session's candidates)
+    error TEXT,
+    updated_at INTEGER NOT NULL
+);
+CREATE INDEX track_analysis_queue ON track_analysis(state, priority);
+CREATE INDEX track_analysis_key ON track_analysis(analysis_key);
+
+-- Roll-ups of pruned history (C14): what retention keeps after deleting raw events.
+CREATE TABLE history_rollup_tracks (
+    recording_id INTEGER PRIMARY KEY REFERENCES recordings(id) ON DELETE CASCADE,
+    plays INTEGER NOT NULL, completions INTEGER NOT NULL, skips INTEGER NOT NULL,
+    last_played INTEGER, affinity_long REAL NOT NULL DEFAULT 0
+);
+CREATE TABLE history_rollup_artists (
+    artist_id INTEGER PRIMARY KEY REFERENCES artists(id) ON DELETE CASCADE,
+    plays INTEGER NOT NULL, completions INTEGER NOT NULL, skips INTEGER NOT NULL
+);
+
+-- Derived taste (rebuildable from history): kind = track | artist | album | genre | band, layer = recent | long.
+CREATE TABLE taste_profile (
+    kind TEXT NOT NULL,
+    item TEXT NOT NULL,
+    layer TEXT NOT NULL,
+    value REAL NOT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (kind, item, layer)
+);
+
+CREATE TABLE dj_sessions (
+    id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,                        -- DISCOVERY | MIX | ARTIST | ALBUM | LIVE | REQUEST
+    seed TEXT,
+    controls_json TEXT NOT NULL,
+    weights_version INTEGER NOT NULL,
+    started_at INTEGER NOT NULL,
+    ended_at INTEGER
+);
+CREATE TABLE dj_session_tracks (
+    session_id TEXT NOT NULL REFERENCES dj_sessions(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL,
+    segment INTEGER NOT NULL,
+    recording_id INTEGER NOT NULL REFERENCES recordings(id) ON DELETE CASCADE,
+    score REAL NOT NULL,
+    reasons_json TEXT NOT NULL,
+    feedback TEXT,                             -- the listen's `ended`, once known
+    PRIMARY KEY (session_id, position)
+);
+
+-- ---- queries ---------------------------------------------------------------------------------
+
+featuresByKey:
+SELECT * FROM audio_features WHERE analysis_key = ?;
+upsertFeatures:
+INSERT OR REPLACE INTO audio_features(analysis_key, analysis_version, energy_calibration_version, finalised, bpm, bpm_confidence, bpm_alt,
+    musical_key, mode, key_confidence, key_windows_agree, tuning_cents, energy, energy_confidence, energy_variation, brightness, beat_strength,
+    lead_silence_ms, first_activity_ms, first_beat_ms, last_beat_ms, trail_silence_ms, edges_confidence, near_full_scale, clipping, features_json, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+windowsByKey:
+SELECT * FROM audio_feature_windows WHERE analysis_key = ? ORDER BY window_index;
+upsertWindow:
+INSERT OR REPLACE INTO audio_feature_windows(analysis_key, window_index, start_ms, length_ms, silent, phase_anomaly, energy, result_json, analysis_version)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
+deleteStaleWindows:
+DELETE FROM audio_feature_windows WHERE analysis_key = ? AND analysis_version != ?;
+deleteAllFeatures:
+DELETE FROM audio_features;
+deleteAllWindows:
+DELETE FROM audio_feature_windows;
+
+queueAnalysis:
+INSERT INTO track_analysis(file_id, analysis_key, state, priority, updated_at) VALUES (?, NULL, 'QUEUED', ?, ?)
+ON CONFLICT(file_id) DO NOTHING;
+prioritise:
+UPDATE track_analysis SET priority = max(priority, ?) WHERE file_id = ? AND state IN ('QUEUED', 'FAILED');
+nextQueued:
+SELECT t.*, f.path, f.codec, f.content_sha256, f.pcm_sha256 FROM track_analysis t JOIN audio_files f ON f.id = t.file_id
+WHERE t.state = 'QUEUED' AND f.scan_state = 'OK' ORDER BY t.priority DESC, t.file_id LIMIT ?;
+setAnalysisState:
+UPDATE track_analysis SET state = ?, analysis_key = coalesce(?, analysis_key), error = ?, updated_at = ? WHERE file_id = ?;
+requeueOutdated:
+UPDATE track_analysis SET state = 'QUEUED', updated_at = ? WHERE state = 'DONE' AND analysis_key IN
+    (SELECT analysis_key FROM audio_features WHERE analysis_version != ? OR energy_calibration_version != ?);
+resetRunning:
+UPDATE track_analysis SET state = 'QUEUED' WHERE state = 'RUNNING';
+filesWithoutAnalysis:
+SELECT f.id FROM audio_files f LEFT JOIN track_analysis t ON t.file_id = f.id WHERE t.file_id IS NULL AND f.scan_state = 'OK';
+analysisCounts:
+SELECT state, count(*) AS n FROM track_analysis GROUP BY state;
+deleteAllTrackAnalysis:
+DELETE FROM track_analysis;
+featuresForFile:
+SELECT a.* FROM track_analysis t JOIN audio_features a ON a.analysis_key = t.analysis_key WHERE t.file_id = ?;
+
+upsertRollupTrack:
+INSERT INTO history_rollup_tracks(recording_id, plays, completions, skips, last_played, affinity_long) VALUES (?, ?, ?, ?, ?, ?)
+ON CONFLICT(recording_id) DO UPDATE SET plays = plays + excluded.plays, completions = completions + excluded.completions,
+    skips = skips + excluded.skips, last_played = max(coalesce(last_played, 0), coalesce(excluded.last_played, 0)),
+    affinity_long = affinity_long + excluded.affinity_long;
+upsertRollupArtist:
+INSERT INTO history_rollup_artists(artist_id, plays, completions, skips) VALUES (?, ?, ?, ?)
+ON CONFLICT(artist_id) DO UPDATE SET plays = plays + excluded.plays, completions = completions + excluded.completions, skips = skips + excluded.skips;
+rollupTracks:
+SELECT * FROM history_rollup_tracks;
+deleteRollups:
+DELETE FROM history_rollup_tracks;
+deleteArtistRollups:
+DELETE FROM history_rollup_artists;
+
+upsertTaste:
+INSERT OR REPLACE INTO taste_profile(kind, item, layer, value, updated_at) VALUES (?, ?, ?, ?, ?);
+tasteAll:
+SELECT * FROM taste_profile;
+deleteTaste:
+DELETE FROM taste_profile;
+
+insertSession:
+INSERT INTO dj_sessions(id, kind, seed, controls_json, weights_version, started_at) VALUES (?, ?, ?, ?, ?, ?);
+endSession:
+UPDATE dj_sessions SET ended_at = ? WHERE id = ?;
+insertSessionTrack:
+INSERT OR REPLACE INTO dj_session_tracks(session_id, position, segment, recording_id, score, reasons_json, feedback) VALUES (?, ?, ?, ?, ?, ?, NULL);
+setSessionFeedback:
+UPDATE dj_session_tracks SET feedback = ? WHERE session_id = ? AND position = ?;
+recentSessions:
+SELECT * FROM dj_sessions ORDER BY started_at DESC LIMIT ?;
+sessionTracks:
+SELECT t.*, r.title, a.name AS artist_name FROM dj_session_tracks t JOIN recordings r ON r.id = t.recording_id JOIN artists a ON a.id = r.artist_id
+WHERE t.session_id = ? ORDER BY t.position;
+deleteSessions:
+DELETE FROM dj_sessions;
+deleteSessionTracks:
+DELETE FROM dj_session_tracks;
+
+-- The DJ's view of the library: one row per playable recording (its best file), with what scoring needs.
+djTracks:
+SELECT rec.id AS recording_id, min(f.id) AS file_id, rec.title, rec.artist_id, a.name AS artist_name, rec.genre, rec.kind,
+       rel.id AS release_id, rel.title AS album, rel.year, max(f.added_at) AS added_at, rec.duration_ms
+FROM audio_files f
+JOIN mastering_variants v ON v.id = f.variant_id
+JOIN recordings rec ON rec.id = v.recording_id
+JOIN artists a ON a.id = rec.artist_id
+LEFT JOIN release_tracks rt ON rt.id = f.release_track_id
+LEFT JOIN releases rel ON rel.id = rt.release_id
+WHERE f.scan_state = 'OK' AND f.duplicate_of IS NULL
+GROUP BY rec.id;

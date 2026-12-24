@@ -179,7 +179,7 @@ class LibraryIdentityTest {
         val files = count("SELECT count(*) FROM audio_files"); val recordings = count("SELECT count(*) FROM recordings")
         assertTrue(playlists > 0 && plays > 0 && files == 5L)
         val lib = Library.open(JdbcSqliteDriver("jdbc:sqlite:${f.path}"))
-        assertEquals(4L, count("PRAGMA user_version"))
+        assertEquals(5L, count("PRAGMA user_version"))
         assertEquals(files, count("SELECT count(*) FROM audio_files"), "no file row is deleted")
         assertEquals(recordings, count("SELECT count(*) FROM recordings"))
         assertEquals(playlists, count("SELECT count(*) FROM playlist_entries"), "playlists survive")
@@ -190,5 +190,45 @@ class LibraryIdentityTest {
         assertEquals(4L, count("SELECT count(*) FROM audio_files WHERE codec = 'FLAC' AND verification_state = 'PENDING' AND pcm_sha256 IS NULL"))
         assertEquals(0L, count("SELECT count(*) FROM playback_history WHERE file_id IN (SELECT id FROM audio_files WHERE duplicate_of IS NOT NULL)"), "history is re-pointed to the canonical row")
         assertTrue(lib.db.catalogQueries.allTracks().executeAsList().isNotEmpty())
+    }
+
+    /** v4 → v5 (R2): history keeps every row and gains the listening-signal columns; the DJ tables exist. */
+    @Test fun v4MigratesToV5KeepingHistory() {
+        val f = File(root, "v4.db")
+        File("src/main/sqldelight/databases/4.db").copyTo(f)
+        JdbcSqliteDriver("jdbc:sqlite:${f.path}").use { d ->
+            d.execute(null, "PRAGMA user_version = 4", 0)
+            d.execute(null, "INSERT INTO artists(id, name, sort_name, name_key) VALUES (1, 'a', 'a', 'a')", 0)
+            d.execute(null, "INSERT INTO recordings(id, artist_id, title, title_key, kind) VALUES (1, 1, 't', 't', 'STUDIO')", 0)
+            d.execute(null, "INSERT INTO playback_history(recording_id, file_id, device, played_at, ms_played, output_mode) VALUES (1, NULL, 'd', 5, 1000, 'x')", 0)
+        }
+        val lib = Library.open(JdbcSqliteDriver("jdbc:sqlite:${f.path}"))
+        fun count(sql: String) = lib.driver.executeQuery(null, sql, { c -> c.next(); app.cash.sqldelight.db.QueryResult.Value(c.getLong(0)!!) }, 0).value
+        assertEquals(5L, count("PRAGMA user_version"))
+        assertEquals(1L, count("SELECT count(*) FROM playback_history WHERE ended IS NULL AND seeks = 0 AND replay = 0"), "old rows kept, new signals unknown")
+        for (t in listOf("audio_features", "audio_feature_windows", "track_analysis", "taste_profile", "dj_sessions", "dj_session_tracks", "history_rollup_tracks", "history_rollup_artists"))
+            assertEquals(0L, count("SELECT count(*) FROM $t"), t)
+    }
+
+    /** An interrupted v4 → v5 migration rolls back: the database is still a readable v4 with nothing lost. */
+    @Test fun anInterruptedMigrationLeavesAReadableV4() {
+        val f = File(root, "v4-broken.db")
+        File("src/main/sqldelight/databases/4.db").copyTo(f)
+        JdbcSqliteDriver("jdbc:sqlite:${f.path}").use { d ->
+            d.execute(null, "PRAGMA user_version = 4", 0)
+            d.execute(null, "INSERT INTO artists(id, name, sort_name, name_key) VALUES (1, 'a', 'a', 'a')", 0)
+            d.execute(null, "INSERT INTO recordings(id, artist_id, title, title_key, kind) VALUES (1, 1, 't', 't', 'STUDIO')", 0)
+            d.execute(null, "INSERT INTO playback_history(recording_id, file_id, device, played_at, ms_played, output_mode) VALUES (1, NULL, 'd', 5, 1000, 'x')", 0)
+            // A table in the way makes the migration fail after its first statements (the ALTERs).
+            d.execute(null, "CREATE TABLE taste_profile (x INTEGER)", 0)
+        }
+        assertFailsWith<Exception> { Library.open(JdbcSqliteDriver("jdbc:sqlite:${f.path}")) }
+        JdbcSqliteDriver("jdbc:sqlite:${f.path}").use { d ->
+            fun count(sql: String) = d.executeQuery(null, sql, { c -> c.next(); app.cash.sqldelight.db.QueryResult.Value(c.getLong(0)!!) }, 0).value
+            assertEquals(4L, count("PRAGMA user_version"))
+            assertEquals(1L, count("SELECT count(*) FROM playback_history"))
+            assertEquals(0L, count("SELECT count(*) FROM pragma_table_info('playback_history') WHERE name = 'ended'"), "the ALTERs were rolled back")
+            assertEquals(0L, count("SELECT count(*) FROM sqlite_master WHERE name = 'audio_features'"))
+        }
     }
 }

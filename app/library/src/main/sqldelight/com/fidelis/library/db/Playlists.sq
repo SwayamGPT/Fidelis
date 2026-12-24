@@ -21,7 +21,15 @@ CREATE TABLE playback_history (
     device TEXT NOT NULL,
     played_at INTEGER NOT NULL,
     ms_played INTEGER NOT NULL,
-    output_mode TEXT                    -- BIT_PERFECT, DSP, ... as reported then
+    output_mode TEXT,                   -- BIT_PERFECT, DSP, ... as reported then
+    -- v5 listening signals (spec §9). NULL on rows recorded before v5.
+    ended TEXT,                         -- COMPLETED_NATURAL | SKIPPED | SOUGHT_AWAY | STOPPED_BY_USER | INTERRUPTED | ERROR
+    chosen_by TEXT,                     -- USER | QUEUE | SHUFFLE | DJ
+    context TEXT,                       -- e.g. album:<id>, playlist:<id>, dj:<session>
+    seeks INTEGER NOT NULL DEFAULT 0,
+    replay INTEGER NOT NULL DEFAULT 0,  -- 1 when the user played the same track again right away
+    local_hour INTEGER,                 -- 0..23 in the device's time zone
+    duration_ms INTEGER                 -- the track's length, so position/length is known for skips
 );
 CREATE INDEX playback_history_time ON playback_history(played_at);
 
@@ -48,6 +56,21 @@ DELETE FROM playlist_entries WHERE playlist_id = ?;
 
 recordPlay:
 INSERT INTO playback_history(recording_id, file_id, device, played_at, ms_played, output_mode) VALUES (?, ?, ?, ?, ?, ?);
+recordListen:
+INSERT INTO playback_history(recording_id, file_id, device, played_at, ms_played, output_mode, ended, chosen_by, context, seeks, replay, local_hour, duration_ms)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+historySince:
+SELECT * FROM playback_history WHERE played_at >= ? ORDER BY played_at;
+historyBefore:
+SELECT * FROM playback_history WHERE played_at < ? ORDER BY played_at;
+deleteHistoryBefore:
+DELETE FROM playback_history WHERE played_at < ?;
+deleteAllHistory:
+DELETE FROM playback_history;
+historyCount:
+SELECT count(*) FROM playback_history;
+lastPlay:
+SELECT * FROM playback_history ORDER BY played_at DESC, id DESC LIMIT 1;
 recentPlays:
 SELECT h.*, r.title, a.name AS artist_name FROM playback_history h
 JOIN recordings r ON r.id = h.recording_id JOIN artists a ON a.id = r.artist_id

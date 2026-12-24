@@ -19,7 +19,8 @@ CREATE TABLE recordings (
     duration_ms INTEGER,
     kind TEXT NOT NULL DEFAULT 'STUDIO', -- STUDIO | LIVE | ACOUSTIC | ALTERNATE | REMIX | DEMO
     mbid TEXT UNIQUE,
-    isrc TEXT
+    isrc TEXT,
+    genre TEXT                          -- v5: the GENRE tag, for the DJ (NULL when untagged)
 );
 CREATE INDEX recordings_match ON recordings(artist_id, title_key);
 CREATE INDEX recordings_isrc ON recordings(isrc);
@@ -89,7 +90,9 @@ SELECT * FROM recordings WHERE isrc = ?;
 recordingsByArtistTitle:
 SELECT * FROM recordings WHERE artist_id = ? AND title_key = ?;
 insertRecording:
-INSERT INTO recordings(artist_id, title, title_key, duration_ms, kind, mbid, isrc) VALUES (?, ?, ?, ?, ?, ?, ?);
+INSERT INTO recordings(artist_id, title, title_key, duration_ms, kind, mbid, isrc, genre) VALUES (?, ?, ?, ?, ?, ?, ?, ?);
+fillGenre:
+UPDATE recordings SET genre = ? WHERE id = ? AND genre IS NULL;
 fillRecordingIds:
 UPDATE recordings SET mbid = coalesce(mbid, ?), isrc = coalesce(isrc, ?), duration_ms = coalesce(duration_ms, ?) WHERE id = ?;
 deleteOrphanRecordings:
