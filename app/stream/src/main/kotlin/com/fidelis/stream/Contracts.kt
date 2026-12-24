@@ -46,17 +46,21 @@ class CancellationToken private constructor(private val parent: CancellationToke
     /** Registers [cb], run once on cancellation (immediately if already cancelled), outside any lock. */
     fun onCancel(cb: () -> Unit): AutoCloseable {
         callbacks += cb
-        if (isCancelled) { callbacks.remove(cb); cb() }
+        // Whoever removes the callback runs it: this call or cancel(), never both.
+        if (isCancelled && callbacks.remove(cb)) cb()
         return AutoCloseable { callbacks.remove(cb) }
     }
 
-    /** Idempotent. Callbacks run on the caller's thread; they must not block. */
+    /**
+     * Idempotent. Callbacks run on the caller's thread; they must not block. The list is iterated through its
+     * own snapshot (never size-then-get, which raced with a read unregistering) and each callback is claimed
+     * by removing it, so it runs exactly once.
+     */
     fun cancel() {
         if (cancelled) return
         cancelled = true
-        val cbs = callbacks.toList(); callbacks.clear()
-        cbs.forEach { runCatching(it) }
-        children.forEach { it.cancel() }
+        for (cb in callbacks) if (callbacks.remove(cb)) runCatching(cb)
+        for (c in children) c.cancel()
     }
 
     companion object { fun root() = CancellationToken(null) }
