@@ -115,16 +115,27 @@ class Entry internal constructor(
         }
         try {
             if (store != null) store.writeBlock(index, bytes)
-            else { ring!!.write(index, bytes); lock.withLock { ring.slotVersion[index % ring.slots]++ } }
+            else {
+                // Sequence lock per slot: odd while the slot is being written, so a read that overlaps the
+                // write always sees a different version afterwards.
+                val slot = index % ring!!.slots
+                lock.withLock { ring.slotVersion[slot]++; bits.clear(index) }
+                try { ring.write(index, bytes) } finally { lock.withLock { ring.slotVersion[slot]++ } }
+                testHookAfterRingWrite?.invoke()
+            }
         } catch (e: java.io.IOException) {
             // Disk full (or another write error): the entry stays at its last durable state, partial (C4).
             unavailable("Cache full: the device storage is full (${e.message})")
             return@withLock false
         }
-        lock.withLock {
-            bits.set(index); progress++; lastCommitBlock = index; stalls = 0
+        val marked = lock.withLock {
             cond.signalAll()
+            // A ring may have moved while the block was written: only a block still inside the window may
+            // be marked present (the window holds at most one block per slot).
+            if (ring != null && index !in ringLow until ringLow + ring.slots) false
+            else { bits.set(index); progress++; lastCommitBlock = index; stalls = 0; true }
         }
+        if (!marked) return@withLock false
         if (store != null) try {
             if (store.checkpointDue(policy)) store.checkpoint()
             if (store.compactionDue(policy)) store.compact(bitmap(), complete)
@@ -256,6 +267,7 @@ class Entry internal constructor(
                     if (ring != null) {
                         val first = reqBlock; val last = ((offset + plan - 1) / blockSize).toInt()
                         versions = LongArray(last - first + 1) { ring.slotVersion[(first + it) % ring.slots] }
+                        if (versions!!.any { it % 2L != 0L }) { plan = 0; cond.awaitNanos(1_000_000); return@withLock }
                     }
                 }
                 if (plan == 0) continue
@@ -314,6 +326,8 @@ class Entry internal constructor(
 
     /** Test-only: runs between the disk read and the final checked copy (the race window, C1). */
     @Volatile internal var testHookBeforeCopy: (() -> Unit)? = null
+    /** Test-only: runs after a ring block was written, before it is marked present. */
+    @Volatile internal var testHookAfterRingWrite: (() -> Unit)? = null
     /** Test-only: runs after the read was planned under the lock, before the disk read. */
     @Volatile internal var testHookBeforeRead: (() -> Unit)? = null
 

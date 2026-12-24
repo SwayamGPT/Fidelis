@@ -145,4 +145,28 @@ class CacheAccountingTest {
         assertContentEquals(expected(p, "s0", size), readAll(h))
         h.close(CloseMode.CANCEL_TRANSFER); c.close()
     }
+
+    @Test fun a_ring_block_written_while_the_window_moved_is_never_marked_present() {
+        val fake = FakeStreamProvider(); repeat(4) { fake.add("f$it", size, FakeBehavior(bytesPerSecond = 10_000)) }
+        val m = ManualProvider().apply { sizes["m"] = size }
+        val c = StreamController(RealFileOps(), tempRoot(), testPolicy(), listOf(fake, m))
+        val fillers = (0 until 4).map { c.open("fake", "f$it") }
+        val r = c.open("manual", "m")
+        assertEquals(Pool.RING, c.poolOf(SourceKey("manual", "m")))
+        val e = c.entry(SourceKey("manual", "m"))!!
+        val w = m.writer!!
+        // Block 0 is written while the reader jumps ahead: the window becomes [31, 47).
+        e.testHookAfterRingWrite = { r.playhead(150_000) }
+        w.commit(0, m.block("m", 0, 4096))
+        e.testHookAfterRingWrite = null
+        assertTrue(!e.bitmap()[0], "a block outside the window must not be marked present")
+        w.commit(32, m.block("m", 32, 4096)) // the same slot as block 0
+        val b = ByteArray(4096)
+        val got = r.source().read(32L * 4096, b, 0, 4096, r.readContext())
+        assertEquals(ReadResult.Bytes(4096), got)
+        assertContentEquals(m.block("m", 32, 4096), b)
+        assertTrue(!e.bitmap()[0])
+        (fillers + r).forEach { it.close(CloseMode.CANCEL_TRANSFER) }
+        c.close()
+    }
 }
