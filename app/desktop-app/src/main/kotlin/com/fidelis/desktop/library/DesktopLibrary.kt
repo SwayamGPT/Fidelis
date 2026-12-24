@@ -19,9 +19,16 @@ data class DesktopTrack(
     /** e.g. "24/96" */
     val format: String,
     val codec: String = "FLAC",
+    /** A streamed track (spec §8): the queue item that carries its stream; null for library files. */
+    val streamed: QueueItem? = null,
     val open: () -> ByteSource,
 ) {
-    fun toQueueItem() = QueueItem(key, title, artist, album, open = open)
+    fun toQueueItem() = streamed ?: QueueItem(key, title, artist, album, open = open)
+
+    companion object {
+        /** A streamed item as a queue entry (its format is shown from the stream once known). */
+        fun streamed(q: QueueItem, durationMs: Long = 0) = DesktopTrack(q.id, q.title, q.artist, q.album, 0, 0, durationMs, "stream", "Stream", streamed = q, open = q.open)
+    }
 }
 
 data class DesktopAlbum(val key: String, val title: String, val artist: String, val year: Int?, val tracks: List<DesktopTrack>)

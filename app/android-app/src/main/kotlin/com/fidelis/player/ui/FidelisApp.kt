@@ -137,8 +137,8 @@ fun FidelisApp(service: PlayerService?, library: LibrarySnapshot?, permissionDen
                                         delete = { list -> onDelete(list.map { it.path }) },
                                         collections = service?.collections,
                                     ))
-                                    Dest.SEARCH -> SearchScreen(acq)
-                                    Dest.DOWNLOADS -> DownloadsScreen(acq, service?.advanced?.collectAsState()?.value ?: false)
+                                    Dest.SEARCH -> SearchScreen(acq) { items -> service?.playQueue(items, 0) }
+                                    Dest.DOWNLOADS -> DownloadsScreen(acq, service?.advanced?.collectAsState()?.value ?: false) { items -> service?.playQueue(items, 0) }
                                 }
                             }
                             acq.message?.let { Banner(it) }

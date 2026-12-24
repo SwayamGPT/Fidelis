@@ -65,6 +65,21 @@ fun DownloadSettingsUi(app: DesktopApp) {
             Choice(s.uploadLimitKBps, listOf(0, 256, 512, 1024, 4096), { if (it == 0) "Unlimited" else "${it} KB/s" }) { v -> set { it.copy(uploadLimitKBps = v) } }
         }
     }
+    StreamCacheSettings(app)
+}
+
+/** Settings → Downloads → stream cache (spec §8): size and Clear. Streams never enter the library unless saved. */
+@Composable
+fun StreamCacheSettings(app: DesktopApp) {
+    val gb = 1L shl 30
+    var quota by remember { mutableStateOf(app.acquire.streamQuota()) }
+    var used by remember { mutableStateOf(app.acquire.streaming.usedBytes()) }
+    SettingRow("Stream cache", "Songs you play without downloading. ${"%.1f".format(java.util.Locale.ROOT, used / gb.toDouble())} GB used. A new size applies after Clear or a restart.") {
+        Choice(quota, listOf(1 * gb, 2 * gb, 5 * gb, 10 * gb, 20 * gb), { "${it / gb} GB" }) { v -> quota = v; app.acquire.setStreamQuota(v) }
+    }
+    SettingRow("Clear the stream cache", "Songs being played are kept.") {
+        androidx.compose.material3.TextButton(onClick = { app.acquire.streaming.clearCache(); used = app.acquire.streaming.usedBytes() }) { Text("Clear") }
+    }
 }
 
 /** Settings → BitTorrent (experimental): off by default; a one-time notice before it is turned on. */

@@ -227,12 +227,45 @@ private fun PlayerDetails(svc: PlayerService, ui: PlayerUiState, title: String, 
         if (ui.sleepAtTrackEnd) Text("Pauses at the end of this track", style = MaterialTheme.typography.labelSmall, color = accent, modifier = Modifier.align(Alignment.CenterHorizontally))
         if (queueOpen) QueueSheet(svc, ui) { queueOpen = false }
         Spacer(Modifier.height(20.dp))
+        StreamStrip(ui, svc)
+        Spacer(Modifier.height(8.dp))
         HiFiReadout(ui) { details = !details }
         if (details) OutputDetails(ui, svc)
         Spacer(Modifier.height(12.dp))
         LyricsCard(lyricsUi.holder, lyricsUi.pos, lyricsUi.online, lyricsUi.onEnableOnline, lyricsUi.onOpen)
         ui.error?.let { Text(it, color = Fx.c.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp)) }
         Spacer(Modifier.height(24.dp))
+    }
+}
+
+/**
+ * A streamed track (spec §8): where it comes from, its state and integrity label, how much is buffered,
+ * Retry when the source is stuck or gone, and Save to library.
+ */
+@Composable
+fun StreamStrip(ui: PlayerUiState, service: com.fidelis.player.service.PlayerService?) {
+    val hub = com.fidelis.player.acquire.StreamingController.hub ?: return
+    val item = ui.queue.getOrNull(ui.index) ?: return
+    val label = hub.label(item, ui.state) ?: return
+    val accent = MaterialTheme.colorScheme.primary
+    Column(Modifier.fillMaxWidth().fxCard(Fx.shape(16)).padding(16.dp, 12.dp)) {
+        Text("STREAM", style = MaterialTheme.typography.labelSmall, color = Fx.c.textTertiary)
+        Text(label, style = MaterialTheme.typography.bodyMedium, color = when (ui.state) {
+            com.fidelis.playback.PlayState.SOURCE_UNAVAILABLE -> Fx.c.error
+            com.fidelis.playback.PlayState.RETRY_REQUIRED, com.fidelis.playback.PlayState.BUFFERING -> Fx.c.warning
+            else -> Fx.c.onSurface })
+        hub.bufferedSeconds(item)?.let { secs ->
+            Text("%.0f s buffered ahead".format(java.util.Locale.ROOT, secs), style = MaterialTheme.typography.bodySmall, color = Fx.c.textTertiary)
+        }
+        hub.status(item)?.note?.takeIf { it != label && !label.contains(it) }?.let {
+            Text(it, style = MaterialTheme.typography.bodySmall, color = Fx.c.textTertiary)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
+            if (ui.state == com.fidelis.playback.PlayState.RETRY_REQUIRED || ui.state == com.fidelis.playback.PlayState.SOURCE_UNAVAILABLE)
+                androidx.compose.material3.TextButton(onClick = { service?.retryStream() }) { Text("Retry", color = accent) }
+            if (hub.soulseekSource(item) != null)
+                androidx.compose.material3.TextButton(onClick = { com.fidelis.player.acquire.AcquireController.saveStreamed(item) }) { Text("Save to library", color = accent) }
+        }
     }
 }
 

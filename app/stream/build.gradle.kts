@@ -30,4 +30,7 @@ tasks.test {
     maxHeapSize = "1g"
     // Stress and crash suites scale with this (CI default; the gate report runs larger).
     systemProperty("fidelis.stress.iterations", System.getProperty("fidelis.stress.iterations") ?: "300")
+    systemProperty("fidelis.soak.minutes", System.getProperty("fidelis.soak.minutes") ?: "0.25")
+    // A long soak must not be cut short by Gradle's own timeouts.
+    if (System.getProperty("fidelis.soak.minutes") != null) maxHeapSize = "2g"
 }

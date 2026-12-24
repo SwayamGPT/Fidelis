@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.LinearProgressIndicator
@@ -83,6 +85,24 @@ fun DownloadPreferences() {
         Row2("Upload slots", null) { Pick(s.uploadSlots, listOf(1, 2, 3, 4), { "$it" }) { v -> set { it.copy(uploadSlots = v) } } }
         Row2("Upload speed limit", null) { Pick(s.uploadLimitKBps, listOf(0, 256, 512, 1024), { if (it == 0) "Unlimited" else "$it KB/s" }) { v -> set { it.copy(uploadLimitKBps = v) } } }
     }
+    StreamCachePreferences()
+}
+
+/**
+ * Settings → Downloads → stream cache (spec §8): its size and Clear. Streams play from this cache and
+ * never enter the library unless saved; a new size applies after Clear or a restart.
+ */
+@Composable
+fun StreamCachePreferences() {
+    var quota by remember { mutableStateOf(com.fidelis.player.acquire.StreamingController.quota()) }
+    var used by remember { mutableStateOf(com.fidelis.player.acquire.StreamingController.hub?.usedBytes() ?: 0L) }
+    val gb = 1L shl 30
+    Row2("Stream cache", "Songs you play without downloading. ${"%.1f".format(java.util.Locale.ROOT, used / gb.toDouble())} GB used.") {
+        Pick(quota, listOf(1 * gb, 2 * gb, 5 * gb, 10 * gb, 20 * gb), { "${it / gb} GB" }) { v -> quota = v; com.fidelis.player.acquire.StreamingController.setQuota(v) }
+    }
+    Row2("Clear the stream cache", "Songs being played are kept.") {
+        androidx.compose.material3.TextButton(onClick = { com.fidelis.player.acquire.StreamingController.clearCache(); used = com.fidelis.player.acquire.StreamingController.hub?.usedBytes() ?: 0L }) { Text("Clear") }
+    }
 }
 
 /** Settings → BitTorrent (experimental). */
@@ -133,7 +153,7 @@ fun TorrentPreferences() {
 
 /** Downloads → BitTorrent: input, search, the Add sheet, torrents and their seeding. */
 @Composable
-fun TorrentSection() {
+fun TorrentSection(play: (List<com.fidelis.playback.QueueItem>) -> Unit = {}) {
     val t by TorrentController.ui.collectAsState()
     if (!t.available || !t.settings.enabled) return
     val ctx = LocalContext.current
@@ -168,6 +188,7 @@ fun TorrentSection() {
                     Text(r.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(listOfNotNull(r.indexer, r.licence, r.size?.let(::size), r.seeders?.let { "$it seeders" }).joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = Fx.c.textSecondary)
                 }
+                if (r.result.provenance.source == "Internet Archive") TextButton(onClick = { TorrentController.playArchive(r, play) }) { Text("Play") }
                 TextButton(onClick = { TorrentController.addResult(r) }) { Text("Files") }
             }
         }
@@ -183,6 +204,13 @@ fun TorrentSection() {
                     Checkbox(f.index in picked, { on -> picked = if (on) picked + f.index else picked - f.index }, enabled = audio)
                     Text(f.path.substringAfterLast('/'), modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (audio) Fx.c.onSurface else Fx.c.textTertiary)
                     Text(size(f.length), style = MaterialTheme.typography.bodySmall, color = Fx.c.textSecondary)
+                    // Streaming (spec §8): play this file now from the torrent, without adding it to the library.
+                    if (audio) IconButton(onClick = {
+                        val info = TorrentController.service?.streamInfo(sheet.groupId)
+                        val hub = com.fidelis.player.acquire.StreamingController.hub
+                        if (info != null && hub != null) play(listOf(hub.torrent(info.first, f.index, f.length,
+                            f.path.substringAfterLast('/').substringBeforeLast('.'), torrent = info.second, magnet = info.third, album = sheet.title ?: "")))
+                    }) { Icon(FIcons.Play, "Play now (stream)", tint = MaterialTheme.colorScheme.primary) }
                 }
             }
             Row2("Seed this torrent", null) { Switch(seed, { seed = it }) }

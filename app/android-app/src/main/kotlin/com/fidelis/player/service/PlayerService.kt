@@ -315,6 +315,8 @@ class PlayerService : Service() {
 
     fun handleSpotifyRedirect(uri: android.net.Uri) = spotify.completeLogin(uri)
     fun pause() { pausedByFocus = false; engine.pause() }
+    /** Retry the current stream (RETRY_REQUIRED or SOURCE_UNAVAILABLE). */
+    fun retryStream() = engine.retry()
     fun next() = engine.next()
     fun jumpTo(index: Int) = engine.jumpTo(index)
     fun previous() = engine.previous()
@@ -813,7 +815,12 @@ class PlayerService : Service() {
             .apply { NowPlayingArt.bitmap?.let { putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, it); putBitmap(MediaMetadata.METADATA_KEY_ART, it) } }
             .build())
         PlayerWidget.push(this, PlayerWidget.State(item?.title ?: "Fidelis", item?.artist ?: "Tap to open", s.state == PlayState.PLAYING, NowPlayingArt.bitmap))
-        val st = when (s.state) { PlayState.PLAYING -> PlaybackState.STATE_PLAYING; PlayState.PAUSED -> PlaybackState.STATE_PAUSED; PlayState.ERROR -> PlaybackState.STATE_ERROR; else -> PlaybackState.STATE_STOPPED }
+        val st = when (s.state) {
+            PlayState.PLAYING -> PlaybackState.STATE_PLAYING; PlayState.PAUSED -> PlaybackState.STATE_PAUSED
+            PlayState.BUFFERING, PlayState.RETRY_REQUIRED -> PlaybackState.STATE_BUFFERING
+            PlayState.ERROR, PlayState.SOURCE_UNAVAILABLE -> PlaybackState.STATE_ERROR
+            else -> PlaybackState.STATE_STOPPED
+        }
         session.setPlaybackState(PlaybackState.Builder()
             .setActions(PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or
                 PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS or PlaybackState.ACTION_SEEK_TO or PlaybackState.ACTION_STOP)

@@ -239,6 +239,30 @@ fun PageTitle(title: String, subtitle: String? = null, inset: Boolean = true, tr
 
 // ---- Now Playing ---------------------------------------------------------------------------------
 
+/** A streamed track (spec §8): source, state and integrity label, buffered seconds, Retry and Save to library. */
+@Composable
+private fun StreamStrip(app: DesktopApp, ui: PlayerUi) {
+    val item = ui.queue.getOrNull(ui.index)?.streamed ?: return
+    val hub = app.acquire.streaming
+    val label = hub.label(item, ui.state) ?: return
+    val accent = MaterialTheme.colorScheme.primary
+    Column(Modifier.fillMaxWidth().fxCard(Fx.shape(16)).padding(16.dp, 12.dp)) {
+        Text("STREAM", style = MaterialTheme.typography.labelSmall, color = Fx.c.textTertiary)
+        Text(label, color = when (ui.state) {
+            PlayState.SOURCE_UNAVAILABLE -> Fx.c.error
+            PlayState.RETRY_REQUIRED, PlayState.BUFFERING -> Fx.c.warning
+            else -> Fx.c.onSurface })
+        hub.bufferedSeconds(item)?.let { Text("%.0f s buffered ahead".format(java.util.Locale.ROOT, it), style = MaterialTheme.typography.bodySmall, color = Fx.c.textTertiary) }
+        hub.status(item)?.note?.takeIf { !label.contains(it) }?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Fx.c.textTertiary) }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (ui.state == PlayState.RETRY_REQUIRED || ui.state == PlayState.SOURCE_UNAVAILABLE)
+                TextButton(onClick = { app.player?.retryStream() }) { Text("Retry", color = accent) }
+            if (hub.soulseekSource(item) != null) TextButton(onClick = { app.acquire.saveStreamed(item) }) { Text("Save to library", color = accent) }
+        }
+    }
+    Spacer(Modifier.height(12.dp))
+}
+
 @Composable
 private fun NowPlayingPage(app: DesktopApp, ui: PlayerUi, cover: Cover?, onBrowse: () -> Unit) {
     val t = ui.current
@@ -305,6 +329,7 @@ private fun NowPlayingPage(app: DesktopApp, ui: PlayerUi, cover: Cover?, onBrows
                     app.player?.let { QueueAndTimer(it, ui) }
                 }
                 Spacer(Modifier.height(20.dp))
+                StreamStrip(app, ui)
                 HiFiReadout(ui)
                 Spacer(Modifier.height(16.dp))
                 LyricsCard(lyrics, lyricPos, lyricsOnline, onEnableOnline = { app.player?.lyricsOnline = true; lyricsOnline = true; lyrics.generation++ }, onOpen = { lyricsOpen = true })

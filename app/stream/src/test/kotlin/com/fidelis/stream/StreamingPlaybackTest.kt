@@ -73,7 +73,7 @@ class StreamingPlaybackTest {
         @Volatile var state = PlayState.IDLE
         override fun onState(state: PlayState) { states += state; this.state = state }
         override fun onTrackChanged(index: Int, item: QueueItem, plan: OutputPlan) { changes += index }
-        override fun onError(index: Int, item: QueueItem?, error: Throwable) { errors += index; messages += error.toString() }
+        override fun onError(index: Int, item: QueueItem?, error: Throwable) { errors += index; messages += if (error is RuntimeException && error !is StreamUnavailableException) error.stackTraceToString().take(1500) else error.toString() }
     }
 
     private val exact = OutputNegotiator { src -> OutputPlan(OutputMode.BIT_PERFECT, src, src, MixerSelection.None("test"), "test") }

@@ -120,6 +120,9 @@ class Acquirer(
 ) : Closeable {
     private val coversDir = File(workDir, "covers").apply { mkdirs() }
     val network = NativeNetwork(client, File(workDir, "downloads").apply { mkdirs() })
+
+    /** Save to library from a stream: stage the cached bytes so the download resumes after them (spec §3). */
+    fun preseedFromStream(user: String, path: String, prefix: com.fidelis.codec.flac.ByteSource, length: Long) = network.preseed(user, path, prefix, length)
     val engine = AcquisitionEngine(library, network, identity, cfg, sink, coverArt = coverArt, extraProviders = extraProviders)
     private val bg = Executors.newCachedThreadPool { Thread(it, "acquirer").apply { isDaemon = true } }
     private val listeners = CopyOnWriteArrayList<(DownloadDto) -> Unit>()

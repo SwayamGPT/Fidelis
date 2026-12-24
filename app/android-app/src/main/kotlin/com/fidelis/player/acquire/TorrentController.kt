@@ -126,6 +126,25 @@ object TorrentController {
         require(bytes.size <= 2 * 1024 * 1024) { "a .torrent file larger than 2 MB is refused" }
         val s = t.addTorrentFile(bytes, name); _ui.update { it.copy(sheet = s) }
     }
+    /**
+     * Play an Internet Archive result now (spec §8): its original lossless files are streamed over HTTP Range,
+     * in track order, without the torrent and without adding them to the library.
+     */
+    fun playArchive(r: TorrentResultUi, play: (List<com.fidelis.playback.QueueItem>) -> Unit) = scope.launch {
+        val src = synchronized(sources) { sources[r.indexer] } as? com.fidelis.torrent.discovery.ArchiveSource ?: return@launch
+        val id = r.result.provenance.resultId ?: return@launch
+        val hub = StreamingController.hub ?: return@launch
+        _ui.update { it.copy(busy = "Getting ${r.title}", error = null) }
+        runCatching {
+            val files = src.files(id)
+            require(files.isNotEmpty()) { "this item has no lossless files to stream" }
+            files.map { f -> hub.archive(id, f.name, f.size, f.md5, f.title ?: f.name.substringAfterLast('/').substringBeforeLast('.'), album = r.title,
+                bitrateBps = f.lengthSec?.let { (f.size * 8 / it).toLong() }) }
+        }.onSuccess { items -> launch(kotlinx.coroutines.Dispatchers.Main) { play(items) } }
+            .onFailure { e -> _ui.update { it.copy(error = com.fidelis.torrent.discovery.SafeHttp.redact(e.message ?: e.javaClass.simpleName)) } }
+        _ui.update { it.copy(busy = null) }
+    }
+
     fun addResult(r: TorrentResultUi) = work("Getting ${r.title}") { t -> val s = t.addResult(r.result, sources[r.indexer]); _ui.update { it.copy(sheet = s) } }
     fun cancelSheet() = work("Cancelling") { t -> _ui.value.sheet?.let { runCatching { t.provider.removeGroupNow(it.groupId) } }; _ui.update { it.copy(sheet = null) } }
 

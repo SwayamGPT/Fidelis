@@ -16,23 +16,33 @@ private typealias Get = (Long, Int) -> ByteArray?
 object HeaderProbe {
     const val FRAME_MARGIN = 64L
 
+    /**
+     * The bytes needed before decoding can start, or null while more must arrive. Hostile structure
+     * (a chunk or block that points before the start or past the end of the file) never waits for bytes
+     * that cannot exist: it needs the whole file, and the decoder then reports the damage.
+     */
     fun needed(available: Long, size: Long, fallback: Long, read: (offset: Long, len: Int) -> ByteArray): Long? {
-        fun get(off: Long, len: Int): ByteArray? = if (off + len <= available) read(off, len) else null
-        val magic = get(0, 4) ?: return null
+        fun get(off: Long, len: Int): ByteArray? {
+            if (off < 0 || off > size - len) throw Beyond
+            return if (off + len <= available) read(off, len) else null
+        }
+        val magic = try { get(0, 4) } catch (_: Beyond) { return size.coerceAtLeast(0) } ?: return null
         val tag = String(magic, Charsets.ISO_8859_1)
-        val result = when (tag) {
+        val result = try { when (tag) {
             "fLaC" -> flac(::get)
             "RIFF", "RF64", "BW64" -> riff(::get)
             "FORM" -> aiff(::get)
             "DSD " -> dsf(::get)
             "FRM8" -> dff(::get)
             else -> Need.Bytes(fallback)
-        }
+        } } catch (_: Beyond) { Need.Bytes(size) }
         return when (result) {
             is Need.More -> null
             is Need.Bytes -> minOf(result.n, size)
         }
     }
+
+    private object Beyond : RuntimeException() { private fun readResolve(): Any = Beyond; override fun fillInStackTrace() = this }
 
     private sealed interface Need { data object More : Need; data class Bytes(val n: Long) : Need }
 

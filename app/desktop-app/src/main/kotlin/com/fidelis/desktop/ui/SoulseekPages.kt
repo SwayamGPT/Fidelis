@@ -147,6 +147,11 @@ private fun HitDetail(app: DesktopApp, hit: AlbumHit, modifier: Modifier) {
                 Icon(FIcons.Download, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp))
                 Text(if (hit.lossless) "Download album · ${mb(hit.totalSize)}" else "Not lossless: Fidelis only imports FLAC")
             }
+            val streamable = hit.tracks.filter { it.extension in setOf("flac", "wav", "aiff", "aif") }
+            if (streamable.isNotEmpty()) androidx.compose.material3.OutlinedButton(onClick = { app.player?.playStreams(streamable.map { app.acquire.streamSoulseek(hit, it) }) },
+                shape = Fx.pill, modifier = Modifier.padding(top = 8.dp)) {
+                Icon(FIcons.Play, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Play album (stream, not saved)")
+            }
             Spacer(Modifier.height(12.dp))
             Text("TRACKS", style = MaterialTheme.typography.labelSmall, color = Fx.c.textTertiary)
         }
@@ -157,6 +162,7 @@ private fun HitDetail(app: DesktopApp, hit: AlbumHit, modifier: Modifier) {
                     Text(listOfNotNull(f.extension.uppercase(), f.bitDepth?.let { b -> f.sampleRate?.let { "$b/${khz(it)}" } }, f.durationSec?.let { formatMs(it * 1000L) }, mb(f.size)).joinToString(" · "),
                         style = MaterialTheme.typography.bodySmall, color = Fx.c.textTertiary)
                 }
+                if (f.extension in setOf("flac", "wav", "aiff", "aif")) IconButton(onClick = { app.player?.playStreams(listOf(app.acquire.streamSoulseek(hit, f))) }) { Icon(FIcons.Play, "Play now (stream)", tint = accent) }
                 if (f.extension == "flac") IconButton(onClick = { app.acquire.download(hit, listOf(f)) }) { Icon(FIcons.Download, "Download track", tint = accent) }
             }
         }

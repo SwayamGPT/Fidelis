@@ -80,6 +80,22 @@ class ArchiveSource(
         return r.body
     }
 
+    /**
+     * The original lossless audio files of an item, for streaming (`/metadata/<id>`): name, size, MD5 and
+     * length. Derived copies (the Archive's own MP3/OGG transcodes) are left out.
+     */
+    fun files(identifier: String): List<ItemFile> {
+        require(ID.matches(identifier)) { "not an Internet Archive identifier" }
+        val u = base.newBuilder().addPathSegment("metadata").addPathSegment(identifier).build()
+        val r = try { http.get(u, PAGE_LIMIT) } catch (e: java.io.IOException) {
+            throw TorznabException(e.message ?: "network error", TorznabException.Kind.NETWORK)
+        }
+        if (r.code !in 200..299) throw TorznabException("the Internet Archive answered HTTP ${r.code}", TorznabException.Kind.NETWORK)
+        return parseFiles(r.body.toString(Charsets.UTF_8))
+    }
+
+    data class ItemFile(val name: String, val size: Long, val md5: String?, val lengthSec: Double?, val title: String?, val track: Int?)
+
     data class Item(val identifier: String, val title: String?, val creator: String?, val date: String?, val size: Long?,
                     val collections: List<String>, val licence: String?, val lossless: Boolean, val lossy: Boolean)
 
@@ -116,6 +132,27 @@ class ArchiveSource(
                     (o["item_size"] as? JsonPrimitive)?.longOrNull, collections, licence(licenceUrl, collections),
                     formats.any { it in LOSSLESS }, formats.any { it in LOSSY })
             }
+        }
+
+        private val STREAMABLE = setOf("flac", "wav", "aif", "aiff")
+
+        /** Parses `/metadata/<id>`: original lossless audio files only, in track order (bounded). */
+        fun parseFiles(body: String): List<ItemFile> {
+            val root = try { json.parseToJsonElement(body).jsonObject } catch (e: Exception) {
+                throw TorznabException("unacceptable response from the Internet Archive", TorznabException.Kind.BAD_RESPONSE)
+            }
+            val files = root["files"] as? JsonArray ?: return emptyList()
+            return files.take(2000).mapNotNull { f ->
+                val o = f as? JsonObject ?: return@mapNotNull null
+                val name = strings(o["name"]).firstOrNull()?.takeIf { it.length <= 500 && !it.contains("..") && !it.startsWith("/") } ?: return@mapNotNull null
+                if (strings(o["source"]).firstOrNull() != "original") return@mapNotNull null
+                if (name.substringAfterLast('.', "").lowercase() !in STREAMABLE) return@mapNotNull null
+                val size = strings(o["size"]).firstOrNull()?.toLongOrNull()?.takeIf { it > 0 } ?: return@mapNotNull null
+                val md5 = strings(o["md5"]).firstOrNull()?.lowercase()?.takeIf { it.matches(Regex("[0-9a-f]{32}")) }
+                val length = strings(o["length"]).firstOrNull()?.let { l -> l.toDoubleOrNull() ?: l.split(':').takeIf { it.size in 2..3 }?.mapNotNull { it.toDoubleOrNull() }?.fold(0.0) { a, x -> a * 60 + x } }
+                val track = strings(o["track"]).firstOrNull()?.substringBefore('/')?.trim()?.toIntOrNull()
+                ItemFile(name, size, md5, length?.takeIf { it > 0 }, strings(o["title"]).firstOrNull()?.take(300), track)
+            }.sortedWith(compareBy({ it.track ?: Int.MAX_VALUE }, { it.name }))
         }
 
         /** What the user is told about an item's licence. */

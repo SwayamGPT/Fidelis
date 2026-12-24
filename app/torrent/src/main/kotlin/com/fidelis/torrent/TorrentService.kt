@@ -94,6 +94,9 @@ class TorrentService(
 ) : Closeable {
     @Volatile var settings: TorrentSettings = settings; private set
     private val engine: TorrentEngine = openEngine(settings)
+
+    /** The engine, for streaming (stream groups live in the same session as `s-` groups, C8). */
+    fun streamEngine(): TorrentEngine = engine
     val provider = TorrentProvider(db, engine, payloadRoot)
     private val poller: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor { Thread(it, "fidelis-torrent-poll").apply { isDaemon = true } }
     @Volatile var lastReconcile: TorrentProvider.ReconcileReport? = null; private set
@@ -112,6 +115,13 @@ class TorrentService(
     }
 
     private fun applyLimits() = runCatching { engine.setLimits(settings.downloadLimitKBps * 1024, settings.uploadLimitKBps * 1024) }
+
+    /** What streaming needs for a group in the Add sheet: (info hash, .torrent bytes or null, magnet or null). */
+    fun streamInfo(groupId: String): Triple<String, ByteArray?, String?>? {
+        val g = provider.group(groupId) ?: return null
+        val hash = g.info_hash ?: return null
+        return Triple(hash, g.torrent, g.magnet)
+    }
 
     /** A `.torrent` file opened by the user (refused unless it holds audio). */
     fun addTorrentFile(bytes: ByteArray, title: String? = null): AddSheet {

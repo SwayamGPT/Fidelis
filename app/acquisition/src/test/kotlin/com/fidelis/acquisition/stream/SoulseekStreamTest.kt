@@ -97,6 +97,36 @@ class SoulseekStreamTest {
         return b
     }
 
+    @Test fun save_to_library_after_a_partial_stream_resumes_after_the_cached_bytes_and_fetches_nothing_twice() {
+        val srv = server(); val s = sharer(srv, limitBps = 1_000_000); until(what = "sharer") { s.isLoggedIn }
+        val r = rig(srv)
+        val h = r.controller.open("soulseek", ref)
+        readAt(h, 0, 1_200_000)
+        val st = h.status()
+        val prefix = st.bufferedRanges.first().let { assertEquals(0L, it.first); it.last + 1 }
+        assertTrue(prefix in 1_200_000 until wav.size.toLong(), "a partial stream: $prefix")
+        val e = r.controller.entry(st.key)!!
+        // Save to library (spec §3): the cached bytes become the download's .part; the download resumes after them.
+        val net = com.fidelis.acquisition.NativeNetwork(r.me, File(dir, "downloads").apply { mkdirs() })
+        net.preseed("sharer", remote, com.fidelis.stream.EntrySource(e), prefix)
+        h.close(CloseMode.CANCEL_TRANSFER)
+        val dest = net.localFile("sharer", remote)
+        assertEquals(prefix, File(dest.path + ".part").length())
+        // The resume offset: the download's byte count when its transfer starts (C3: nothing fetched twice).
+        val resumedAt = java.util.concurrent.atomic.AtomicLong(-1)
+        val poll = Thread {
+            while (!Thread.currentThread().isInterrupted) {
+                r.me.lastDownload("sharer", remote)?.takeIf { !it.streaming && it.state == com.fidelis.soulseek.TransferState.TRANSFERRING }?.let { resumedAt.compareAndSet(-1, it.bytes) }
+                try { Thread.sleep(1) } catch (_: InterruptedException) { return@Thread }
+            }
+        }.apply { start() }
+        net.enqueue("sharer", remote, wav.size.toLong())
+        until(60_000, "the download: ${r.me.lastDownload("sharer", remote)}") { dest.isFile }
+        poll.interrupt(); poll.join()
+        assertContentEquals(wav, dest.readBytes())
+        assertTrue(resumedAt.get() >= prefix, "the download resumed at ${resumedAt.get()}, after the $prefix cached bytes")
+    }
+
     @Test fun streams_every_byte_from_a_throttled_peer_and_completes_decode_checked() {
         val srv = server(); val s = sharer(srv, limitBps = 1_500_000); until(what = "sharer") { s.isLoggedIn }
         val r = rig(srv)

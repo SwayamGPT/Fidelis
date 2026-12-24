@@ -77,6 +77,26 @@ class NativeNetwork(val client: SoulseekClient, private val downloadDir: File) :
         if (remove) { localFile(user, filename).delete(); File(localFile(user, filename).path + ".part").delete() }
     }
 
+    /**
+     * Save to library from a stream (spec §3): writes the stream cache's original bytes (a prefix, or
+     * the whole file) as this file's `.part`, so the normal download resumes after them, fetching nothing
+     * twice, and the normal import (verify → tag → promote) runs on it. Written to a temp file, then renamed.
+     */
+    fun preseed(user: String, filename: String, prefix: com.fidelis.codec.flac.ByteSource, length: Long) {
+        val part = File(localFile(user, filename).path + ".part")
+        val tmp = File(part.path + ".tmp")
+        tmp.outputStream().use { out ->
+            val buf = ByteArray(256 * 1024); var pos = 0L
+            while (pos < length) {
+                val n = prefix.read(pos, buf, 0, minOf(buf.size.toLong(), length - pos).toInt())
+                if (n <= 0) break
+                out.write(buf, 0, n); pos += n
+            }
+            out.fd.sync()
+        }
+        if (!tmp.renameTo(part)) { tmp.delete(); throw java.io.IOException("could not stage $filename") }
+    }
+
     fun localFile(user: String, filename: String): File {
         val h = MessageDigest.getInstance("SHA-1").digest("$user|$filename".toByteArray()).joinToString("") { "%02x".format(it) }.take(20)
         val ext = filename.substringAfterLast('.', "flac").lowercase().takeIf { it.length <= 5 } ?: "bin"

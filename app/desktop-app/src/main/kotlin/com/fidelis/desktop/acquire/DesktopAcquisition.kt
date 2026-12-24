@@ -81,6 +81,50 @@ class DesktopAcquisition(private val configDir: File, private val musicDir: () -
     @Volatile private var torrent: com.fidelis.torrent.TorrentService? = null
     private val torrentSources = java.util.concurrent.ConcurrentHashMap<String, com.fidelis.torrent.discovery.DiscoverySource>()
     private val space = com.fidelis.acquisition.SpaceLedger(reserveOf = { _state.value.torrent.settings.reserveGb * 1024L * 1024 * 1024 })
+    private val streamPrefs = java.util.prefs.Preferences.userRoot().node("fidelis/streaming")
+
+    /** Streaming (spec §8): one stream cache for the app, fed by the Soulseek client and the BitTorrent engine. */
+    val streaming = com.fidelis.torrent.stream.StreamingHub(
+        File(System.getenv("LOCALAPPDATA")?.let { File(it, "Fidelis") } ?: configDir, "stream-cache"),
+        { acquirer?.client }, { torrent?.streamEngine() }, streamPrefs.getLong("quota", com.fidelis.torrent.stream.StreamingHub.DEFAULT_QUOTA))
+
+    fun streamQuota(): Long = streamPrefs.getLong("quota", com.fidelis.torrent.stream.StreamingHub.DEFAULT_QUOTA)
+    fun setStreamQuota(bytes: Long) { streamPrefs.putLong("quota", bytes); streaming.setQuota(bytes) }
+
+    /** A Soulseek file as a queue item to play now. */
+    fun streamSoulseek(hit: AlbumHit, f: FileInfo): com.fidelis.playback.QueueItem =
+        streaming.soulseek(hit.user, f.path, f.size, f.bitRate, f.durationSec, f.basename.substringBeforeLast('.'), hit.artist, hit.album)
+
+    /** A file of the torrent in the Add sheet, to play now. */
+    fun streamTorrentFile(sheet: com.fidelis.torrent.AddSheet, f: com.fidelis.torrent.TorrentFile): com.fidelis.playback.QueueItem? {
+        val (hash, bytes, magnet) = torrent?.streamInfo(sheet.groupId) ?: return null
+        return streaming.torrent(hash, f.index, f.length, f.path.substringAfterLast('/').substringBeforeLast('.'), torrent = bytes, magnet = magnet, album = sheet.title ?: "")
+    }
+
+    /** An Internet Archive result's original lossless files, streamed in track order ([play] runs on the worker). */
+    fun playArchive(r: TorrentResult, play: (List<com.fidelis.playback.QueueItem>) -> Unit) = bg.execute {
+        val src = torrentSources[r.indexer] as? com.fidelis.torrent.discovery.ArchiveSource ?: return@execute
+        val id = r.result.provenance.resultId ?: return@execute
+        update { it.copy(torrent = it.torrent.copy(busy = "Getting ${r.title}", error = null)) }
+        runCatching {
+            val files = src.files(id)
+            require(files.isNotEmpty()) { "this item has no lossless files to stream" }
+            files.map { f -> streaming.archive(id, f.name, f.size, f.md5, f.title ?: f.name.substringAfterLast('/').substringBeforeLast('.'), album = r.title,
+                bitrateBps = f.lengthSec?.let { (f.size * 8 / it).toLong() }) }
+        }.onSuccess(play).onFailure { e -> update { it.copy(torrent = it.torrent.copy(error = com.fidelis.torrent.discovery.SafeHttp.redact(e.message ?: e.javaClass.simpleName))) } }
+        update { it.copy(torrent = it.torrent.copy(busy = null)) }
+    }
+
+    /** Save to library for a streamed Soulseek track: its cached bytes become the download's start (spec §3). */
+    fun saveStreamed(item: com.fidelis.playback.QueueItem) = bg.execute {
+        val (user, path, size) = streaming.soulseekSource(item) ?: return@execute
+        val a = acquirer ?: run { update { it.copy(message = "Sign in to Soulseek to save it") }; return@execute }
+        streaming.cachedPrefix(item)?.let { (src, len) -> runCatching { a.preseedFromStream(user, path, src, len) } }
+        val f = FileInfo(path, size)
+        val folder = path.substringBeforeLast('\\', path.substringBeforeLast('/'))
+        download(AlbumHit(user, folder, item.artist, item.album, null, listOf(f), null, true, 0, 0, f.extension == "flac", 100), listOf(f))
+    }
+
     private val payloadRoot get() = File(System.getenv("LOCALAPPDATA")?.let { File(it, "Fidelis") } ?: configDir, "torrents")
     @Volatile private var search: LiveSearch? = null
 
@@ -328,7 +372,7 @@ class DesktopAcquisition(private val configDir: File, private val musicDir: () -
     fun dismissMessage() = update { it.copy(message = null) }
     fun connectionLog(): String = acquirer?.client?.let { "Fidelis Soulseek log · ${it.stats}\n" + it.logText() } ?: "Not signed in."
 
-    override fun close() { search?.close(); acquirer?.close(); torrent?.close(); bg.shutdownNow() }
+    override fun close() { search?.close(); runCatching { streaming.close() }; acquirer?.close(); torrent?.close(); bg.shutdownNow() }
 
     companion object {
         fun openDb(file: File): app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver {

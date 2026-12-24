@@ -87,6 +87,7 @@ object AcquireController {
         scope.launch { rules.state.collect { c -> _ui.update { it.copy(conditions = c, mobileDataAllowed = mobileAlways() || (it.mobileDataAllowed && c.metered)) }; applyRules() } }
         _ui.update { it.copy(settings = com.fidelis.acquisition.DownloadSettings.decode(app.getSharedPreferences("downloads", Context.MODE_PRIVATE).getString("settings", null))) }
         TorrentController.init(app)
+        StreamingController.init(app)
         val user = secrets.get("slsk.user"); val pass = secrets.get("slsk.pass")
         if (user != null && pass != null) scope.launch { connect(user, pass) }
         else if (TorrentController.service != null) scope.launch { ensureEngine() }
@@ -154,6 +155,9 @@ object AcquireController {
     }
 
     internal fun setCover(ids: List<String>, f: File?) { acquirer?.let { a -> ids.forEach { a.engine.setCover(it, f) } } }
+
+    /** The signed-in Soulseek client, for streaming (null when signed out). */
+    fun soulseekClient(): SoulseekClient? = acquirer?.client
 
     internal fun hasActive(provider: String): Boolean = _ui.value.downloads.any { it.state !in States.TERMINAL && it.provider == provider }
 
@@ -278,6 +282,21 @@ object AcquireController {
             refreshDownloads()
         }
         AcquisitionService.ensureRunning(app)
+    }
+
+    /**
+     * Save to library for a streamed Soulseek track: the cached bytes become the download's `.part` (no byte
+     * fetched twice), then the normal download and import run.
+     */
+    fun saveStreamed(item: com.fidelis.playback.QueueItem) = scope.launch {
+        val hub = StreamingController.hub ?: return@launch
+        val (user, path, size) = hub.soulseekSource(item) ?: run { showMessage("Save this one from its download page"); return@launch }
+        val a = acquirer ?: run { showMessage("Sign in to Soulseek to save it"); return@launch }
+        hub.cachedPrefix(item)?.let { (src, len) -> runCatching { a.preseedFromStream(user, path, src, len) } }
+        val f = com.fidelis.soulseek.FileInfo(path, size)
+        val folder = path.substringBeforeLast('\\', path.substringBeforeLast('/'))
+        val hit = AlbumHit(user, folder, item.artist, item.album, null, listOf(f), null, true, 0, 0, f.extension == "flac", 100)
+        start(hit, listOf(f))
     }
 
     fun cancel(id: String) = scope.launch { acquirer?.cancel(id); refreshDownloads() }

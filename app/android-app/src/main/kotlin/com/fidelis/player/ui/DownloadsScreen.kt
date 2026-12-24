@@ -35,12 +35,12 @@ import com.fidelis.player.ui.theme.Fx
 import com.fidelis.player.ui.theme.fxCard
 
 @Composable
-fun DownloadsScreen(acq: AcquireUi, advanced: Boolean = false) {
+fun DownloadsScreen(acq: AcquireUi, advanced: Boolean = false, play: (List<com.fidelis.playback.QueueItem>) -> Unit = {}) {
     val list = acq.downloads.sortedWith(compareBy<DownloadDto> { it.state in States.TERMINAL }.thenByDescending { it.updatedAt })
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
         item { ScreenTitle("Downloads", if (acq.activeDownloads > 0) "${acq.activeDownloads} in progress" else null) }
         item { AccountCard(acq, advanced) }
-        item { TorrentSection() }
+        item { TorrentSection(play) }
         if (list.isEmpty()) item {
             Text("Nothing downloaded yet. Find an album in Search; it lands in Music/Fidelis after a full decode and MD5 check.",
                 style = MaterialTheme.typography.bodyMedium, color = Fx.c.textSecondary, modifier = Modifier.padding(24.dp))

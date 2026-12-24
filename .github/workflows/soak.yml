@@ -1,0 +1,44 @@
+name: Streaming soak
+
+# The release soak (docs/evidence/streaming-dj/specification.md, "Verification"): mixed streamed and
+# local playback with seeks, track changes, evictions and two streams, for hours, on Linux and Windows.
+# Run it by hand before each release (Actions → Streaming soak → Run workflow).
+on:
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: "Soak length in minutes (the release needs 120 to 240)"
+        default: "120"
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  soak:
+    name: Soak (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 300
+    defaults:
+      run:
+        working-directory: app
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Soak
+        env:
+          MINUTES: ${{ inputs.minutes }}
+        run: ./gradlew --no-daemon :stream:test --tests '*SoakTest*' "-Dfidelis.soak.minutes=$MINUTES"
+      - name: Result
+        if: always()
+        run: |
+          grep -ho 'soak: [^<]*' stream/build/test-results/test/TEST-com.fidelis.stream.SoakTest.xml || true

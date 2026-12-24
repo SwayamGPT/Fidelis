@@ -183,6 +183,17 @@ specification and gate reports in `docs/evidence/streaming-dj/`).
 - File I/O uses non-interruptible `RandomAccessFile` access: writers are cancelled by interruption, and
   an interrupted thread closes a `FileChannel` for every user.
 
+- **In the apps:** one `StreamingHub` per app (`app/torrent/.../stream/StreamingHub.kt`) holds the cache,
+  the three providers and the resource manager, and turns a Soulseek file, a torrent file or an Internet
+  Archive file into a queue item. Play sits next to Download in Search (Soulseek), in the torrent Add
+  sheet, and on Archive results. Now Playing shows the source, its state and integrity label
+  (`StreamLabels`), the seconds buffered ahead, Retry, and Save to library. Settings → Downloads has the
+  cache size and Clear.
+- **Save to library** for a Soulseek stream stages the cached prefix as the download's `.part`, so the
+  normal download resumes after it and the normal import (verify → tag → promote) runs; a library
+  download takes over from a stream of the same file.
+- **Release soak:** Actions → Streaming soak (2–4 hours on Linux and Windows) before each release.
+
 ## Hub API v1
 - **Library:** `GET /library`, `/tracks/{id}`, `/albums/{id}`, `/audio/{id}` (Range requests).
 - **Downloads:** `POST|GET|DELETE /downloads[/{id}]`, plus `GET /downloads/events` (SSE).

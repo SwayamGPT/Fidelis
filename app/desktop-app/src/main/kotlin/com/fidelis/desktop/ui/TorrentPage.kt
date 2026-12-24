@@ -76,7 +76,8 @@ fun TorrentPage(app: DesktopApp, openSettings: () -> Unit) {
                 t.error?.let { Text(it, color = Fx.c.error, style = MaterialTheme.typography.bodySmall) }
             }
         }
-        t.sheet?.let { sheet -> item { AddSheetCard(sheet, t.settings.seedByDefault, sheet.preselected(acq.settings.formatPolicy.order, acq.settings.allowLossy), { picked, seed -> app.acquire.pickTorrentFiles(sheet, picked, seed) }, { app.acquire.cancelSheet() }) } }
+        t.sheet?.let { sheet -> item { AddSheetCard(sheet, t.settings.seedByDefault, sheet.preselected(acq.settings.formatPolicy.order, acq.settings.allowLossy), { picked, seed -> app.acquire.pickTorrentFiles(sheet, picked, seed) }, { app.acquire.cancelSheet() },
+            play = { f -> app.acquire.streamTorrentFile(sheet, f)?.let { app.player?.playStreams(listOf(it)) } }) } }
         if (t.results.isNotEmpty()) {
             item { Text("RESULTS · music only", style = MaterialTheme.typography.labelSmall, color = Fx.c.textTertiary, modifier = Modifier.padding(pad, 16.dp, pad, 4.dp)) }
             items(t.results, key = { it.indexer + "|" + (it.result.provenance.resultId ?: it.title) }) { r ->
@@ -86,6 +87,7 @@ fun TorrentPage(app: DesktopApp, openSettings: () -> Unit) {
                         Text(listOfNotNull(r.indexer, r.licence, r.size?.let { mb(it) }, r.seeders?.let { "$it seeders" }, if (r.audioCategory) null else "category unknown · audio files found").joinToString(" · "),
                             style = MaterialTheme.typography.bodySmall, color = Fx.c.textSecondary)
                     }
+                    if (r.result.provenance.source == "Internet Archive") TextButton(onClick = { app.acquire.playArchive(r) { items -> app.player?.playStreams(items) } }) { Text("Play") }
                     TextButton(onClick = { app.acquire.addResult(r) }) { Text("Choose files") }
                 }
             }
@@ -97,7 +99,8 @@ fun TorrentPage(app: DesktopApp, openSettings: () -> Unit) {
 }
 
 @Composable
-internal fun AddSheetCard(sheet: AddSheet, seedDefault: Boolean, initial: Set<Int>, onPick: (Set<Int>, Boolean) -> Unit, onCancel: () -> Unit) {
+internal fun AddSheetCard(sheet: AddSheet, seedDefault: Boolean, initial: Set<Int>, onPick: (Set<Int>, Boolean) -> Unit, onCancel: () -> Unit,
+                          play: (com.fidelis.torrent.TorrentFile) -> Unit = {}) {
     var picked by remember(sheet.groupId) { mutableStateOf(initial) }
     var seed by remember(sheet.groupId) { mutableStateOf(seedDefault) }
     Column(Modifier.padding(Fx.t.spacing.page.dp, 12.dp).widthIn(max = 900.dp).fillMaxWidth().fxCard(Fx.shape(14), high = true).padding(16.dp),
@@ -113,6 +116,7 @@ internal fun AddSheetCard(sheet: AddSheet, seedDefault: Boolean, initial: Set<In
                 Checkbox(f.index in picked, { on -> picked = if (on) picked + f.index else picked - f.index }, enabled = audio)
                 Text(f.path, style = MaterialTheme.typography.bodyMedium, color = if (audio) Fx.c.onSurface else Fx.c.textTertiary, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(size(f.length), style = MaterialTheme.typography.bodySmall, color = Fx.c.textSecondary)
+                if (audio) TextButton(onClick = { play(f) }) { Text("Play") }
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {

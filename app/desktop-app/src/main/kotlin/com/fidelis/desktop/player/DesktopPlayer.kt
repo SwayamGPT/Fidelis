@@ -229,6 +229,10 @@ class DesktopPlayer(
     }
 
     fun pause() = playback.pause()
+    /** Plays streamed items now (spec §8). */
+    fun playStreams(items: List<com.fidelis.playback.QueueItem>) { if (items.isNotEmpty()) playQueue(items.map { DesktopTrack.streamed(it) }, 0) }
+    /** Retry the current stream (RETRY_REQUIRED or SOURCE_UNAVAILABLE). */
+    fun retryStream() = playback.retry()
 
     /** Evidence for "Certify this output device" (formats verified while playing). */
     val certification = com.fidelis.audio.api.pipeline.CertificationLog()

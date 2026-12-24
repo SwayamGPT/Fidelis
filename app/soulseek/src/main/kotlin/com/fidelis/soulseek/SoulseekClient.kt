@@ -75,6 +75,8 @@ class Download internal constructor(val user: String, val path: String, size: Lo
     /** Set for a streamed download: bytes go to it, not to a file. */
     @Volatile internal var receiver: StreamReceiver? = null
     val streaming: Boolean get() = receiver != null
+    /** A download that replaced a stream of the same file: the sender may still be finishing that upload. */
+    @Volatile internal var replacedStream = false
     @Volatile var size: Long = size; internal set
     @Volatile var state: TransferState = TransferState.REQUESTED; internal set
     @Volatile var bytes: Long = 0; internal set
@@ -457,7 +459,7 @@ class SoulseekClient(val config: SoulseekConfig) : Closeable {
                 // The message names only the path. A stream restarted at a new offset (a seek) gets the
                 // sender's report about the transfer it just cancelled: only a stream that has been offered
                 // a transfer (CONNECTING) can be the one that failed.
-                val stale = it.streaming && it.state == TransferState.QUEUED_REMOTELY
+                val stale = (it.streaming || it.replacedStream) && it.state == TransferState.QUEUED_REMOTELY
                 // The sender dropped our new queue request as a duplicate while that old upload ran: ask again.
                 if (stale) pool.execute { runCatching { c.send(Peer.queueUpload(path)) } }
                 if (it.state != TransferState.TRANSFERRING && !stale) failDownload(it, "the sender's upload failed") } }
@@ -506,18 +508,28 @@ class SoulseekClient(val config: SoulseekConfig) : Closeable {
 
     /**
      * Asks [user] to send [path]. Resumes from `<dest>.part` when it exists. Returns the existing
-     * download if one is already running for the same file.
+     * download if one is already running for the same file; a stream of it is replaced (Save to library
+     * after streaming: the download resumes after the stream's cached bytes).
      */
     fun download(user: String, path: String, size: Long, dest: File): Download {
         synchronized(downloads) {
-            findDownload(user, path)?.let { return it }
+            findDownload(user, path)?.let { if (it.receiver == null) return it; cancelDownload(it) }
+            // A stream of this file (running, or just cancelled by Save to library): the sender may still be uploading it.
+            val replaced = lastDownload(user, path)?.let { it.receiver != null && System.currentTimeMillis() - it.updatedAt < 120_000 } ?: false
             downloads.removeIf { it.state.terminal && it.user == user && it.path == path }
-            val d = Download(user, path, size, dest, this)
+            val d = Download(user, path, size, dest, this).also { it.replacedStream = replaced }
             downloads += d
             pool.execute {
                 // Marked queued before sending: on a fast link the whole transfer can finish before send() returns.
                 try { d.state = TransferState.QUEUED_REMOTELY; touch(d); peer(user).send(Peer.queueUpload(path)) }
-                catch (e: Exception) { failDownload(d, e.message ?: "could not reach $user") }
+                catch (e: Exception) { failDownload(d, e.message ?: "could not reach $user"); return@execute }
+                // The sender drops a queue request for a file it is still uploading (the stream it replaces):
+                // ask again while there is no answer.
+                if (replaced) repeat(3) {
+                    try { Thread.sleep(3_000) } catch (_: InterruptedException) { return@execute }
+                    if (d.state != TransferState.QUEUED_REMOTELY || d.placeInQueue != null) return@execute
+                    requeue(d)
+                }
             }
             return d
         }

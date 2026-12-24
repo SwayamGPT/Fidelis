@@ -28,6 +28,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -56,11 +57,11 @@ import com.fidelis.player.ui.theme.Fx
 import com.fidelis.player.ui.theme.fxCard
 
 @Composable
-fun SearchScreen(acq: AcquireUi) {
+fun SearchScreen(acq: AcquireUi, play: (List<com.fidelis.playback.QueueItem>) -> Unit = {}) {
     if (acq.username == null || (!acq.connected && acq.loginError != null)) { SignIn(acq); return }
     var open by remember { mutableStateOf<AlbumHit?>(null) }
     BackHandler(enabled = open != null) { open = null }
-    open?.let { AlbumHitPage(it, acq) { open = null }; return }
+    open?.let { AlbumHitPage(it, acq, { open = null }, play); return }
 
     var query by rememberSaveable { mutableStateOf(acq.search?.query ?: "") }
     var losslessOnly by rememberSaveable { mutableStateOf(true) }
@@ -145,7 +146,11 @@ private fun SourceLine(hit: AlbumHit) {
 private fun scoreColor(s: Int) = when { s >= 70 -> Fx.c.success; s >= 45 -> Fx.c.warning; else -> Fx.c.error }
 
 @Composable
-private fun AlbumHitPage(hit: AlbumHit, acq: AcquireUi, onBack: () -> Unit) {
+private fun AlbumHitPage(hit: AlbumHit, acq: AcquireUi, onBack: () -> Unit, play: (List<com.fidelis.playback.QueueItem>) -> Unit) {
+    // Streaming (spec §8): lossless tracks can be played now, from the stream cache, without downloading.
+    fun streamItem(f: com.fidelis.soulseek.FileInfo) = com.fidelis.player.acquire.StreamingController.soulseekItem(
+        hit.user, f.path, f.size, f.bitRate, f.durationSec, f.basename.substringBeforeLast('.'), hit.artist, hit.album)
+    val streamable = hit.tracks.filter { it.extension in setOf("flac", "wav", "aiff", "aif") }
     val accent = MaterialTheme.colorScheme.primary
     LazyColumn(Modifier.fillMaxSize()) {
         item {
@@ -167,6 +172,10 @@ private fun AlbumHitPage(hit: AlbumHit, acq: AcquireUi, onBack: () -> Unit) {
                     Icon(FIcons.Download, null, Modifier.size(20.dp)); Spacer(Modifier.width(8.dp))
                     Text(if (hit.lossless) "Download album" else "Not lossless: Fidelis only imports FLAC")
                 }
+                if (streamable.isNotEmpty()) OutlinedButton(onClick = { streamable.mapNotNull { streamItem(it) }.takeIf { it.isNotEmpty() }?.let(play) },
+                    Modifier.fillMaxWidth().padding(top = 8.dp), shape = Fx.pill) {
+                    Icon(FIcons.Play, null, Modifier.size(20.dp)); Spacer(Modifier.width(8.dp)); Text("Play album (stream, not saved)")
+                }
                 if (acq.conditions.metered && !acq.mobileDataAllowed) Text("You're on mobile data: Fidelis will ask before downloading.",
                     style = MaterialTheme.typography.bodySmall, color = Fx.c.warning, modifier = Modifier.padding(top = 6.dp))
                 Spacer(Modifier.height(12.dp))
@@ -180,6 +189,7 @@ private fun AlbumHitPage(hit: AlbumHit, acq: AcquireUi, onBack: () -> Unit) {
                     Text(listOfNotNull(f.extension.uppercase(), f.bitDepth?.let { b -> f.sampleRate?.let { "$b/${khz(it)}" } }, f.durationSec?.let { fmtTime(it * 1000L) }, mb(f.size)).joinToString(" · "),
                         style = MaterialTheme.typography.bodySmall, color = Fx.c.textTertiary)
                 }
+                if (f in streamable) IconButton(onClick = { streamItem(f)?.let { play(listOf(it)) } }) { Icon(FIcons.Play, "Play now (stream)", tint = accent) }
                 if (f.extension == "flac") IconButton(onClick = { AcquireController.download(hit, listOf(f)) }) { Icon(FIcons.Download, "Download track", tint = accent) }
             }
         }

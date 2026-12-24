@@ -1,0 +1,53 @@
+# Gate 6: the streaming release: acceptance report
+
+**Scope** (specification "Delivery", step 7): labels and UI in both apps, hostile inputs and
+exhaustion, the soak, and **real-device measurements**.
+
+| | |
+|---|---|
+| Branch | `feature/streaming` |
+| Date | 2026-12-24 |
+| Status | **Not passed yet.** The code, tests and soak tool are done and pass on Linux. The gate needs (1) the 2–4 hour soak on CI, (2) measurements on the phone and the PC, (3) the Android process-kill check, and (4) screenshots. Items 2–4 need the user's devices. R2 does not start before this gate passes. |
+
+## What was built
+- **Both apps:** one `StreamingHub` (cache, providers, resource manager); Play beside Download for Soulseek
+  tracks and albums, torrent files (Add sheet) and Internet Archive results (original lossless files, in
+  track order, from `/metadata/<id>`); a Now Playing strip with source, state and integrity label, seconds
+  buffered ahead, Retry and Save to library; Settings → Downloads: stream cache size (1–20 GB) and Clear.
+- **Android media session:** BUFFERING and RETRY_REQUIRED map to `STATE_BUFFERING`; SOURCE_UNAVAILABLE to
+  `STATE_ERROR`.
+- **Save to library (Soulseek):** the cached prefix is staged as the download's `.part` (temp file, fsync,
+  rename); the download resumes after it; the normal import runs. A library download now replaces a stream
+  of the same file, and re-asks the sender while it still finishes that stream's upload.
+
+## Results (Linux, local; CI runs the same suites on Linux and Windows)
+| Test | Measured | Threshold | Result |
+|---|---|---|---|
+| StreamLabelsTest (3): label for every source × state; Soulseek never "verified" | all pairs | exact text | pass |
+| HostileInputTest: WAV/RF64/BW64 chunk size 0xFFFFFFFF | decided from the first 100 bytes: whole file needed | no endless wait | pass |
+| HostileInputTest: FLAC metadata length past the end; AIFF/DFF sizes; negative DSF offset | bounded; never reads outside the file | no wait, no crash | pass |
+| (the four above, run against the previous `HeaderProbe`) | **4 of 7 fail** | — | the fix is needed |
+| HostileInputTest: 256 reads from 64 threads on a fragmented file (50 % missing, out of order) | 0 wrong bytes, 0.2 s | exact | pass |
+| HostileInputTest: a source dripping 8 KB/s | Stalled per read, never Unavailable; file exact | exact | pass |
+| HostileInputTest: a read far past the end | Eof in < 1 s | no hang | pass |
+| SoulseekStreamTest: Save to library after a partial stream | download resumed at byte ≥ 1 245 184 (the cached prefix); file exact. **Without the staging: resumed at 0** (proven) | nothing fetched twice | pass |
+| StreamingHubTest (2): Archive item through the hub: label "Complete · integrity checked (matches the Archive's listed MD5)", whole-file prefix exact, Clear frees it; a partial stream offers only its contiguous prefix | exact | exact | pass |
+| ArchiveFilesTest (2): only original lossless files, MD5 checked for form, lengths parsed, track order, no path escapes | — | — | pass |
+| **Soak, 5 minutes local** (SoakTest, `-Dfidelis.soak.minutes=5`) | 130 rounds, 885 seeks, 349 track changes, 65 057 924 frames checked; no stale audio; cache bounded; heap 21.4 MB → 21.4 MB | no deadlock, no stale frame, cache ≤ quota + ring allowance, heap growth ≤ 1.5× + 32 MB | pass |
+| Full suites, twice: stream 65, torrent 53, acquisition 60, soulseek 13, core-playback 38, codec-flac 61, desktop 37 (1 skipped); Android compile + lint | 0 failures | 0 | pass |
+
+**One intermittent failure, not yet explained.** In one full parallel run (before the two clean runs
+above), `StreamingPlaybackTest.a_source_lost_mid_track_waits_for_retry_and_never_skips` failed: after
+Retry, the engine reported `ArrayIndexOutOfBoundsException: Index 0 out of bounds for length 0` and paused.
+It did not recur in 25 further runs, including 12 under full CPU load. The test now records the stack trace
+of an unexpected error, so a recurrence on CI will show where it comes from. It stays open until explained.
+
+## Still to do for this gate
+| Item | Who | How |
+|---|---|---|
+| Soak, 2–4 hours, Linux and Windows | the user starts it | Actions → Streaming soak → Run workflow (minutes 120) |
+| Real-device measurements, p50 and p95: start time and buffering, seeking, network loss and Retry, cache replay, Save to library, for Soulseek, BitTorrent and the Internet Archive | the user (phone and PC) | release build of `feature/streaming`; values recorded here only from real runs |
+| Android process killed during an active stream: cache consistent, resumes on next play | the user's phone | play a stream, `adb shell am kill com.fidelis.player` (or swipe away), play again |
+| Screenshots of Play, Now Playing strip, Settings | from the device builds | — |
+| Archive streaming against archive.org itself (real redirects and ETags) | the user | play an Archive result on the phone and the PC |
+| The intermittent Retry failure above | open | explain before the gate passes |
