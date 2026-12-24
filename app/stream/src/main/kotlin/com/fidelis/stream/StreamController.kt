@@ -225,6 +225,7 @@ class StreamController(
             return ok
         }
         override fun missingFrom(from: Int) = rec.entry.missingFrom(from)
+        override val finished: Boolean get() = rec.pool != Pool.RING && rec.entry.missingFrom(0) == null
         override fun unavailable(why: String) = rec.entry.unavailable(why)
         override fun integrityFailure(why: String) = rec.entry.integrityFailure(why)
     }

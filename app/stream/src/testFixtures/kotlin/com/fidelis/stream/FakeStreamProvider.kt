@@ -116,9 +116,8 @@ class FakeStreamProvider(
                 while (!cancelled) {
                     val first = w.missingFrom(aimBlock)
                     if (first == null) {
-                        // Complete, or a ring window that is full: wait for the window to move.
-                        if (!sleep(5)) return
-                        if (w.missingFrom(0) == null) return
+                        if (w.finished) return
+                        if (!sleep(5)) return // a full ring window: wait for the reader to move on
                         continue
                     }
                     val window = (0 until b.outOfOrderWindow).map { first + it }.filter { it < w.blockCount }.shuffled(rnd)

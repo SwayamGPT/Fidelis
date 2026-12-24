@@ -124,8 +124,14 @@ interface StreamHandle {
 interface BlockWriter {
     /** Commits whole block [index]. Returns false if refused (revoked ticket, outside a ring window, bad block). */
     fun commit(index: Int, bytes: ByteArray): Boolean
-    /** Blocks the source still needs, in priority order from [from]. */
+    /**
+     * The next block to fetch at or after [from], or null when nothing can be stored **right now**: the
+     * file is complete, or a ring window is full until the reader moves on. Use [finished] to tell them
+     * apart; never stop a transfer on null alone.
+     */
     fun missingFrom(from: Int): Int?
+    /** Every block is stored (never true for a ring, which ends only when its stream closes). */
+    val finished: Boolean
     fun unavailable(why: String)
     fun integrityFailure(why: String)
     val blockSize: Int

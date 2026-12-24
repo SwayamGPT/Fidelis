@@ -21,6 +21,11 @@ dependencies {
 
 tasks.test {
     useJUnit()
+    testLogging {
+        events("failed")
+        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+        showStandardStreams = false
+    }
     maxHeapSize = "1g"
     // Stress and crash suites scale with this (CI default; the gate report runs larger).
     systemProperty("fidelis.stress.iterations", System.getProperty("fidelis.stress.iterations") ?: "300")
