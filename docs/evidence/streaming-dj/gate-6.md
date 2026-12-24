@@ -36,11 +36,13 @@ exhaustion, the soak, and **real-device measurements**.
 | **Soak, 5 minutes local** (SoakTest, `-Dfidelis.soak.minutes=5`) | 130 rounds, 885 seeks, 349 track changes, 65 057 924 frames checked; no stale audio; cache bounded; heap 21.4 MB → 21.4 MB | no deadlock, no stale frame, cache ≤ quota + ring allowance, heap growth ≤ 1.5× + 32 MB | pass |
 | Full suites, twice: stream 65, torrent 53, acquisition 60, soulseek 13, core-playback 38, codec-flac 61, desktop 37 (1 skipped); Android compile + lint | 0 failures | 0 | pass |
 
-**One intermittent failure, not yet explained.** In one full parallel run (before the two clean runs
-above), `StreamingPlaybackTest.a_source_lost_mid_track_waits_for_retry_and_never_skips` failed: after
-Retry, the engine reported `ArrayIndexOutOfBoundsException: Index 0 out of bounds for length 0` and paused.
-It did not recur in 25 further runs, including 12 under full CPU load. The test now records the stack trace
-of an unexpected error, so a recurrence on CI will show where it comes from. It stays open until explained.
+**One intermittent failure: explained and fixed.** In one full parallel run,
+`StreamingPlaybackTest.a_source_lost_mid_track_waits_for_retry_and_never_skips` failed: after Retry the engine
+reported `ArrayIndexOutOfBoundsException: Index 0 out of bounds for length 0` and paused. The diagnostics added
+for it caught the same error later on Windows CI after seeks, with its stack trace: `CancellationToken.cancel()`
+copied its callbacks with `toList()` (size, then `get(0)`), and a read unregistering in between emptied the list.
+Fixed by iterating the list's own snapshot and claiming each callback by removing it (also stops a callback
+running twice). `CancellationTokenTest` fails on the old code (round 124 of 2000) and passes on the new.
 
 ## CI (Linux and Windows)
 - **4ba6984:** App (Linux tests and lint, Windows player including the stream suite on NTFS), Android and
@@ -64,4 +66,3 @@ of an unexpected error, so a recurrence on CI will show where it comes from. It 
 | Android process killed during an active stream: cache consistent, resumes on next play | the user's phone | play a stream, `adb shell am kill com.fidelis.player` (or swipe away), play again |
 | Screenshots of Play, Now Playing strip, Settings | from the device builds | — |
 | Archive streaming against archive.org itself (real redirects and ETags) | the user | play an Archive result on the phone and the PC |
-| The intermittent Retry failure above | open | explain before the gate passes |
