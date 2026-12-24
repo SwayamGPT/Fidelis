@@ -107,7 +107,17 @@ class Entry internal constructor(
             t.id in validTickets && index in 0 until blockCount && !bits[index] && bytes.size == blockLength(index) &&
                 integrity == null && (ring == null || index in ringLow until ringLow + ring.slots)
         }
-        if (!ok) return@withLock lock.withLock { t.id in validTickets && index in 0 until blockCount && bits[index] }
+        if (!ok) {
+            val present = lock.withLock { t.id in validTickets && index in 0 until blockCount && bits[index] }
+            // A block that arrives again must equal the stored one: a difference means the source changed (C3, C9).
+            if (present && store != null && bytes.size == blockLength(index)) {
+                val stored = ByteArray(bytes.size)
+                val st = store
+                val same = runCatching { st.readAt(index.toLong() * blockSize, stored, 0, stored.size) == stored.size && stored.contentEquals(bytes) }.getOrDefault(true)
+                if (!same) { unavailable("the source changed: block $index differs from the cached copy"); return@withLock false }
+            }
+            return@withLock present
+        }
         if (verify?.invoke(index, bytes) == false) {
             val failed = lock.withLock { (strikes.merge(index, 1, Int::plus) ?: 1) >= 2 }
             if (failed) integrityFailure("block $index failed its source check twice")

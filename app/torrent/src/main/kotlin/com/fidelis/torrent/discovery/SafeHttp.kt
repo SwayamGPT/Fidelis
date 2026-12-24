@@ -90,6 +90,40 @@ class SafeHttp(
         throw Refused("more than 5 redirects")
     }
 
+    /** A response whose body the caller reads progressively (and must close). */
+    class Streamed(val code: Int, val finalUrl: HttpUrl, val headers: Map<String, String>, val body: java.io.InputStream, private val r: okhttp3.Response) : java.io.Closeable {
+        fun header(name: String): String? = headers[name.lowercase()]
+        override fun close() { runCatching { r.close() } }
+    }
+
+    /** GET with the same policy as [get] (pinned DNS, manual redirects, no proxy), body left open. */
+    fun open(url: HttpUrl, headers: Map<String, String> = emptyMap()): Streamed {
+        var u = url
+        val origin = origin(url)
+        repeat(6) { hop ->
+            if (u.scheme != "http" && u.scheme != "https") throw Refused("redirect to a non-HTTP scheme")
+            literal(u.host)?.let { ip ->
+                val local = configuredLocal && u.host.equals(configuredHost, ignoreCase = true)
+                if (!AddressPolicy.allowed(ip, local)) throw Refused("${u.host} is a disallowed address (${AddressPolicy.classify(ip)})")
+            }
+            val rb = Request.Builder().url(u).header("User-Agent", userAgent)
+            // Range and encoding headers go to every hop: a redirect keeps the request the same.
+            headers.forEach { (k, v) -> rb.header(k, v) }
+            val r = client.newCall(rb.build()).execute()
+            if (r.isRedirect) {
+                r.close()
+                if (hop == 5) throw Refused("more than 5 redirects")
+                val loc = r.header("Location") ?: throw Refused("redirect without a location")
+                u = u.resolve(loc) ?: loc.toHttpUrlOrNull() ?: throw Refused("redirect to a non-HTTP scheme")
+                return@repeat
+            }
+            val body = r.body ?: run { r.close(); throw java.io.IOException("no body") }
+            val hs = r.headers.names().associate { it.lowercase() to (r.header(it) ?: "") }
+            return Streamed(r.code, u, hs, body.byteStream(), r)
+        }
+        throw Refused("more than 5 redirects")
+    }
+
     private fun literal(host: String): InetAddress? {
         val h = host.removePrefix("[").removeSuffix("]")
         val looksIp = h.contains(':') || IPV4.matches(h)

@@ -173,10 +173,14 @@ interface StreamProvider {
      * for providers whose blocks were each verified (torrent pieces) or that have no check.
      */
     fun verifyComplete(content: com.fidelis.codec.flac.ByteSource): Boolean = true
+    /** As [verifyComplete], for the source being completed (an Archive file's listed MD5). */
+    fun verifyComplete(content: com.fidelis.codec.flac.ByteSource, desc: SourceDescription): Boolean = verifyComplete(content)
     /** Whether this provider can stream through a bounded ring (BitTorrent cannot: C5). */
     val supportsRing: Boolean get() = true
     /** The label for a complete entry (C4 table). */
     fun completionLabel(): String
+    /** The label for one complete source, when it depends on the source (an Archive file with or without an MD5). */
+    fun completionLabel(desc: SourceDescription): String = completionLabel()
 }
 
 class StreamRefusedException(message: String) : Exception(message)

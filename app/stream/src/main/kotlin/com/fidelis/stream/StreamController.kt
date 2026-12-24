@@ -266,7 +266,7 @@ class StreamController(
     }
 
     private fun onFull(rec: Record) {
-        if (rec.entry.tryComplete { rec.provider.verifyComplete(EntrySource(rec.entry)) })
+        if (rec.entry.tryComplete { rec.provider.verifyComplete(EntrySource(rec.entry), rec.entry.desc) })
             lock.withLock { background[rec.entry.key] }?.finish(cancel = false)
     }
 
@@ -317,7 +317,7 @@ class StreamController(
                 entry.key, entry.desc.size, entry.ranges(), ahead, br?.let { ahead * 8.0 / it }, entry.state(), ring != null,
                 if (ring != null && br != null) { val s = ring.slots.toLong() * ring.blockSize * 8.0 / br; (s * 2 / 3) to (s / 3) } else null,
                 ph,
-                (transfer as? TransferInfo)?.note(),
+                if (entry.complete) rec.provider.completionLabel(entry.desc) else (transfer as? TransferInfo)?.note(),
             )
         }
 
@@ -486,7 +486,7 @@ class StreamController(
                 else -> SourceState.ACTIVE
             }
             return StreamStatus(rec.key, size, ranges, ahead, br?.let { ahead * 8.0 / it }, state, false, null, ph,
-                if (group.finished) rec.provider.completionLabel() else null)
+                if (group.finished) rec.provider.completionLabel(rec.desc) else null)
         }
 
         override fun aim(offset: Long, seekEpoch: Long) {
