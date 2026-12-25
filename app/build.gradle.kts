@@ -2,7 +2,8 @@
 buildscript {
     if (project.hasProperty("screenshots")) {
         repositories { mavenCentral(); google() }
-        dependencies { classpath("app.cash.paparazzi:paparazzi-gradle-plugin:2.0.0-alpha02") }
+        // Keep the project's own Kotlin Gradle plugin (2.0.21): Paparazzi's would replace it and break compilation.
+        dependencies { classpath("app.cash.paparazzi:paparazzi-gradle-plugin:2.0.0-alpha02") { exclude(group = "org.jetbrains.kotlin") } }
     }
 }
 
