@@ -82,10 +82,16 @@ on such a timeout, whether the stream was still opening or its full status, so t
 | Windows (windows-latest) | 120 min (job 2 h 3 min) | **pass**: the same checks |
 The per-run summary (rounds, seeks, frames checked, heap) did not reach the log; later soak runs print it.
 
+## Android emulator (C15, 2026-12-25)
+`CacheProcessKillTest` on an Android 14 x86_64 emulator (`/data` is ext4): a debug-only writer process streams
+into the stream cache and is killed (SIGKILL) at a random moment, 8 times. Every run: all flushed blocks kept
+(0–1 050), every present block correct (30–1 098), invariants intact. **Pass.** The cache's crash safety is now
+verified on Linux (FaultyFs and real kills), Windows NTFS (CI) and Android (emulator); the phone itself remains.
+
 ## Still to do for this gate
 | Item | Who | How |
 |---|---|---|
 | Real-device measurements, p50 and p95: start time and buffering, seeking, network loss and Retry, cache replay, Save to library, for Soulseek, BitTorrent and the Internet Archive | the user (phone and PC) | release build of `feature/streaming`; values recorded here only from real runs |
-| Android process killed during an active stream: cache consistent, resumes on next play | the user's phone | play a stream, `adb shell am kill com.fidelis.player` (or swipe away), play again |
+| Android process killed during an active stream: cache consistent, resumes on next play (the emulator passes; the phone remains) | the user's phone | play a stream, `adb shell am kill com.fidelis.player` (or swipe away), play again |
 | Screenshots of Play, Now Playing strip, Settings | from the device builds | — |
 | Archive streaming against archive.org itself (real redirects and ETags) | the user | play an Archive result on the phone and the PC |
