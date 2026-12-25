@@ -54,9 +54,13 @@ passed (their open items are listed in their reports). Works with no model.
 | Replay harness on a synthetic history (jazz evenings, rock mornings, 100 tracks) | **hit@10 0.33, MRR 0.131** (chance 0.10) | > 0.3 | pass |
 | Full suites: dj 18, analysis 19, library 56, desktop 37, core-playback 38, stream 65; Android compile + lint | 0 failures | 0 | pass |
 
+## Screenshot (2026-12-25)
+`screenshots/dj-segment-ideas.png` (Paparazzi, rendered from the app's own views and reason texts; not from a
+phone): a segment card with the reasons for each pick, and new-song ideas at each stage they can reach. Energy
+reasons now use the frozen calibration v1 (gate 7).
+
 ## Not done yet
 | Item | How |
 |---|---|
-| Sessions on the phone and the PC with a real library and history; screenshots | the user's devices |
+| Sessions on the phone and the PC with a real library and history; screenshots from the devices | the user's devices |
 | Replay harness on the user's own history (weights may only change with that evidence, ±50 %) | after some weeks of history |
-| Energy-based reasons rely on gate 7's provisional calibration | gate 7 |

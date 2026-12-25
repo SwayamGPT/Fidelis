@@ -19,7 +19,9 @@
     **Deviation from the letter of C12:** the spec names an Android `:dj_model` service process with binder *or*
     a pipe; Fidelis uses the same separate-process-plus-pipe design on both platforms. A crash or
     out-of-memory there cannot reach playback, and unloading is ending the process, which is the guarantee
-    C12 asks for.
+    C12 asks for. **Verified on the Android 14 emulator** (`ModelHostProcessTest`, x86_64 host build): the host
+    runs as a separate process, loads the tiny model and answers through the grammar in 0.42 s; a SIGKILL of
+    the host leaves the app process untouched, the client restarts the host once, and unloading ends it.
   - Windows: `fidelis-model-host.exe` bundled in the MSI.
 - **`:dj-model`** (Kotlin):
   - the three C13 outputs, the **strict parser** (duplicate keys, nesting > 3, unknown fields,
@@ -119,7 +121,7 @@ What the real models taught (fixed, each with tests):
 ## Not done yet (gate 9 does not pass without these)
 | Item | How |
 |---|---|
-| **Read the Qwen2.5 3B licence** at the pinned revision; then set `licenceChecked` | a person, with the licence file the pin run hashed |
+| Decide on Qwen2.5 3B: its licence (read, above) allows research or evaluation only; not offered unless the project owner chooses an evaluation-only opt-in | the project owner |
 | A Qwen3 model through the whole path on the phone and the PC (CI has run it on Linux) | the user's devices |
 | R3 measurements (p50/p95): download incl. an interrupted one, time to first token, latency, memory, battery and temperature over an hour | the user's devices |
-| Windows and Android host builds and the Windows model tests | the DJ model workflow (CI) |
+| Windows and Android host builds and the Windows model tests | done: the DJ model workflow (CI) |
