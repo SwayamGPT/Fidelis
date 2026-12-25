@@ -30,9 +30,8 @@ import org.junit.Test
 
 /** The Android theme matrix (8 styles x light/dark) rendered on the JVM; images in build/reports/paparazzi. */
 class ThemeShotsTest {
-    // Paparazzi 1.3 renders with layoutlib for API 34; the app compiles against 36, so render with the android-34 platform.
+    // Paparazzi 2.0 renders with layoutlib for API 36, the app's compileSdk (1.3's API 34 layoutlib could not load it).
     @get:Rule val paparazzi = Paparazzi(
-        environment = app.cash.paparazzi.detectEnvironment().copy(compileSdkVersion = 34),
         deviceConfig = DeviceConfig.PIXEL_6, maxPercentDifference = 0.1)
 
     @Test fun everyStyleInLightAndDark() {

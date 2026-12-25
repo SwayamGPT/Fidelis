@@ -26,7 +26,6 @@ import org.junit.Test
  */
 class StreamingDjShotsTest {
     @get:Rule val paparazzi = Paparazzi(
-        environment = app.cash.paparazzi.detectEnvironment().copy(compileSdkVersion = 34),
         deviceConfig = DeviceConfig.PIXEL_6, maxPercentDifference = 0.1)
 
     private fun shot(name: String, dark: Boolean = true, body: @androidx.compose.runtime.Composable () -> Unit) {

@@ -2,7 +2,7 @@
 buildscript {
     if (project.hasProperty("screenshots")) {
         repositories { mavenCentral(); google() }
-        dependencies { classpath("app.cash.paparazzi:paparazzi-gradle-plugin:1.3.5") }
+        dependencies { classpath("app.cash.paparazzi:paparazzi-gradle-plugin:2.0.0-alpha02") }
     }
 }
 
