@@ -10,7 +10,7 @@ the fake streaming network and the lifecycle stress test.
 | Commits | `e8de15d` (core), `edfd3e1` (ring completion contract), `eefc687` (ring commit race) |
 | Code | `app/stream` (new module `:stream`) |
 | Date | 2026-12-24 |
-| Status | **Passed on Linux and Windows. Not verified on Android** (gate 6, see below) |
+| Status | **Passed on Linux, Windows and the Android emulator** (the phone itself: gate 6) |
 
 ## Results
 
@@ -74,12 +74,14 @@ Each suite was checked against deliberately broken code; the broken version had 
 ## Guarantees by platform (C15)
 | Guarantee | Linux/JVM | Windows (NTFS) | Android |
 |---|---|---|---|
-| C1 reads, generations, cancellation, lock order | verified | verified (CI suite) | **not verified**: gate 6 instrumented tests |
-| C2 waiting and deadlines | verified | verified | not verified |
-| C3 source identity, no mixing | verified | verified | not verified |
-| C4 crash safety | verified: FaultyFs (model) + SIGKILL on ext4 | verified: `TerminateProcess` on NTFS; no directory sync on Windows (documented) | not verified: needs real kills on f2fs/ext4 (gate 6) |
-| C4 physical reservation | **not available on the JVM**: admission uses the free-space check | not available on the JVM (the NTFS `FileAllocationInfo` hook comes with the Windows integration) | `posix_fallocate` hook: gate 6 |
-| C5 accounting, pools, rings | verified | verified | not verified |
+| C1 reads, generations, cancellation, lock order | verified | verified (CI suite) | verified: the whole `:stream` suite as instrumented tests on an Android 14 x86_64 emulator (gate 6) |
+| C2 waiting and deadlines | verified | verified | verified (emulator, same suite) |
+| C3 source identity, no mixing | verified | verified | verified (emulator, same suite) |
+| C4 crash safety | verified: FaultyFs (model) + SIGKILL on ext4 | verified: `TerminateProcess` on NTFS; no directory sync on Windows (documented) | verified: FaultyFs suite + a writer process killed with SIGKILL 8 times on the emulator's ext4 (`CacheProcessKillTest`) |
+| C4 physical reservation | **not available on the plain JVM**: admission uses the free-space check | verified: `SetFileInformationByHandle(FileAllocationInfo)`; Windows CI allocates 50 331 648 bytes for a 48 MiB file, and the space reads as zeros after old data was deleted | verified: `posix_fallocate` on the emulator's ext4 (50 335 744 bytes allocated for 48 MiB, not sparse, reads as zeros) |
+| C5 accounting, pools, rings | verified | verified | verified (emulator, same suite) |
+
+Android figures come from an emulator, not the user's phone (f2fs on many phones); the phone remains for gate 6.
 
 None of the above was tested against power loss on real hardware. A SIGKILL or `TerminateProcess`
 keeps the OS page cache; power loss is modelled only by `FaultyFs`.
