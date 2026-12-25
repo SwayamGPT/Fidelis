@@ -31,11 +31,15 @@ def main(src, out):
         info = get_json(f"https://huggingface.co/api/models/{m['repo']}")
         rev = info["sha"]
         files = [s["rfilename"] for s in info.get("siblings", [])]
-        want = m["quant"].lower()
-        gguf = sorted(f for f in files if f.lower().endswith(".gguf") and want in f.lower())
-        if not gguf:
-            print(f"| {m['id']} | {rev[:10]} | no {m['quant']} file | | |"); continue
-        f = gguf[0]
+        all_gguf = sorted(f for f in files if f.lower().endswith(".gguf"))
+        # The wanted quantisation, else the official repository's Q8_0 (same weights, larger): never a third-party file.
+        f, used = None, None
+        for q in (m["quant"], "Q8_0"):
+            hit = [x for x in all_gguf if q.lower() in x.lower()]
+            if hit: f, used = hit[0], q; break
+        if f is None:
+            print(f"| {m['id']} | {rev[:10]} | no {m['quant']} or Q8_0 file (has: {', '.join(all_gguf) or 'none'}) | | |"); continue
+        if used != m["quant"]: m["quantUsed"] = used
         size, sha = hash_url(f"https://huggingface.co/{m['repo']}/resolve/{rev}/{f}")
         m.update(revision=rev, file=f, size=size, sha256=sha)
         if m.get("nonCommercial"):
@@ -45,6 +49,7 @@ def main(src, out):
                 m["licenceFile"] = lic; m["licenceSha256"] = lsha
                 m["licenceUrl"] = f"https://huggingface.co/{m['repo']}/blob/{rev}/{lic}"
         print(f"| {m['id']} | {rev[:10]} | {f} | {size} | {sha[:16]}… |")
+        print("PIN " + json.dumps({k: m.get(k) for k in ("id", "revision", "file", "size", "sha256", "quantUsed", "licenceFile", "licenceSha256", "licenceUrl")}), file=sys.stderr)
     json.dump(cat, open(out, "w"), indent=2)
 
 if __name__ == "__main__":
