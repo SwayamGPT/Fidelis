@@ -21,6 +21,8 @@ appears in the sources.
 | com.google.code.gson:gson | Apache-2.0 | spotify |
 | org.slf4j:slf4j-simple | MIT | hub server |
 | junit:junit | EPL-1.0 | tests only |
+| androidx.test:runner | Apache-2.0 | Android instrumented tests only (not in the app) |
+| androidx.test.ext:junit | Apache-2.0 | Android instrumented tests only (not in the app) |
 | org.jflac:jflac-codec | LGPL-2.1 | **test spike only** (windows/jna-spike, a cross-check; never shipped) |
 | wasapi (Rust crate) | MIT | Windows DLL |
 | windows (Rust crate) | MIT OR Apache-2.0 | Windows DLL |
