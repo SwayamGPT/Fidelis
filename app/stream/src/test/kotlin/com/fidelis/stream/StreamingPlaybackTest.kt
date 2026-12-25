@@ -241,8 +241,9 @@ class StreamingPlaybackTest {
         val c = controller(p)
         val sink = Sink(speed = 1.0); val rec = Rec()
         PlaybackEngine(sink, exact, rec, positionIntervalMs = 20).use { e ->
-            e.setQueue(listOf(StreamItem(c, "fake", "a").queueItem("a", "A")))
-            waitUntil(10_000, "playing") { rec.state == PlayState.PLAYING }
+            val q = StreamItem(c, "fake", "a").queueItem("a", "A")
+            e.setQueue(listOf(q))
+            waitUntil(10_000, "playing", { "(state ${rec.state}, sink ${sink.all().size} bytes, ${where(q)})" }) { rec.state == PlayState.PLAYING }
             e.pause(); waitUntil(1_000, "paused") { rec.state == PlayState.PAUSED }
             e.seekTo(4000); Thread.sleep(200)
             assertEquals(PlayState.PAUSED, rec.state, "a seek while paused stays paused")
