@@ -8,7 +8,7 @@ or released until gate 6 passes.
 |---|---|
 | Branch | `feature/dj` (from `feature/streaming`) |
 | Date | 2026-12-24 |
-| Status | **Not passed yet.** Code and tests pass on Linux. Open: the energy calibration set has not been run (constants provisional, see below); the Windows determinism run (CI); analysis time on the phone. |
+| Status | **Not passed yet.** Code and tests pass on Linux. Energy calibration v1 is now computed from a licensed 78-track set and frozen. Open: analysis time on the phone. |
 
 ## What was built
 - **Schema v5** (`4.sqm`): listening signals on `playback_history` (ended, chosen_by, context, seeks, replay,
@@ -60,10 +60,25 @@ or released until gate 6 passes.
 | **Time per track:** 4 min, 44.1 kHz stereo FLAC, including PCM verification for its key | **2.63 s** (Linux, JVM) | < 60 s | pass |
 | Determinism: golden values (Linux) | — | Windows: CI | pending |
 
+## Energy calibration v1 (frozen 2026-12-25)
+Built and run in CI (*Energy calibration*, run 51711275610): 78 tracks analysed of 79 selected; 34 CC0, 23 public
+domain, 22 CC BY; ten genres; manifest `calibration-manifest.txt`. Constants (p5 → p95):
+
+| Feature | p5 | p95 | Weight |
+|---|---|---|---|
+| Short-term loudness (LUFS) | −31.05 | −10.50 | 0.30 |
+| Spectral flux | 0.0439 | 0.381 | 0.20 |
+| Onset density (/s) | 2.57 | 8.46 | 0.20 |
+| Low-frequency share | 0.0022 | 0.801 | 0.15 |
+| Loudness range (LU, inverted) | 1.03 | 17.44 | 0.15 |
+
+The golden fixture energies moved with the new constants (e.g. rock 69.9 → 61.4, drum and bass 85.5 → 79.3);
+their order and every BPM and key are unchanged. The golden file was regenerated with the frozen calibration;
+CI checks it on Linux and Windows.
+
 ## Not done yet (gate 7 does not pass without these)
 | Item | Why | How |
 |---|---|---|
-| **Energy calibration v1** from the documented set | needs CC0/CC BY/PD recordings this sandbox cannot download; constants are provisional | assemble the manifest, run `:library:calibrateEnergy`, replace the constants (see `calibration-set.md`) |
 | Windows determinism | CI | `Music analysis on Windows` step in App |
 | Analysis time on the phone | the user's device | measured from the app once gate 8 schedules it |
 | BPM confidence calibration on a labelled real-music set | the confidence is a score, not a probability, until then (C10) | with the same licensed set |

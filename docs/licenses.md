@@ -66,7 +66,7 @@ this repository).
 | Qwen2.5 0.5B / 1.5B Instruct (fallback) | Apache-2.0 | downloaded, only if a Qwen3 build does not load | as above |
 | Qwen2.5 3B Instruct | Qwen Research License: **non-commercial use only** | downloaded, opt-in | Fidelis is non-commercial; **must be removed if Fidelis ever becomes commercial**. Offered only after its exact licence text at the pinned revision has been read by a person (`licenceChecked`); the pin workflow records the licence file's SHA-256 for that review. Not checked yet, so not offered. |
 | tools/analysis-ref, tools/model-ref (NumPy, gguf-py) | BSD-3-Clause, MIT | developer tools only | never shipped |
-| Energy calibration set | CC0 / CC BY / public domain only | developer machine only | listed in `docs/evidence/streaming-dj/calibration-set.md`; not shipped |
+| Energy calibration set (78 tracks from the Internet Archive: 34 CC0, 23 public domain, 22 CC BY) | CC0 / CC BY / public domain only, checked per item | CI only, to compute constants | every file with its licence URL in `docs/evidence/streaming-dj/calibration-manifest.txt`; no audio is shipped or committed, only the derived percentiles |
 
 ## Rust crates (shipped), licence elections
 

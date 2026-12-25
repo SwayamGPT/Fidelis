@@ -1,12 +1,38 @@
 {
   "version": 1,
-  "provisional": true,
-  "note": "Provisional constants: set from the documented feature ranges before the calibration set was run. Replace with the output of tools/analysis-ref/calibrate.py over the calibration set in docs/evidence/streaming-dj/calibration-set.md (CC BY / CC0 / public domain only) before gate 7 passes.",
+  "provisional": false,
+  "files": 78,
+  "note": "Computed by CalibrateEnergy over the calibration set (docs/evidence/streaming-dj/calibration-set.md).",
   "features": {
-    "loudness":       { "p5": -32.0, "p95": -7.0,  "weight": 0.30, "invert": false },
-    "spectral_flux":  { "p5": 0.02,  "p95": 0.30,  "weight": 0.20, "invert": false },
-    "onset_density":  { "p5": 0.5,   "p95": 7.0,   "weight": 0.20, "invert": false },
-    "low_frequency":  { "p5": 0.02,  "p95": 0.45,  "weight": 0.15, "invert": false },
-    "loudness_range": { "p5": 2.0,   "p95": 18.0,  "weight": 0.15, "invert": true }
+    "loudness": {
+      "p5": -31.0506247861391,
+      "p95": -10.5001940507886,
+      "weight": 0.3,
+      "invert": false
+    },
+    "spectral_flux": {
+      "p5": 0.04387955115110265,
+      "p95": 0.38085933355345586,
+      "weight": 0.2,
+      "invert": false
+    },
+    "onset_density": {
+      "p5": 2.574622112771739,
+      "p95": 8.45947265625,
+      "weight": 0.2,
+      "invert": false
+    },
+    "low_frequency": {
+      "p5": 0.002215431038817126,
+      "p95": 0.8009275815587535,
+      "weight": 0.15,
+      "invert": false
+    },
+    "loudness_range": {
+      "p5": 1.029930527047,
+      "p95": 17.435406170646214,
+      "weight": 0.15,
+      "invert": true
+    }
   }
 }
