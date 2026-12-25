@@ -28,6 +28,7 @@ class HostTest {
                 val c = StrictParser.runCatching { constraints(h.generate("sys", "request $i", Grammars.constraints, seed = i)) }
                 assertTrue(c.isSuccess || c.exceptionOrNull() is Rejected, "parses or is rejected cleanly")
                 // The grammar only allows the schema; values out of range are the parser's job.
+                c.exceptionOrNull()?.let { e -> assertTrue(!e.message!!.contains("duplicate"), "the grammar never repeats a field: ${e.message}") }
             }
             var ok = 0
             repeat(10) { i -> if (runCatching { StrictParser.suggestions(h.generate("sys", "ideas $i", Grammars.suggestions, seed = i)) }.isSuccess) ok++ }

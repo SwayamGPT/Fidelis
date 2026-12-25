@@ -7,7 +7,7 @@
 |---|---|
 | Branch | `feature/dj` |
 | Date | 2026-12-24 |
-| Status | **Not passed yet.** The runtime, isolation, parser, grammars, constraints, download, admission, ideas and intro rules are built and pass on Linux with the real model host and a tiny test model. Open: **no Qwen model is pinned yet** (this sandbox cannot reach the model host; the pin workflow resolves them), so no real model has run; the Qwen2.5 3B licence text has not been read; all device measurements. |
+| Status | **Not passed yet.** Built and tested, including **real Qwen3 models through the whole path on CI**. Open: the Qwen2.5 3B licence text has not been read (so it is not offered), and all device measurements. |
 
 ## What was built
 - **Model host** (`native/model-host`): a small C++ program over **llama.cpp b13706** (`830f776c…`, MIT),
@@ -72,11 +72,36 @@
 | Intros: refused on bit-perfect, direct USB and exclusive outputs with the reason; no offline voice → text with the reason; not ready → skipped, never waited for | as listed | — | pass |
 | Full suites: dj-model 24, dj 18, analysis 19, library 56, torrent 53, stream 65, acquisition 60, soulseek 13, core-playback 38, desktop 37; Android compile + lint; desktop compile | 0 failures | 0 | pass |
 
+## Pins (resolved by the Pin DJ models workflow, 2026-12-25)
+Every catalogue entry now has its immutable revision, file, size and SHA-256, computed by CI from the official
+Qwen repositories (none typed in). Qwen3 0.6B and 1.7B use the **official Q8_0** files (0.64 / 1.83 GB): those
+repositories publish no Q4_K_M; Fidelis takes no third-party quantisation. Qwen3 4B and the Qwen2.5 entries are
+Q4_K_M. Qwen2.5 3B: pinned, its licence file's SHA-256 recorded, **not offered** until a person reads it.
+
+## Real models on CI (GitHub's Linux runner, 2 threads; not a device measurement)
+| | Qwen3 0.6B (Small) | Qwen3 1.7B (Medium) |
+|---|---|---|
+| Download + SHA-256 + GGUF check | 3.9 s (0.64 GB) | 12.3 s (1.83 GB) |
+| GGUF read by Fidelis | qwen3, 28 layers, KV width 1024 | qwen3, 28 layers, KV width 1024 |
+| Load in the host | 0.5 s | 0.6 s |
+| Time to first token (grammar on) | 165 ms | 426 ms |
+| One request, end to end | 4.3–4.8 s | 5.1–8.3 s |
+| Five plain requests → constraints | 4 of 5 | **5 of 5**, all sensible ("upbeat around 128 bpm" → 122–134 BPM; "calm music for reading" → energy ≤ 35; "bright and happy" → brightness 1.0) |
+| Intro | short, factual | factual, from the reasons given |
+| Ideas | none produced | real artists and songs (shown "not checked" until searched) |
+
+What the real models taught (fixed, each with tests):
+- the 0.6B model added **"C major"** to requests naming no key: key and mode are hard filters, so it ended
+  sessions. They are now kept only when the request's own words name them;
+- it **filled every numeric field** the same way (e.g. "calm" → energy 50–100). A field is now kept only when
+  the request concerns it and does not contradict its direction; explicit numbers ("128 bpm") always stay;
+- the constraints grammar **allowed a field to repeat**, and a model looped on it (the parser rejected it). The
+  grammar is now generated so each field appears at most once, in order.
+
 ## Not done yet (gate 9 does not pass without these)
 | Item | How |
 |---|---|
-| **Pin the models** (revision, file, size, SHA-256) | Actions → Pin DJ models; review; commit the result |
 | **Read the Qwen2.5 3B licence** at the pinned revision; then set `licenceChecked` | a person, with the licence file the pin run hashed |
-| A Qwen3 model through the whole path (download, load, requests, intros, ideas) on the phone and the PC | after pinning |
+| A Qwen3 model through the whole path on the phone and the PC (CI has run it on Linux) | the user's devices |
 | R3 measurements (p50/p95): download incl. an interrupted one, time to first token, latency, memory, battery and temperature over an hour | the user's devices |
 | Windows and Android host builds and the Windows model tests | the DJ model workflow (CI) |

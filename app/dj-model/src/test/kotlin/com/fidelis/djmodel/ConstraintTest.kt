@@ -75,6 +75,7 @@ class ConstraintTest {
         assertEquals(RequestConstraints(bpmMin = 115.0, bpmMax = 140.0, energyMin = 50.0, energyMax = 100.0), k("upbeat workout"))
         assertEquals(RequestConstraints(bpmMin = 115.0, bpmMax = 140.0), k("something around 128 bpm"))
         assertEquals(RequestConstraints(brightness = 0.2), k("something sad"))
+        assertEquals(RequestConstraints(), k("bright and happy"), "0.2 contradicts 'bright'")
         val calm = RequestConstraints(energyMax = 30.0)
         assertEquals(calm, ConstraintSolver.keepRelevant(calm, "calm music for reading"), "agreeing fields stay")
         assertEquals(RequestConstraints(), ConstraintSolver.keepRelevant(RequestConstraints(bpmMin = 120.0), "slow songs"), "'slow' with ≥ 110 BPM is dropped")

@@ -112,20 +112,27 @@ object Grammars {
     private const val WS = "ws ::= [ ]?\n"
     private const val NUM3 = "[0-9] | [1-9] [0-9] | [1-9] [0-9] [0-9]"
 
-    /** Any subset of the constraint fields, each at most once, in a fixed order. */
-    val constraints: String = """
-root ::= "{" ws ( fields )? ws "}"
-fields ::= field ( ws "," ws field ){0,6}
-field ::= bpmmin | bpmmax | emin | emax | bright | key | mode
-bpmmin ::= "\"bpm_min\":" ws n3
-bpmmax ::= "\"bpm_max\":" ws n3
-emin ::= "\"energy_min\":" ws n3
-emax ::= "\"energy_max\":" ws n3
-bright ::= "\"brightness\":" ws ( "0" | "0." [0-9] [0-9]? | "1" )
-key ::= "\"key\":" ws "\"" [A-G] ( "#" | "b" )? "\""
-mode ::= "\"mode\":" ws ( "\"major\"" | "\"minor\"" )
-n3 ::= $NUM3
-""".trimIndent() + "\n" + WS
+    /**
+     * Any subset of the constraint fields, each at most once, in a fixed order (generated: after field k only
+     * later fields may follow). A real model looped on a grammar that allowed repeats.
+     */
+    val constraints: String = run {
+        val fields = listOf(
+            "bpmmin" to "\"\\\"bpm_min\\\":\" ws n3", "bpmmax" to "\"\\\"bpm_max\\\":\" ws n3",
+            "emin" to "\"\\\"energy_min\\\":\" ws n3", "emax" to "\"\\\"energy_max\\\":\" ws n3",
+            "bright" to "\"\\\"brightness\\\":\" ws ( \"0\" | \"0.\" [0-9] [0-9]? | \"1\" )",
+            "key" to "\"\\\"key\\\":\" ws \"\\\"\" [A-G] ( \"#\" | \"b\" )? \"\\\"\"",
+            "mode" to "\"\\\"mode\\\":\" ws ( \"\\\"major\\\"\" | \"\\\"minor\\\"\" )")
+        val b = StringBuilder()
+        b.append("root ::= \"{\" ws ( ${fields.indices.joinToString(" | ") { "s$it" }} )? ws \"}\"\n")
+        for ((i, f) in fields.withIndex()) {
+            val later = (i + 1 until fields.size).joinToString(" | ") { "s$it" }
+            b.append("s$i ::= ${f.first}" + (if (later.isEmpty()) "" else " ( ws \",\" ws ( $later ) )?") + "\n")
+            b.append("${f.first} ::= ${f.second}\n")
+        }
+        b.append("n3 ::= $NUM3\n").append(WS)
+        b.toString()
+    }
 
     /** A short plain sentence (letters, digits, common punctuation; no markup characters). */
     val displayText: String = """

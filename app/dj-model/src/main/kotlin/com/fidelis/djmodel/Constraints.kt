@@ -87,6 +87,8 @@ object ConstraintSolver {
     private val BRIGHT = Regex("(?i)\\b(bright|dark|happy|sad|gloomy|sunny|cheerful|melanchol\\w*|moody|uplifting|somber|sombre|light)\\b")
     private val LOW_ENERGY = Regex("(?i)\\b(calm|chill|relax\\w*|quiet|soft|gentle|mellow|sleep\\w*|study\\w*|reading|focus\\w*|peaceful|ambient)\\b")
     private val HIGH_ENERGY = Regex("(?i)\\b(energetic|intense|loud|hard|heavy|party|workout|gym|hype|powerful|aggressive)\\b")
+    private val DARK = Regex("(?i)\\b(dark|sad|gloomy|melanchol\\w*|moody|somber|sombre)\\b")
+    private val LIGHT = Regex("(?i)\\b(bright|happy|sunny|cheerful|uplifting|light)\\b")
     private val SLOW = Regex("(?i)\\b(slow|slower|downtempo)\\b")
     private val FAST = Regex("(?i)\\b(fast|faster|upbeat|uptempo|dance|dancing|run|running)\\b")
 
@@ -104,6 +106,7 @@ object ConstraintSolver {
         if (!ENERGY.containsMatchIn(userText)) r = r.copy(energyMin = null, energyMax = null)
         else if ((LOW_ENERGY.containsMatchIn(userText) && (r.energyMin ?: 0.0) >= 50) || (HIGH_ENERGY.containsMatchIn(userText) && (r.energyMax ?: 100.0) <= 50)) r = r.copy(energyMin = null, energyMax = null)
         if (!BRIGHT.containsMatchIn(userText)) r = r.copy(brightness = null)
+        else if ((DARK.containsMatchIn(userText) && (r.brightness ?: 0.0) > 0.5) || (LIGHT.containsMatchIn(userText) && (r.brightness ?: 1.0) < 0.5)) r = r.copy(brightness = null)
         return r
     }
 
