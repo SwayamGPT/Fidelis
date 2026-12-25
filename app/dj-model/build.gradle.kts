@@ -26,5 +26,6 @@ tasks.test {
     // The model host built from native/model-host (CI builds it; locally: -Dfidelis.modelHost=<path>).
     (System.getProperty("fidelis.modelHost") ?: System.getenv("FIDELIS_MODEL_HOST"))?.let { systemProperty("fidelis.modelHost", it) }
     System.getenv("FIDELIS_REQUIRE_HOST")?.let { environment("FIDELIS_REQUIRE_HOST", it) }
+    System.getenv("FIDELIS_REAL_MODEL")?.let { environment("FIDELIS_REAL_MODEL", it) }
     testLogging { events("passed", "skipped", "failed"); exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
 }

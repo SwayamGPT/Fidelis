@@ -98,8 +98,14 @@ class DownloadTest {
 
     @Test fun the_catalogue_offers_only_pinned_models_and_the_memory_formula() {
         val c = Catalog.load()
-        assertTrue(c.models.none { it.offerable }, "nothing is offered until the pins are resolved (none were invented)")
-        assertTrue(c.byId("qwen2.5-3b")!!.nonCommercial)
+        assertTrue(c.models.all { it.pinned }, "every entry pinned by the pin workflow (revision, file, size, SHA-256)")
+        val nc = c.byId("qwen2.5-3b")!!
+        assertTrue(nc.nonCommercial && !nc.offerable, "the non-commercial model waits for its licence text to be read")
+        assertEquals(listOf("qwen3-0.6b", "qwen2.5-0.5b"), c.offered(4.0, windows = false).map { it.id }, "a 4 GB phone: the Small tier")
+        assertEquals("qwen3-0.6b", c.default(4.0, false)?.id)
+        assertEquals("qwen3-1.7b", c.default(8.0, false)?.id)
+        assertEquals("qwen3-1.7b", c.default(16.0, true)?.id, "Windows: Medium by default; Large is opt-in")
+        assertTrue(c.offered(16.0, true).any { it.id == "qwen3-4b" && it.optIn })
         // Qwen3 1.7B: ~1.1 GB weights + KV (2 × 28 × 2048 × 1024 × 2) + runtime + 512 MB on Android.
         val need = Admission.required(1_100_000_000, 28, 1024, windows = false)
         assertEquals(1_100_000_000L + 234_881_024L + (200L shl 20) + (512L shl 20), need)
