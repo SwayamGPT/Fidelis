@@ -63,7 +63,10 @@ jobs:
       - name: ":torrent:test (JNA load, transfer, owned handle; NativeHandleChannel on Windows)"
         working-directory: app
         shell: bash
-        run: ./gradlew --no-daemon :torrent:test -PtorrentNativeDir="$GITHUB_WORKSPACE/windows/fidelis-torrent/target/debug"
+        env:
+          # Gate 6: also streams a real CC BY file from archive.org (ArchiveLiveTest) and prints the timings.
+          FIDELIS_LIVE_ARCHIVE: "1"
+        run: ./gradlew --no-daemon :torrent:test -PtorrentNativeDir="$GITHUB_WORKSPACE/windows/fidelis-torrent/target/debug" -i | grep -E "live archive|FAILED|BUILD" ; test ${PIPESTATUS[0]} -eq 0
       - name: The JNA test really ran (not skipped)
         working-directory: app
         shell: bash

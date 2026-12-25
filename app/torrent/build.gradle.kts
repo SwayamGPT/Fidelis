@@ -33,6 +33,7 @@ val torrentNativeDir = (findProperty("torrentNativeDir") as String?)
 tasks.test {
     useJUnit()
     systemProperty("jna.library.path", torrentNativeDir)
+    System.getenv("FIDELIS_LIVE_ARCHIVE")?.let { environment("FIDELIS_LIVE_ARCHIVE", it) }
     systemProperty("fidelis.torrent.header", rootDir.resolve("../windows/fidelis-torrent/include/fidelis_torrent.h").absolutePath)
     testLogging { events("passed", "skipped", "failed"); exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
 }
