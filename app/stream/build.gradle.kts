@@ -33,4 +33,6 @@ tasks.test {
     systemProperty("fidelis.soak.minutes", System.getProperty("fidelis.soak.minutes") ?: "0.25")
     // A long soak must not be cut short by Gradle's own timeouts.
     if (System.getProperty("fidelis.soak.minutes") != null) maxHeapSize = "2g"
+    // A long soak prints its summary (rounds, seeks, frames checked, heap) to the CI log.
+    if (System.getProperty("fidelis.soak.minutes") != null) testLogging.showStandardStreams = true
 }

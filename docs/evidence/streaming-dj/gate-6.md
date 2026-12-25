@@ -75,10 +75,16 @@ on such a timeout, whether the stream was still opening or its full status, so t
   - the seek test paused before the last seek had played (it now waits for PLAYING or ENDED, and reports the
     engine state if it ever gets stuck).
 
+## Soak on CI (2026-12-25, run 51695061616, from `soak/r1`)
+| Platform | Length | Result |
+|---|---|---|
+| Linux (ubuntu-latest) | 120 min (job 2 h 1 min) | **pass**: no deadlock, no stale frame, the cache within its bound, heap growth within 1.5× + 32 MB |
+| Windows (windows-latest) | 120 min (job 2 h 3 min) | **pass**: the same checks |
+The per-run summary (rounds, seeks, frames checked, heap) did not reach the log; later soak runs print it.
+
 ## Still to do for this gate
 | Item | Who | How |
 |---|---|---|
-| Soak, 2–4 hours, Linux and Windows | the user starts it | Actions → Streaming soak → Run workflow (minutes 120) |
 | Real-device measurements, p50 and p95: start time and buffering, seeking, network loss and Retry, cache replay, Save to library, for Soulseek, BitTorrent and the Internet Archive | the user (phone and PC) | release build of `feature/streaming`; values recorded here only from real runs |
 | Android process killed during an active stream: cache consistent, resumes on next play | the user's phone | play a stream, `adb shell am kill com.fidelis.player` (or swipe away), play again |
 | Screenshots of Play, Now Playing strip, Settings | from the device builds | — |
