@@ -22,7 +22,8 @@ class CacheWriterService : Service() {
         val seed = intent.getLongExtra("seed", 1)
         Thread {
             File(dir).mkdirs()
-            File(dir, "pid").writeText(android.os.Process.myPid().toString())
+            // Written whole, then renamed: the test must never see an empty pid file.
+            File(dir, "pid.tmp").apply { writeText(android.os.Process.myPid().toString()) }.renameTo(File(dir, "pid"))
             val p = ManualProvider().apply { sizes["a"] = SIZE }
             val c = StreamController(RealFileOps(), File(dir, "cache").path, POLICY, listOf(p))
             c.open("manual", "a")
