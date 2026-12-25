@@ -88,10 +88,36 @@ into the stream cache and is killed (SIGKILL) at a random moment, 8 times. Every
 (0–1 050), every present block correct (30–1 098), invariants intact. **Pass.** The cache's crash safety is now
 verified on Linux (FaultyFs and real kills), Windows NTFS (CI) and Android (emulator); the phone itself remains.
 
+## More CI evidence (2026-12-25)
+**The streaming core on Android.** The whole `:stream` test suite (reads, generations, cancellation, deadlines,
+identity, durability with FaultyFs, accounting, the 3 000-operation lifecycle stress, streaming playback and a
+short soak) now also runs as instrumented tests on the Android 14 x86_64 emulator: 72 tests, all passing.
+
+**A real bug found there, fixed.** On Android the stress test crashed the app process: when a background
+(Save to library) transfer committed its last block, the controller joined the transfer's own thread. On the JVM
+this only stalled that thread for 5 s per completed background stream; on Android an interrupt during the wait
+was an uncaught `InterruptedException`, which kills the process. The writer's own thread no longer joins itself;
+the new JVM test failed on the old code (5 562 ms) and passes now.
+
+**Physical reservation (C4)** was a hook no app used; both apps now reserve: Android `posix_fallocate`
+(emulator ext4: not sparse, reads as zeros), Windows `FileAllocationInfo` (CI: allocation covers the file,
+reads as zeros). `clearCache` used to drop the hook; it keeps it now.
+
+**The torrent engine's stream lifecycle through JNI (C8)** on the emulator: removing a group ends a blocked read
+with REMOVED in 1 ms, the group is deleted only after its last stream closes, and a stale stream id is refused.
+
+**Archive against archive.org itself** (real redirects to storage nodes, Range and ETag), a CC BY 17 MB FLAC,
+on CI (not a device): first 64 KiB in 1.2 s (Linux) / 0.9 s (Windows); a seek to the middle 1.1 s / 0.3 s; the
+whole file 4.4 s / 13.9 s; complete with "integrity checked (matches the Archive's listed MD5)".
+
+**Screenshots** (Paparazzi, the app's own texts; not from a phone): `screenshots/stream-states.png` (streaming,
+buffering, retry, complete with stream info) and `screenshots/stream-sequential-light.png` (sequential mode,
+cache full, light theme). They showed an empty action row and a repeated line in the strip, both fixed.
+
 ## Still to do for this gate
 | Item | Who | How |
 |---|---|---|
 | Real-device measurements, p50 and p95: start time and buffering, seeking, network loss and Retry, cache replay, Save to library, for Soulseek, BitTorrent and the Internet Archive | the user (phone and PC) | release build of `feature/streaming`; values recorded here only from real runs |
 | Android process killed during an active stream: cache consistent, resumes on next play (the emulator passes; the phone remains) | the user's phone | play a stream, `adb shell am kill com.fidelis.player` (or swipe away), play again |
-| Screenshots of Play, Now Playing strip, Settings | from the device builds | — |
-| Archive streaming against archive.org itself (real redirects and ETags) | the user | play an Archive result on the phone and the PC |
+| Screenshots from the phone and the PC (rendered screenshots are in `screenshots/`) | the user | — |
+| Archive streaming on the phone and the PC (archive.org itself is verified from CI) | the user | play an Archive result on the phone and the PC |
