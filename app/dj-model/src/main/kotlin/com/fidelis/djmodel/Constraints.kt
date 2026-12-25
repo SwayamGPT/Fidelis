@@ -67,6 +67,21 @@ object ConstraintSolver {
         r.bright?.let { "brightness %.1f ± %.1f".format(java.util.Locale.ROOT, it, r.brightTol) },
     ).joinToString(", ")
 
+    /**
+     * Key and mode are hard filters (C13), so they are honoured only when the user's own words name them:
+     * a key letter written as a key ("A minor", "C major", "F# min", "key of D", "in Eb"), or the words major /
+     * minor for the mode alone ("a minor key", "something in major"). Anything else the model added is dropped.
+     * A real small model was seen adding "C major" to requests that named no key.
+     */
+    fun keepNamedKeyAndMode(c: RequestConstraints, userText: String): RequestConstraints {
+        val keyNamed = KEY_NAMED.containsMatchIn(userText)
+        val modeNamed = MODE_WORD.containsMatchIn(userText)
+        return c.copy(key = if (keyNamed) c.key else null, minor = if (modeNamed) c.minor else null)
+    }
+    // A capital key letter (so "a minor key" is not A), optionally sharp or flat, followed by a mode, or after "key of" / "in".
+    private val KEY_NAMED = Regex("(?:\\b(?:key of|in)\\s+[A-G](?:#|♯|b|♭)?(?![A-Za-z]))|(?:\\b[A-G](?:#|♯|b|♭)?\\s*(?:major|minor|maj|min)\\b)")
+    private val MODE_WORD = Regex("(?i)\\b(major|minor|maj|min)\\b")
+
     /** Requests the DJ cannot honour (spec §15): vocals. */
     private val VOCALS = Regex("(?i)\\b(vocals?|vocal-free|instrumental|singing|singer|lyrics|no voice|without voice|a cappella)\\b")
     fun vocalsRequested(userText: String) = VOCALS.containsMatchIn(userText)

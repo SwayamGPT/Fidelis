@@ -65,7 +65,8 @@ class DjModel(
         if (ConstraintSolver.vocalsRequested(userText)) msgs += ConstraintSolver.VOCALS_MESSAGE
         val text = StrictParser.text(userText.take(500), "request", 500) ?: return Request.Ordinary(msgs + "Say what you would like to hear")
         val out = gen(REQUEST_SYSTEM, text, Grammars.constraints, timeoutMs) ?: return Request.Ordinary(msgs + "The model did not answer: an ordinary session instead")
-        val c = try { StrictParser.constraints(out) } catch (e: Rejected) { return Request.Ordinary(msgs + "The model's answer was not usable: an ordinary session instead") }
+        val parsed = try { StrictParser.constraints(out) } catch (e: Rejected) { return Request.Ordinary(msgs + "The model's answer was not usable: an ordinary session instead") }
+        val c = ConstraintSolver.keepNamedKeyAndMode(parsed, text)
         if (c == RequestConstraints()) return Request.Ordinary(msgs)
         val r = ConstraintSolver.apply(tracks, c)
         msgs += r.messages
@@ -91,9 +92,12 @@ class DjModel(
     }
 
     companion object {
-        const val REQUEST_SYSTEM = "You turn a music request into JSON with only these optional fields: bpm_min, bpm_max (beats per minute), " +
-            "energy_min, energy_max (0 calm to 100 intense), brightness (0 dark to 1 bright), key (C to B), mode (major or minor). " +
-            "Use only what the request implies. Answer with the JSON only."
+        const val REQUEST_SYSTEM = "You turn a music request into JSON. Fields, all optional: bpm_min, bpm_max (tempo in beats per minute), " +
+            "energy_min, energy_max (0 = very calm, 100 = very intense), brightness (0 = dark, 1 = bright), key (C to B) and mode (major or minor). " +
+            "Include a field only when the request clearly asks for it. Never include key or mode unless the request names them. " +
+            "Examples: 'upbeat around 128 bpm' -> {\"bpm_min\": 122, \"bpm_max\": 134, \"energy_min\": 60}; " +
+            "'calm music for reading' -> {\"energy_max\": 35}; 'something in A minor' -> {\"key\": \"A\", \"mode\": \"minor\"}; " +
+            "'dark and slow' -> {\"bpm_max\": 95, \"brightness\": 0.2}. Answer with the JSON only."
         const val INTRO_SYSTEM = "You introduce the next song in one or two short, friendly sentences, using only the facts given. Do not invent anything. Answer with JSON {\"text\": ...}."
         const val IDEAS_SYSTEM = "Suggest up to 10 artists, and optionally songs, the listener might like, with a short reason each. Answer with JSON {\"items\": [...]}."
     }

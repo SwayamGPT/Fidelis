@@ -54,4 +54,17 @@ class ConstraintTest {
         assertTrue(ConstraintSolver.vocalsRequested("songs with female vocals"))
         assertTrue(!ConstraintSolver.vocalsRequested("upbeat dance music"))
     }
+
+    @Test fun key_and_mode_are_kept_only_when_the_user_names_them() {
+        val all = RequestConstraints(bpmMin = 120.0, key = 0, minor = false)
+        fun k(t: String) = ConstraintSolver.keepNamedKeyAndMode(all, t)
+        assertEquals(RequestConstraints(bpmMin = 120.0), k("something upbeat around 128 bpm"), "a model-invented key is dropped")
+        assertEquals(all, k("songs in C major"))
+        assertEquals(RequestConstraints(bpmMin = 120.0, key = 0), k("anything in the key of C"), "a key named without a mode keeps no mode")
+        assertEquals(RequestConstraints(bpmMin = 120.0, minor = false), k("a major key, please"), "mode alone")
+        val minorReq = RequestConstraints(key = 9, minor = true)
+        assertEquals(RequestConstraints(minor = true), ConstraintSolver.keepNamedKeyAndMode(minorReq, "a slow sad song in a minor key"), "lowercase 'a minor key' names the mode, not A")
+        assertEquals(minorReq, ConstraintSolver.keepNamedKeyAndMode(minorReq, "something in A minor"))
+        assertEquals(RequestConstraints(key = 6, minor = true), ConstraintSolver.keepNamedKeyAndMode(RequestConstraints(key = 6, minor = true), "F# min"))
+    }
 }
