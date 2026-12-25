@@ -243,6 +243,13 @@ jobs:
       - name: Desktop tests against the real DLL (simulated device)
         run: ./gradlew --no-daemon :desktop-app:test
 
+      - name: NTFS physical reservation really ran (C4, not skipped)
+        shell: bash
+        run: |
+          f=desktop-app/build/test-results/test/TEST-com.fidelis.desktop.acquire.NtfsAllocateTest.xml
+          grep -q 'skipped="0"' "$f" && grep -q 'failures="0"' "$f" && grep -q 'errors="0"' "$f"
+          grep -o "NTFS allocation: [^<]*" "$f" || true
+
       - name: Golden PCM and decoder tests on Windows (cross-platform determinism)
         run: ./gradlew --no-daemon :codec-flac:test :core-playback:test --tests "*CorePipelineTest*" --tests "*ChannelOrderTest*"
 
