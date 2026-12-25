@@ -7,7 +7,7 @@
 |---|---|
 | Branch | `feature/dj` |
 | Date | 2026-12-24 |
-| Status | **Not passed yet.** Built and tested, including **real Qwen3 models through the whole path on CI**. Open: the Qwen2.5 3B licence text has not been read (so it is not offered), and all device measurements. |
+| Status | **Not passed yet.** Built and tested, including **real Qwen3 models through the whole path on CI**. Open: all device measurements. The Qwen2.5 3B licence has been read: it allows research or evaluation only, so that model is not offered (see below). |
 
 ## What was built
 - **Model host** (`native/model-host`): a small C++ program over **llama.cpp b13706** (`830f776c…`, MIT),
@@ -77,6 +77,21 @@ Every catalogue entry now has its immutable revision, file, size and SHA-256, co
 Qwen repositories (none typed in). Qwen3 0.6B and 1.7B use the **official Q8_0** files (0.64 / 1.83 GB): those
 repositories publish no Q4_K_M; Fidelis takes no third-party quantisation. Qwen3 4B and the Qwen2.5 entries are
 Q4_K_M. Qwen2.5 3B: pinned, its licence file's SHA-256 recorded, **not offered** until a person reads it.
+
+## Qwen2.5 3B licence, read (2026-12-25)
+Fetched from the pinned revision by the *Read a model licence* workflow; its SHA-256 matches the recorded
+`ef52482b…`. It is the **Qwen RESEARCH LICENSE AGREEMENT** (19 September 2024). What matters for Fidelis:
+- **Use is limited to "Non-Commercial", defined as "for research or evaluation purposes only"** (1.i, 2.a). This
+  is narrower than "not for money": a free player using it for everyday listening is not research or evaluation.
+  Every user who downloads it accepts the agreement themselves (preamble), so the limit applies to them.
+- Redistribution needs a copy of the agreement, change notices, and the notice "Qwen is licensed under the Qwen
+  RESEARCH LICENSE AGREEMENT, Copyright (c) Alibaba Cloud. All Rights Reserved." (3). Fidelis does not
+  redistribute the file (each device downloads it from Qwen's repository), but would show both if offered.
+- Chinese law and the courts of Hangzhou govern it (8); the user indemnifies Alibaba Cloud (6.d).
+
+**Result: not offered** (`licenceChecked` stays false). Offering it as an opt-in labelled "for evaluation only"
+is possible, but it is the project owner's call; the specification's premise (allowed because Fidelis is
+non-commercial) does not hold on the actual text. Qwen3 4B (Apache-2.0) remains the large tier.
 
 ## Real models on CI (GitHub's Linux runner, 2 threads; not a device measurement)
 | | Qwen3 0.6B (Small) | Qwen3 1.7B (Medium) |
