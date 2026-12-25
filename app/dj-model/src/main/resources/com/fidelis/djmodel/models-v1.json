@@ -6,7 +6,7 @@
     "tag": "b13706",
     "licence": "MIT"
   },
-  "note": "Pinned by the 'Pin DJ models' workflow (run 2026-12-25) from the official Qwen repositories: immutable revision, file, size and SHA-256 computed from the files. Qwen3 0.6B and 1.7B use the official Q8_0 (their repositories publish no Q4_K_M). Qwen2.5 3B: its licence file (licenceSha256) was read on 2026-12-25; it limits use to research or evaluation (clause 1.i), which ordinary listening is not, so it stays not offered (licenceChecked false) unless the project owner decides otherwise.",
+  "note": "Pinned by the 'Pin DJ models' workflow (run 2026-12-25) from the official Qwen repositories: immutable revision, file, size and SHA-256 computed from the files. Qwen3 0.6B and 1.7B use the official Q8_0 (their repositories publish no Q4_K_M). Qwen2.5 3B: its licence file (licenceSha256) was read on 2026-12-25; it limits use to research or evaluation (clause 1.i), which ordinary listening is not, so it is not offered (licenceChecked false): the project owner decided so on 2026-12-25.",
   "models": [
     {
       "id": "qwen3-0.6b",

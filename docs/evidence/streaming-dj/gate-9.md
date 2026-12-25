@@ -7,7 +7,7 @@
 |---|---|
 | Branch | `feature/dj` |
 | Date | 2026-12-24 |
-| Status | **Not passed yet.** Built and tested, including **real Qwen3 models through the whole path on CI**. Open: all device measurements. The Qwen2.5 3B licence has been read: it allows research or evaluation only, so that model is not offered (see below). |
+| Status | **Not passed yet.** Built and tested, including **real Qwen3 models through the whole path on CI**. Open: all device measurements. Qwen2.5 3B: licence read (research or evaluation only); decided not to offer it. |
 
 ## What was built
 - **Model host** (`native/model-host`): a small C++ program over **llama.cpp b13706** (`830f776c…`, MIT),
@@ -94,9 +94,9 @@ Fetched from the pinned revision by the *Read a model licence* workflow; its SHA
   redistribute the file (each device downloads it from Qwen's repository), but would show both if offered.
 - Chinese law and the courts of Hangzhou govern it (8); the user indemnifies Alibaba Cloud (6.d).
 
-**Result: not offered** (`licenceChecked` stays false). Offering it as an opt-in labelled "for evaluation only"
-is possible, but it is the project owner's call; the specification's premise (allowed because Fidelis is
-non-commercial) does not hold on the actual text. Qwen3 4B (Apache-2.0) remains the large tier.
+**Decision (project owner, 2026-12-25): not offered** (`licenceChecked` stays false). The specification's premise
+(allowed because Fidelis is non-commercial) does not hold on the actual text, and Qwen3 4B (Apache-2.0) already
+covers the large tier.
 
 ## Real models on CI (GitHub's Linux runner, 2 threads; not a device measurement)
 | | Qwen3 0.6B (Small) | Qwen3 1.7B (Medium) |
@@ -124,7 +124,6 @@ What the real models taught (fixed, each with tests):
 ## Not done yet (gate 9 does not pass without these)
 | Item | How |
 |---|---|
-| Decide on Qwen2.5 3B: its licence (read, above) allows research or evaluation only; not offered unless the project owner chooses an evaluation-only opt-in | the project owner |
 | A Qwen3 model through the whole path on the phone and the PC (CI has run it on Linux) | the user's devices |
 | R3 measurements (p50/p95): download incl. an interrupted one, time to first token, latency, memory, battery and temperature over an hour | the user's devices |
 | Windows and Android host builds and the Windows model tests | done: the DJ model workflow (CI) |
