@@ -4,6 +4,9 @@ name: Pin DJ models
 # host itself. Run by hand; review the result and commit it. Nothing is pinned by hand or guessed.
 on:
   workflow_dispatch:
+  # Also on push to pin-models/<name> (before the workflow reaches main).
+  push:
+    branches: ["pin-models/**"]
 
 permissions:
   contents: read
