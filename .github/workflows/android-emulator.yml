@@ -5,7 +5,7 @@ name: Android emulator
 on:
   push:
     branches: ["**"]
-    paths: ["app/stream/**", "app/android-app/src/androidTest/**", "app/android-app/src/debug/**", "app/android-app/build.gradle.kts", "app/android-app/src/main/kotlin/com/fidelis/player/acquire/**", ".github/workflows/android-emulator.yml"]
+    paths: ["app/stream/**", "app/torrent/**", "app/dj-model/**", "native/model-host/**", "windows/fidelis-torrent/**", "app/android-app/src/androidTest/**", "app/android-app/src/debug/**", "app/android-app/build.gradle.kts", "app/android-app/src/main/kotlin/com/fidelis/player/acquire/**", ".github/workflows/android-emulator.yml"]
   workflow_dispatch:
 
 permissions:
@@ -33,6 +33,25 @@ jobs:
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018" "cmake;3.22.1" > /dev/null
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: windows/fidelis-torrent
+      - name: BitTorrent engine for the emulator (libfidelis_torrent.so, x86_64)
+        working-directory: windows/fidelis-torrent
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018"
+          rustup target add x86_64-linux-android
+          cargo install cargo-ndk --locked
+          cargo ndk -t x86_64 --platform 34 -o ../../app/android-app/src/main/jniLibs build --release
+      - name: DJ model host for the emulator (libfidelis_model_host.so, x86_64), where the branch has it
+        run: |
+          [ -d ../native/model-host ] || { echo "no model host on this branch"; exit 0; }
+          NDK="$ANDROID_HOME/ndk/27.2.12479018"
+          cmake -S ../native/model-host -B ../build-model-x86_64 -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=x86_64 -DANDROID_PLATFORM=android-34 -DCMAKE_BUILD_TYPE=Release -DGGML_OPENMP=OFF
+          cmake --build ../build-model-x86_64 --target fidelis-model-host -j 4
+          mkdir -p android-app/src/main/jniLibs/x86_64
+          cp ../build-model-x86_64/libfidelis_model_host.so android-app/src/main/jniLibs/x86_64/
       - name: Build the debug and test APKs (with x86_64 for the emulator)
         run: ./gradlew --no-daemon :android-app:assembleDebug :android-app:assembleDebugAndroidTest -PemulatorAbi=x86_64
       - name: Instrumented tests on the emulator
@@ -42,4 +61,4 @@ jobs:
           arch: x86_64
           target: google_apis
           working-directory: app
-          script: ./gradlew --no-daemon :android-app:connectedDebugAndroidTest -PemulatorAbi=x86_64 && (adb logcat -d | grep -E "cache kill test|fallocate test|stress:|soak:" || true)
+          script: ./gradlew --no-daemon :android-app:connectedDebugAndroidTest -PemulatorAbi=x86_64 && (adb logcat -d | grep -E "cache kill test|fallocate test|torrent jni test|model host test|stress:|soak:" || true)
