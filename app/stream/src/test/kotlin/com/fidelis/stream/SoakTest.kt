@@ -13,7 +13,6 @@ import com.fidelis.playback.PlaybackListener
 import com.fidelis.playback.QueueItem
 import java.io.ByteArrayOutputStream
 import java.io.File
-import java.lang.management.ManagementFactory
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.Collections
@@ -101,7 +100,7 @@ class SoakTest {
         val end = System.currentTimeMillis() + (minutes * 60_000).toLong()
         val heap = mutableListOf<Long>()
         var rounds = 0; var seeks = 0; var nexts = 0; var framesChecked = 0L
-        val mx = ManagementFactory.getMemoryMXBean()
+        val rt = Runtime.getRuntime()
         while (System.currentTimeMillis() < end || rounds < 2) {
             rounds++
             val sink = Sink(speed = 8.0); val rec = Rec()
@@ -130,7 +129,7 @@ class SoakTest {
                 engine.close()
             }.apply { start() }
             t.join(120_000)
-            if (t.isAlive) fail("deadlock in round $rounds:\n" + ManagementFactory.getThreadMXBean().dumpAllThreads(true, true).joinToString("\n"))
+            if (t.isAlive) fail("deadlock in round $rounds:\n" + threadDump())
             items.forEach { it.stream?.release() }
             // No stale audio: every run of consecutive frames starts at a track start or a seek target, and
             // every frame belongs to a track of this queue.
@@ -149,7 +148,7 @@ class SoakTest {
             val disk = File(dir).walkTopDown().filter { it.isFile }.sumOf { it.length() }
             assertTrue(disk <= quota + (128L shl 20) + (1L shl 20), "the cache stays bounded: $disk bytes on disk")
             System.gc(); Thread.sleep(20)
-            heap += mx.heapMemoryUsage.used
+            heap += rt.totalMemory() - rt.freeMemory()
         }
         c.close()
         val q = maxOf(1, heap.size / 4)

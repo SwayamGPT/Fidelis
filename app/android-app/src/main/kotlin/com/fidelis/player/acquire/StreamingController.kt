@@ -19,7 +19,8 @@ object StreamingController {
         if (hub != null) return
         app = ctx.applicationContext
         hub = StreamingHub(File(app.filesDir, "stream-cache"), { AcquireController.soulseekClient() }, { TorrentController.service?.streamEngine() },
-            prefs.getLong("quota", StreamingHub.DEFAULT_QUOTA), reservedShare = prefs.getFloat("reserved", 0.25f).toDouble())
+            prefs.getLong("quota", StreamingHub.DEFAULT_QUOTA), fileOps = com.fidelis.stream.RealFileOps(Fallocate),
+            reservedShare = prefs.getFloat("reserved", 0.25f).toDouble())
     }
 
     fun quota(): Long = prefs.getLong("quota", StreamingHub.DEFAULT_QUOTA)

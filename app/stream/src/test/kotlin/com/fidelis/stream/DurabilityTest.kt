@@ -142,6 +142,8 @@ class DurabilityTest {
      * SIGKILL at a random moment; the parent recovers. (Linux evidence only, C15.)
      */
     @Test fun a_killed_process_on_a_real_file_system_recovers_consistently() {
+        // Android runs its own kill test with a real app process (CacheProcessKillTest); no child JVM there.
+        org.junit.Assume.assumeFalse(System.getProperty("java.vm.vendor").orEmpty().contains("Android"))
         val runs = maxOf(5, iterations / 30)
         repeat(runs) { run ->
             val dir = tempRoot()
