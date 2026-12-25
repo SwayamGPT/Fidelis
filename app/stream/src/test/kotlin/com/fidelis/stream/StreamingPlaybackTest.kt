@@ -258,6 +258,28 @@ class StreamingPlaybackTest {
         c.close()
     }
 
+    /**
+     * C7 with crossfade on: the incoming track is not ready when the fade starts, so the fade is abandoned. Its
+     * mixed part still plays and the incoming track loses nothing, so the output is exactly A + B − fade. (The
+     * old engine discarded the half-mixed buffer: short by up to a whole fade, as Windows CI caught.)
+     */
+    @Test fun an_abandoned_crossfade_loses_no_audio() {
+        val (fa, _) = wav(44100 * 2)
+        val (fb, _) = wav(44100 * 2, offset = 1_000_000)
+        val p = FakeStreamProvider().apply { addContent("a", fa, FakeBehavior(bytesPerSecond = 4_000_000)); addContent("b", fb, FakeBehavior(bytesPerSecond = 90_000)) }
+        val c = controller(p)
+        val sink = Sink(speed = 4.0); val rec = Rec()
+        PlaybackEngine(sink, exact, rec, positionIntervalMs = 20, crossfadeMs = { 300 }).use { e ->
+            e.setQueue(listOf(StreamItem(c, "fake", "a").queueItem("a", "A"), StreamItem(c, "fake", "b").queueItem("b", "B")))
+            waitUntil(60_000, "end") { rec.state == PlayState.ENDED }
+        }
+        assertTrue(PlayState.BUFFERING in rec.states, "track b was not ready at the transition: ${rec.states}")
+        val frames = sink.all().size / 4
+        val expected = 44100 * 4 - 44100 * 3 / 10
+        assertTrue(frames in expected - 2048..expected + 2048, "frames $frames, expected about $expected (A + B − fade)")
+        c.close()
+    }
+
     @Test fun crossfade_works_between_two_streams() {
         val (fa, _) = wav(44100 * 2)
         val (fb, _) = wav(44100 * 2, offset = 1_000_000)

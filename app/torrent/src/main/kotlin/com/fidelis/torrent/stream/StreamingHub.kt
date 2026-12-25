@@ -28,7 +28,10 @@ class StreamingHub(
     /** A platform hook (Android: posix_fallocate) for physical reservation (C4); null on the JVM. */
     fileOps: com.fidelis.stream.FileOps = RealFileOps(),
     archive: ArchiveStreamProvider = ArchiveStreamProvider(),
+    /** Share of the cache reserved for the current and next streams (C5). */
+    reservedShare: Double = 0.25,
 ) : AutoCloseable {
+    @Volatile var reservedShare: Double = reservedShare.coerceIn(0.1, 0.5); private set
     val resources = ResourceManager()
     val soulseekProvider = SoulseekStreamProvider(soulseek)
     val torrentProvider = TorrentStreamProvider(torrent)
@@ -38,7 +41,7 @@ class StreamingHub(
     private val items = ConcurrentHashMap<String, StreamItem>()
 
     private fun newController(ops: com.fidelis.stream.FileOps) =
-        StreamController(ops, cacheDir.path, CachePolicy(quotaBytes = quotaBytes), listOf(soulseekProvider, torrentProvider, archiveProvider))
+        StreamController(ops, cacheDir.path, CachePolicy(quotaBytes = quotaBytes, reservedShare = reservedShare), listOf(soulseekProvider, torrentProvider, archiveProvider))
 
     /** Where a queue item streams from, for the source chip ("Streaming · Soulseek"). */
     fun sourceName(item: QueueItem): String? = (item.stream as? StreamItem)?.let { com.fidelis.stream.StreamLabels.sourceName(it.provider) }
@@ -98,6 +101,32 @@ class StreamingHub(
     fun bufferedSeconds(item: QueueItem): Double? = status(item)?.bufferedAheadSeconds
 
     fun setQuota(bytes: Long) { quotaBytes = bytes.coerceIn(MIN_QUOTA, MAX_QUOTA) }
+    /** Like the quota, applies after Clear or a restart (the cache's accounting is fixed while it runs). */
+    fun setReservedShare(share: Double) { reservedShare = share.coerceIn(0.1, 0.5) }
+
+    /** Stream info (spec §8): what the expandable section shows. */
+    data class StreamInfo(val rateBytesPerSecond: Long?, val bufferedSeconds: Double?, val cache: String, val integrity: String?, val mode: String?)
+
+    private val rateSamples = ConcurrentHashMap<String, Pair<Long, Long>>() // item id → (time ns, committed bytes)
+
+    fun streamInfo(item: QueueItem): StreamInfo? {
+        val st = status(item) ?: return null
+        val total = st.bufferedRanges.sumOf { it.last - it.first + 1 }
+        val now = System.nanoTime()
+        val prev = rateSamples.put(item.id, now to total)
+        val rate = prev?.let { (t, b) -> if (now - t > 200_000_000) ((total - b).coerceAtLeast(0) * 1_000_000_000L / (now - t)) else null }
+        val cache = when {
+            st.ring -> st.ringWindowSeconds?.let { (a, b) -> "Cache full: this song won't be kept (≈ ${a.toInt()} s ahead · ${b.toInt()} s back)" } ?: "Cache full: this song won't be kept"
+            st.state == SourceState.COMPLETE -> "Kept in the stream cache"
+            else -> "${total * 100 / maxOf(1, st.size)} % in the stream cache"
+        }
+        val integrity = when (st.state) {
+            SourceState.COMPLETE -> st.note
+            SourceState.INTEGRITY_FAILURE -> "Damaged"
+            else -> when ((item.stream as? StreamItem)?.provider) { "bittorrent" -> "Pieces verified so far"; "soulseek" -> "Source not verified"; else -> null }
+        }
+        return StreamInfo(rate, st.bufferedAheadSeconds, cache, integrity, st.note?.takeIf { st.state != SourceState.COMPLETE })
+    }
 
     /** Clears the stream cache (entries in use are kept). */
     fun clearCache() {

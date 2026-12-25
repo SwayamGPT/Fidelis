@@ -44,6 +44,17 @@ copied its callbacks with `toList()` (size, then `get(0)`), and a read unregiste
 Fixed by iterating the list's own snapshot and claiming each callback by removing it (also stops a callback
 running twice). `CancellationTokenTest` fails on the old code (round 124 of 2000) and passes on the new.
 
+**A second bug found by Windows CI: crossfade lost audio when a track buffered.** On entering BUFFERING the
+engine reset the crossfader: during a fade that threw away the half-mixed buffer (the incoming track's start
+too), and outside a fade it threw away the 300 ms the crossfader holds back, so a stall mid-song cut 300 ms.
+Now the fade is abandoned as C7 says (its mixed part plays, only the outgoing remainder is dropped) and nothing
+is dropped outside a fade. `CrossfadeTest` (exact frame accounting) and
+`an_abandoned_crossfade_loses_no_audio` (the old engine is ~4 100 frames short; the new one exact) cover it.
+
+**Also added for §8:** an expandable stream info (rate, buffered seconds, cache state including a ring's
+real window, integrity, the provider's note such as Range mode) on both Now Playing strips, and the reserved
+share (10 / 25 / 50 %, at least 512 MB) in Settings → Downloads on both apps.
+
 ## CI (Linux and Windows)
 - **4ba6984:** App (Linux tests and lint, Windows player including the stream suite on NTFS), Android and
   Audio tests: all **success**. **131a783:** Torrent engine (Rust engine, Kotlin provider over JNA on

@@ -100,6 +100,10 @@ fun StreamCachePreferences() {
     Row2("Stream cache", "Songs you play without downloading. ${"%.1f".format(java.util.Locale.ROOT, used / gb.toDouble())} GB used.") {
         Pick(quota, listOf(1 * gb, 2 * gb, 5 * gb, 10 * gb, 20 * gb), { "${it / gb} GB" }) { v -> quota = v; com.fidelis.player.acquire.StreamingController.setQuota(v) }
     }
+    var reserved by remember { mutableStateOf(com.fidelis.player.acquire.StreamingController.reservedShare()) }
+    Row2("Kept for playing and next", "Part of the cache only the current and next songs may use (at least 512 MB).") {
+        Pick(reserved, listOf(0.1, 0.25, 0.5), { "${(it * 100).toInt()} %" }) { v -> reserved = v; com.fidelis.player.acquire.StreamingController.setReservedShare(v) }
+    }
     Row2("Clear the stream cache", "Songs being played are kept.") {
         androidx.compose.material3.TextButton(onClick = { com.fidelis.player.acquire.StreamingController.clearCache(); used = com.fidelis.player.acquire.StreamingController.hub?.usedBytes() ?: 0L }) { Text("Clear") }
     }

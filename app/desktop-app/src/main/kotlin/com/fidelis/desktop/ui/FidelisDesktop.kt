@@ -255,6 +255,13 @@ private fun StreamStrip(app: DesktopApp, ui: PlayerUi) {
             else -> Fx.c.onSurface })
         hub.bufferedSeconds(item)?.let { Text("%.0f s buffered ahead".format(java.util.Locale.ROOT, it), style = MaterialTheme.typography.bodySmall, color = Fx.c.textTertiary) }
         hub.status(item)?.note?.takeIf { !label.contains(it) }?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Fx.c.textTertiary) }
+        var info by remember { mutableStateOf(false) }
+        TextButton(onClick = { info = !info }) { Text(if (info) "Hide stream info" else "Stream info", color = accent) }
+        if (info) hub.streamInfo(item)?.let { si ->
+            listOfNotNull(si.rateBytesPerSecond?.let { "Rate: ${"%.0f".format(java.util.Locale.ROOT, it / 1024.0)} KB/s" },
+                si.bufferedSeconds?.let { "Buffered: ${"%.0f".format(java.util.Locale.ROOT, it)} s ahead" },
+                "Cache: ${si.cache}", si.integrity?.let { "Integrity: $it" }, si.mode).forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = Fx.c.textTertiary) }
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (ui.state == PlayState.RETRY_REQUIRED || ui.state == PlayState.SOURCE_UNAVAILABLE)
                 TextButton(onClick = { app.player?.retryStream() }) { Text("Retry", color = accent) }

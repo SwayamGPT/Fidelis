@@ -77,6 +77,10 @@ fun StreamCacheSettings(app: DesktopApp) {
     SettingRow("Stream cache", "Songs you play without downloading. ${"%.1f".format(java.util.Locale.ROOT, used / gb.toDouble())} GB used. A new size applies after Clear or a restart.") {
         Choice(quota, listOf(1 * gb, 2 * gb, 5 * gb, 10 * gb, 20 * gb), { "${it / gb} GB" }) { v -> quota = v; app.acquire.setStreamQuota(v) }
     }
+    var reserved by remember { mutableStateOf(app.acquire.streamReservedShare()) }
+    SettingRow("Kept for playing and next", "Part of the cache only the current and next songs may use (at least 512 MB).") {
+        Choice(reserved, listOf(0.1, 0.25, 0.5), { "${(it * 100).toInt()} %" }) { v -> reserved = v; app.acquire.setStreamReservedShare(v) }
+    }
     SettingRow("Clear the stream cache", "Songs being played are kept.") {
         androidx.compose.material3.TextButton(onClick = { app.acquire.streaming.clearCache(); used = app.acquire.streaming.usedBytes() }) { Text("Clear") }
     }

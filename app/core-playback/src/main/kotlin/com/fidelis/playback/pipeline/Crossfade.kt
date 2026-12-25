@@ -22,7 +22,23 @@ class Crossfade(private val layout: PcmLayout, val frames: Int) {
     private val a = IntArray(1024 * 8); private val b = IntArray(1024 * 8)
     private var rng = 0x2545F4914F6CDD1DL
 
+    /** A seek or flush: everything held is discarded (it belongs to the old position). */
     fun reset() { tailLen = 0; mixWith = null; mixed = 0 }
+
+    /**
+     * C7: a track buffers during a crossfade, so the fade is abandoned. What is already mixed is kept (returned in
+     * [result], to be written), the outgoing track's unmixed remainder is dropped, and the incoming track
+     * continues with nothing of its own lost. Outside a fade nothing is dropped: the held-back end of the
+     * playing track stays (it plays when the track resumes). Returns the bytes to write.
+     */
+    fun abandon(): Int {
+        val prev = mixWith ?: return 0
+        ensure(mixed)
+        System.arraycopy(prev, 0, outBuf, 0, mixed)
+        val k = mixed
+        mixWith = null; mixed = 0
+        return k
+    }
 
     /** Passes a rendered chunk through; returns the bytes to write now (in [result], length returned). */
     fun process(chunk: ByteArray, len: Int): Int {
