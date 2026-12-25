@@ -109,7 +109,10 @@ class ProgressiveSourceTest {
         val h = c.open("fake", "a")
         val t0 = System.nanoTime()
         assertIs<ReadResult.Unavailable>(h.source().read(50_000, ByteArray(10), 0, 10, h.readContext()))
-        assertTrue(System.nanoTime() - t0 < 250_000_000)
+        // "At once": answered without waiting out the read deadline (2 s here). A busy Windows runner once took
+        // over 250 ms to answer, so the bound is the deadline's margin, not a fixed short time.
+        val ms = (System.nanoTime() - t0) / 1_000_000
+        assertTrue(ms < 1_000, "unavailable in $ms ms, without waiting for the 2000 ms read deadline")
         assertEquals(SourceState.SOURCE_UNAVAILABLE, h.status().state)
         h.close(CloseMode.CANCEL_TRANSFER); c.close()
     }
