@@ -256,7 +256,7 @@ class StreamController(
         override val blockCount get() = rec.entry.blockCount
         override fun commit(index: Int, bytes: ByteArray): Boolean {
             val ok = rec.entry.commit(ticket, index, bytes)
-            if (ok && rec.pool != Pool.RING && rec.entry.missingFrom(0) == null) onFull(rec)
+            if (ok && rec.pool != Pool.RING && rec.entry.missingFrom(0) == null) onFull(rec, onWriterThread = true)
             return ok
         }
         override fun missingFrom(from: Int) = rec.entry.missingFrom(from)
@@ -266,19 +266,29 @@ class StreamController(
         override fun integrityFailure(why: String) = rec.entry.integrityFailure(why)
     }
 
-    private fun onFull(rec: Record) {
+    /**
+     * The entry is full. A background transfer then ends. [onWriterThread]: called from the transfer's own
+     * commit, which must not join itself (it would wait out writerJoinMs, and an interrupt during that wait
+     * killed the Android app with an uncaught InterruptedException). Its ticket is revoked, so nothing more lands.
+     */
+    private fun onFull(rec: Record, onWriterThread: Boolean = false) {
         if (rec.entry.tryComplete { rec.provider.verifyComplete(EntrySource(rec.entry), rec.entry.desc) })
-            lock.withLock { background[rec.entry.key] }?.finish(cancel = false)
+            lock.withLock { background[rec.entry.key] }?.finish(cancel = false, join = !onWriterThread)
+    }
+
+    /** Joins a provider writer (C1 step 3); an interrupt ends the wait but is kept for the caller. */
+    private fun joinWriter(t: Transfer?) {
+        try { t?.join(policy.writerJoinMs) } catch (e: InterruptedException) { Thread.currentThread().interrupt() }
     }
 
     /** The owner of a transfer that outlives its handle (KEEP_TRANSFER, C1). */
     private inner class Background(val rec: Record, val transfer: Transfer?, val writer: Writer) {
         private var done = false
-        fun finish(cancel: Boolean) {
+        fun finish(cancel: Boolean, join: Boolean = true) {
             lock.withLock { if (done) return; done = true }
             if (cancel) transfer?.cancel()
             rec.entry.revoke(writer.ticket)
-            transfer?.join(policy.writerJoinMs)
+            if (join) joinWriter(transfer)
             rec.entry.flush()
             lock.withLock { background.remove(rec.entry.key); release(rec, null) }
         }
@@ -356,7 +366,7 @@ class StreamController(
             }
             transfer?.cancel()           // 2. stop the provider writer
             entry.revoke(writer.ticket)  //    nothing it sends from now on can land
-            transfer?.join(policy.writerJoinMs) // 3. join: no in-flight commit
+            joinWriter(transfer)         // 3. join: no in-flight commit
             entry.flush()                // 4. final checkpoint and index
             release(rec, role)           // 5. only then release the lease
         }
