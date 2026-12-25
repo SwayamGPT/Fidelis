@@ -189,4 +189,24 @@ class CacheAccountingTest {
         assertTrue(c.entry(SourceKey("manual", "m"))!!.let { !it.invalid && it.bitmap().isEmpty })
         h2.close(CloseMode.CANCEL_TRANSFER); c.close()
     }
+
+    /**
+     * Found on the Android emulator: a background transfer that finished on its own thread joined itself,
+     * stalling that thread for writerJoinMs (5 s) and crashing the Android app if interrupted meanwhile.
+     */
+    @Test fun a_background_transfer_that_completes_does_not_join_itself() {
+        val (c, p) = setup(2, behavior = FakeBehavior(bytesPerSecond = 400_000))
+        val key = SourceKey("fake", "s0")
+        val h = c.open("fake", "s0")
+        val writer = p.transfers.single().thread // finished transfers leave the list: take it now
+        val t0 = System.nanoTime()
+        h.close(CloseMode.KEEP_TRANSFER)
+        assertTrue(key in c.backgroundKeys(), "a background owner took the transfer")
+        // 200 KB at 400 KB/s is about 0.5 s; the background owner is released only after its join returns.
+        waitUntil(10_000, "background completion") { c.entry(key)?.complete == true && key !in c.backgroundKeys() }
+        writer.join(10_000)
+        val ms = (System.nanoTime() - t0) / 1_000_000
+        assertTrue(!writer.isAlive && ms < 3_000, "background transfer done and its thread ended ${ms} ms after the hand-over (a self-join adds 5000 ms)")
+        c.close()
+    }
 }
