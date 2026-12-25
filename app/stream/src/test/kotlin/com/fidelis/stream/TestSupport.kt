@@ -43,7 +43,15 @@ fun readAll(h: StreamHandle, chunk: Int = 3000, timeoutMs: Long = 20_000): ByteA
 
 fun expected(p: FakeStreamProvider, ref: String, size: Long, version: Int = p.version(ref)) = ByteArray(size.toInt()) { p.byteAt(ref, it.toLong(), version) }
 
-fun waitUntil(timeoutMs: Long = 10_000, what: String = "condition", cond: () -> Boolean) {
+fun waitUntil(timeoutMs: Long = 10_000, what: String = "condition", state: () -> String = { "" }, cond: () -> Boolean) {
     val end = System.currentTimeMillis() + timeoutMs
-    while (!cond()) { if (System.currentTimeMillis() > end) fail("timed out waiting for $what"); Thread.sleep(5) }
+    while (!cond()) {
+        if (System.currentTimeMillis() > end) {
+            // A rare Windows-only start-up stall: say where every thread was, so the next one can be diagnosed.
+            val dump = Thread.getAllStackTraces().entries.filter { it.key.isAlive }.sortedBy { it.key.name }.joinToString("\n") { (t, st) ->
+                "  thread \"${t.name}\" ${t.state}" + st.take(14).joinToString("") { "\n      at $it" } }
+            fail("timed out waiting for $what ${state()}\n$dump")
+        }
+        Thread.sleep(5)
+    }
 }
