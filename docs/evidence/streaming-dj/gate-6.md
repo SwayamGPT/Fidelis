@@ -55,6 +55,12 @@ is dropped outside a fade. `CrossfadeTest` (exact frame accounting) and
 real window, integrity, the provider's note such as Range mode) on both Now Playing strips, and the reserved
 share (10 / 25 / 50 %, at least 512 MB) in Settings → Downloads on both apps.
 
+**Open: an intermittent start-up stall on a Windows runner.** In one Windows run (c99a432), two playback tests
+never left BUFFERING at their start within 20 s, with no error; the rerun passed, and the same code passed on
+`feature/dj` minutes earlier. Unexplained: either the stream's open (creating and reserving cache files) was
+very slow on that runner, or the engine waited on a condition that never came true. The tests now report,
+on such a timeout, whether the stream was still opening or its full status, so the next occurrence decides it.
+
 ## CI (Linux and Windows)
 - **4ba6984:** App (Linux tests and lint, Windows player including the stream suite on NTFS), Android and
   Audio tests: all **success**. **131a783:** Torrent engine (Rust engine, Kotlin provider over JNA on
