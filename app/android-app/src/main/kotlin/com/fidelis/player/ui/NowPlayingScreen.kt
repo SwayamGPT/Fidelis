@@ -271,15 +271,17 @@ fun StreamStripView(label: String, state: com.fidelis.playback.PlayState, buffer
             Text(it, style = MaterialTheme.typography.bodySmall, color = Fx.c.textTertiary)
         }
         var open by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(infoOpen) }
-        androidx.compose.material3.TextButton(onClick = { open = !open }) { Text(if (open) "Hide stream info" else "Stream info", color = accent) }
         if (open) info?.let { si ->
             val lines = listOfNotNull(
                 si.rateBytesPerSecond?.let { "Rate: ${"%.0f".format(java.util.Locale.ROOT, it / 1024.0)} KB/s" },
                 si.bufferedSeconds?.let { "Buffered: ${"%.0f".format(java.util.Locale.ROOT, it)} s ahead" },
-                "Cache: ${si.cache}", si.integrity?.let { "Integrity: $it" }, si.mode)
-            for (l in lines) Text(l, style = MaterialTheme.typography.bodySmall, color = Fx.c.textTertiary)
+                "Cache: ${si.cache}", si.integrity?.let { "Integrity: $it" }, si.mode?.takeIf { it != note })
+            Column(Modifier.padding(top = 6.dp)) { for (l in lines) Text(l, style = MaterialTheme.typography.bodySmall, color = Fx.c.textTertiary) }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
+        // One row: the info toggle and the actions (no empty row when there is nothing to do).
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(top = 2.dp)) {
+            if (info != null) androidx.compose.material3.TextButton(onClick = { open = !open }, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 0.dp)) {
+                Text(if (open) "Hide stream info" else "Stream info", color = accent) }
             if (state == com.fidelis.playback.PlayState.RETRY_REQUIRED || state == com.fidelis.playback.PlayState.SOURCE_UNAVAILABLE)
                 androidx.compose.material3.TextButton(onClick = onRetry) { Text("Retry", color = accent) }
             if (canSave) androidx.compose.material3.TextButton(onClick = onSave) { Text("Save to library", color = accent) }

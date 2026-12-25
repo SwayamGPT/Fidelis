@@ -36,17 +36,18 @@ class StreamingDjShotsTest {
     }
 
     @Test fun streamStates() = shot("stream-states") {
-        StreamStripView("Streaming · Soulseek · source not verified", PlayState.PLAYING, 42.0, null, null, canSave = true, onRetry = {}, onSave = {})
-        StreamStripView("Buffering · BitTorrent", PlayState.BUFFERING, 3.0, "Pieces verified so far", null, canSave = false, onRetry = {}, onSave = {})
-        StreamStripView("Soulseek is very slow or not responding", PlayState.RETRY_REQUIRED, null, null, null, canSave = true, onRetry = {}, onSave = {})
+        val partial = StreamInfo(520_000, 42.0, "38 % in the stream cache", null, null)
+        StreamStripView("Streaming · Soulseek · source not verified", PlayState.PLAYING, 42.0, null, partial, canSave = true, onRetry = {}, onSave = {})
+        StreamStripView("Buffering · BitTorrent", PlayState.BUFFERING, 3.0, "Pieces verified so far", partial, canSave = false, onRetry = {}, onSave = {})
+        StreamStripView("Soulseek is very slow or not responding", PlayState.RETRY_REQUIRED, null, null, partial, canSave = true, onRetry = {}, onSave = {})
         StreamStripView("Complete · integrity checked (matches the Archive's listed MD5)", PlayState.PLAYING, 180.0, null,
-            StreamInfo(1_850_000, 180.0, "Kept in the cache (612 MB of 2 GB)", "integrity checked (matches the Archive's listed MD5)", null),
+            StreamInfo(1_850_000, 180.0, "Kept in the stream cache", "integrity checked (matches the Archive's listed MD5)", null),
             canSave = false, onRetry = {}, onSave = {}, infoOpen = true)
     }
 
     @Test fun streamSequentialLight() = shot("stream-sequential-light", dark = false) {
         StreamStripView("Streaming · Internet Archive", PlayState.PLAYING, 12.0, "This server doesn't allow seeking ahead",
-            StreamInfo(410_000, 12.0, "Kept in the cache (88 MB of 2 GB)", null, "This server doesn't allow seeking ahead"),
+            StreamInfo(410_000, 12.0, "Cache full: this song won't be kept (≈ 34 s ahead · 17 s back)", null, "This server doesn't allow seeking ahead"),
             canSave = false, onRetry = {}, onSave = {}, infoOpen = true)
     }
 
