@@ -1,0 +1,32 @@
+name: Read a model licence
+
+# Prints a pinned model's licence file (checked against the SHA-256 in models-v1.json) so it can be read and
+# reviewed before the model is offered (spec section 14).
+on:
+  workflow_dispatch:
+  push:
+    branches: ["licence/**"]
+
+permissions:
+  contents: read
+
+jobs:
+  read:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Fetch, verify and print
+        run: |
+          python3 -I - <<'PY'
+          import hashlib, json, urllib.request
+          cat = json.load(open("app/dj-model/src/main/resources/com/fidelis/djmodel/models-v1.json"))
+          for m in cat["models"]:
+              url = m.get("licenceUrl"); want = m.get("licenceSha256")
+              if not url or not want: continue
+              raw = url.replace("/blob/", "/raw/")
+              data = urllib.request.urlopen(urllib.request.Request(raw, headers={"User-Agent": "Fidelis-licence-check"}), timeout=60).read()
+              got = hashlib.sha256(data).hexdigest()
+              print(f"===== {m['id']}: {url}\nSHA-256 {got} ({'matches' if got == want else 'DOES NOT MATCH ' + want})\n")
+              print(data.decode("utf-8", "replace"))
+              print("===== end")
+          PY
