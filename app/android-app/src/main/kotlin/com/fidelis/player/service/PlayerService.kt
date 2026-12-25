@@ -1,5 +1,6 @@
 package com.fidelis.player.service
 
+import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -853,6 +854,9 @@ class PlayerService : Service() {
             .build())
     }
 
+    // Lint misreads the debug-only manifest (src/debug) and misses this service's foregroundServiceType, which the
+    // main manifest declares; ForegroundServiceTypeTest checks the attribute instead.
+    @SuppressLint("ForegroundServiceType")
     private fun updateForeground() {
         val s = _ui.value
         val item = s.queue.getOrNull(s.index)

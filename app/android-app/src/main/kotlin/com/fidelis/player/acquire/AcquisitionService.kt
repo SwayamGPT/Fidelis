@@ -1,5 +1,6 @@
 package com.fidelis.player.acquire
 
+import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -32,6 +33,9 @@ class AcquisitionService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    // Lint misreads the debug-only manifest (src/debug) and misses this service's foregroundServiceType, which the
+    // main manifest declares; ForegroundServiceTypeTest checks the attribute instead.
+    @SuppressLint("ForegroundServiceType")
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CHANNEL, "Downloads", NotificationManager.IMPORTANCE_LOW))
