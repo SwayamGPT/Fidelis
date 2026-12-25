@@ -260,6 +260,15 @@ fun StreamStrip(ui: PlayerUiState, service: com.fidelis.player.service.PlayerSer
         hub.status(item)?.note?.takeIf { it != label && !label.contains(it) }?.let {
             Text(it, style = MaterialTheme.typography.bodySmall, color = Fx.c.textTertiary)
         }
+        var info by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+        androidx.compose.material3.TextButton(onClick = { info = !info }) { Text(if (info) "Hide stream info" else "Stream info", color = accent) }
+        if (info) hub.streamInfo(item)?.let { si ->
+            val lines = listOfNotNull(
+                si.rateBytesPerSecond?.let { "Rate: ${"%.0f".format(java.util.Locale.ROOT, it / 1024.0)} KB/s" },
+                si.bufferedSeconds?.let { "Buffered: ${"%.0f".format(java.util.Locale.ROOT, it)} s ahead" },
+                "Cache: ${si.cache}", si.integrity?.let { "Integrity: $it" }, si.mode)
+            for (l in lines) Text(l, style = MaterialTheme.typography.bodySmall, color = Fx.c.textTertiary)
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
             if (ui.state == com.fidelis.playback.PlayState.RETRY_REQUIRED || ui.state == com.fidelis.playback.PlayState.SOURCE_UNAVAILABLE)
                 androidx.compose.material3.TextButton(onClick = { service?.retryStream() }) { Text("Retry", color = accent) }

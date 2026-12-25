@@ -86,10 +86,13 @@ class DesktopAcquisition(private val configDir: File, private val musicDir: () -
     /** Streaming (spec §8): one stream cache for the app, fed by the Soulseek client and the BitTorrent engine. */
     val streaming = com.fidelis.torrent.stream.StreamingHub(
         File(System.getenv("LOCALAPPDATA")?.let { File(it, "Fidelis") } ?: configDir, "stream-cache"),
-        { acquirer?.client }, { torrent?.streamEngine() }, streamPrefs.getLong("quota", com.fidelis.torrent.stream.StreamingHub.DEFAULT_QUOTA))
+        { acquirer?.client }, { torrent?.streamEngine() }, streamPrefs.getLong("quota", com.fidelis.torrent.stream.StreamingHub.DEFAULT_QUOTA),
+        reservedShare = streamPrefs.getDouble("reserved", 0.25))
 
     fun streamQuota(): Long = streamPrefs.getLong("quota", com.fidelis.torrent.stream.StreamingHub.DEFAULT_QUOTA)
     fun setStreamQuota(bytes: Long) { streamPrefs.putLong("quota", bytes); streaming.setQuota(bytes) }
+    fun streamReservedShare(): Double = streamPrefs.getDouble("reserved", 0.25)
+    fun setStreamReservedShare(share: Double) { streamPrefs.putDouble("reserved", share); streaming.setReservedShare(share) }
 
     /** A Soulseek file as a queue item to play now. */
     fun streamSoulseek(hit: AlbumHit, f: FileInfo): com.fidelis.playback.QueueItem =

@@ -265,7 +265,9 @@ data class CachePolicy(
     val writerJoinMs: Long = 5_000,
     /** Lower bound of the reserved area (C5); tests shrink it. */
     val reservedMinBytes: Long = 512L shl 20,
+    /** Share of the quota reserved for the current and next streams (Settings; C5 default 25 %). */
+    val reservedShare: Double = 0.25,
 ) {
-    /** The reserved area: max(25 % of the quota, 512 MB), inside the quota (C5); never more than the quota. */
-    val reservedBytes: Long get() = minOf(quotaBytes, maxOf(quotaBytes / 4, reservedMinBytes))
+    /** The reserved area: max(share of the quota, 512 MB), inside the quota (C5); never more than the quota. */
+    val reservedBytes: Long get() = minOf(quotaBytes, maxOf((quotaBytes * reservedShare.coerceIn(0.1, 0.5)).toLong(), reservedMinBytes))
 }

@@ -757,7 +757,9 @@ class PlaybackEngine(
         if (polled == null) {
             // Out of decoded audio on a stream that is not ready: BUFFERING (C7), never an underrun fault.
             if (cur != null && !ready(cur) && sink.pendingFrames() < (sinkFormat?.sampleRate ?: 44100) / 10) {
-                sink.pause(); crossfade?.reset(); setState(PlayState.BUFFERING)
+                // A fade in progress is abandoned (its mixed part still plays); outside a fade nothing is dropped.
+                crossfade?.abandon()?.takeIf { it > 0 }?.let { k -> if (out.size < k) out = ByteArray(k); System.arraycopy(crossfade!!.result(), 0, out, 0, k); outLen = k; outOff = 0 }
+                sink.pause(); setState(PlayState.BUFFERING)
             }
             return
         }
