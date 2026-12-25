@@ -916,6 +916,8 @@ a track replaced: a new sourceGeneration → OPENING
     is false and the `KEY_FEATURE_NETWORK_SYNTHESIS` feature is absent are allowed. Every request sets
     `KEY_FEATURE_EMBEDDED_SYNTHESIS`.
   - **Windows:** `Windows.Media.SpeechSynthesis` with installed local voices only.
+    *Changed at gate 9:* System.Speech (SAPI) with installed voices only, run in a separate PowerShell process with
+    the text on stdin. SAPI has no network voices, so the guarantee (offline voices only, never a network fallback) holds.
   - If no offline voice exists, spoken intros are **unavailable** with that reason. There is never a
     fallback to a network voice.
   - The intro is synthesised **to a buffer during the previous track**.

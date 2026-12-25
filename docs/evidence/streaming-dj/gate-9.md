@@ -48,6 +48,9 @@
     no network, embedded synthesis requested; Windows: installed SAPI voices), synthesised during the previous
     track and **skipped if not ready**. On exclusive outputs the UI says "Spoken intros are off while Fidelis
     has exclusive use of your DAC".
+    **Deviation from the letter of C12 (recorded in the specification):** Windows uses System.Speech (SAPI)
+    rather than `Windows.Media.SpeechSynthesis`. Both use installed local voices only; SAPI has no network voices,
+    so there is never a network fallback.
 - **Both apps:** Settings → DJ model (download with size and licence, remove, Wi-Fi only on the phone, offline
   ideas, online ideas with its disclosure, spoken intros, remove model data); the DJ screen's request box,
   ideas and the next intro.
@@ -55,8 +58,8 @@
   it (they fail, not skip, without the host); the App workflow bundles the host and its MIT notice in the APK
   and MSI; `Pin DJ models` resolves the pins from the model host and records licence-file hashes.
 - **Licence audit** (`docs/licenses.md`): llama.cpp and nlohmann/json MIT (notice bundled); Qwen3 and Qwen2.5
-  0.5B/1.5B Apache-2.0 (downloaded, never bundled); Qwen2.5 3B non-commercial only, to be removed if Fidelis
-  becomes commercial.
+  0.5B/1.5B Apache-2.0 (downloaded, never bundled); Qwen2.5 3B: research or evaluation only (licence read),
+  so not offered.
 
 ## Results (Linux, real host, tiny random-weights model)
 | Test | Measured | Threshold | Result |
