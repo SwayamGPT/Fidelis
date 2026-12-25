@@ -31,8 +31,10 @@ class CacheProcessKillTest {
             ctx.startService(Intent(ctx, CacheWriterService::class.java).putExtra("dir", dir.path).putExtra("seed", run.toLong()))
             val pidFile = File(dir, "pid")
             val until = System.currentTimeMillis() + 20_000
-            while (!pidFile.isFile && System.currentTimeMillis() < until) Thread.sleep(20)
-            val pid = pidFile.readText().trim().toInt()
+            var pid: Int? = null
+            while (pid == null && System.currentTimeMillis() < until) { pid = runCatching { pidFile.readText().trim().toInt() }.getOrNull(); if (pid == null) Thread.sleep(20) }
+            assertTrue("run $run: the writer process started", pid != null)
+            pid!!
             Thread.sleep(300L + rnd.nextInt(900))
             android.os.Process.killProcess(pid)
             val gone = System.currentTimeMillis() + 10_000
