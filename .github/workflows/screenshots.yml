@@ -31,6 +31,12 @@ jobs:
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018" "cmake;3.22.1" > /dev/null
       - name: Record
         run: ./gradlew --no-daemon :android-app:recordPaparazziDebug -Pscreenshots
+      - name: Failure details
+        if: failure()
+        run: |
+          for f in android-app/build/test-results/testDebugUnitTest/*.xml; do
+            grep -q "<failure" "$f" && sed -n '/<failure/,/<\/failure>/p' "$f" | head -60
+          done; true
       - uses: actions/upload-artifact@v5
         with:
           name: android-screenshots
