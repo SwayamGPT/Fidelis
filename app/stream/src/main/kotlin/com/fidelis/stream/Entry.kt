@@ -193,6 +193,9 @@ class Entry internal constructor(
     }
 
     /** Final checkpoint and index update (close, eviction). */
+    /** Forces a durable checkpoint now (C4). For tools and durability tests in other modules. */
+    fun checkpoint() { flush() }
+
     internal fun flush() = coordinator.withLock {
         try { store?.compact(bitmap(), lock.withLock { complete }) } catch (e: java.io.IOException) { unavailable("Cache full: the device storage is full (${e.message})") }
     }

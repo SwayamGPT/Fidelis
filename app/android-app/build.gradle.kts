@@ -18,6 +18,7 @@ android {
         targetSdk = 36
         versionCode = (findProperty("appVersionCode") as String?)?.toInt() ?: 1
         versionName = (findProperty("appVersionName") as String?) ?: "0.0.0-dev"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Optional default for the Spotify Client ID (the user can also enter it in the app).
         buildConfigField("String", "SPOTIFY_CLIENT_ID", "\"${(findProperty("spotifyClientId") as String?) ?: ""}\"")
     }
@@ -54,7 +55,7 @@ android {
     // Direct USB transport (native usbfs code, src/main/cpp).
     ndkVersion = "27.2.12479018"
     externalNativeBuild { cmake { path = file("src/main/cpp/CMakeLists.txt"); version = "3.22.1" } }
-    defaultConfig { ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") } }
+    defaultConfig { ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") + listOfNotNull((findProperty("emulatorAbi") as String?)) } }
 
     // Spotify App Remote (not on Maven Central): compiled in only when ./fetch-spotify-sdk.sh has
     // downloaded the AAR (CI does). Without it Spotify is controlled through Connect.
@@ -87,6 +88,12 @@ dependencies {
     implementation(platform("androidx.compose:compose-bom:2024.12.01"))
     implementation("androidx.compose.material3:material3")
     testImplementation("junit:junit:4.13.2")
+    // Instrumented durability test (C15): a debug-only cache writer process, killed by the test.
+    debugImplementation(testFixtures(project(":stream")))
+    androidTestImplementation(testFixtures(project(":stream")))
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("junit:junit:4.13.2")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.material:material-icons-core")
     implementation("androidx.activity:activity-compose:1.9.3")
