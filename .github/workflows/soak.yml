@@ -10,6 +10,9 @@ on:
         description: "Soak length in minutes (the release needs 120 to 240)"
         default: "120"
         required: true
+  # Also on push to soak/<name> (runs from a feature branch before it reaches main): 120 minutes.
+  push:
+    branches: ["soak/**"]
 
 permissions:
   contents: read
@@ -36,7 +39,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v6
       - name: Soak
         env:
-          MINUTES: ${{ inputs.minutes }}
+          MINUTES: ${{ inputs.minutes || '120' }}
         run: ./gradlew --no-daemon :stream:test --tests '*SoakTest*' "-Dfidelis.soak.minutes=$MINUTES"
       - name: Result
         if: always()
