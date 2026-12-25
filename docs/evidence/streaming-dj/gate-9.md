@@ -86,7 +86,7 @@ Q4_K_M. Qwen2.5 3B: pinned, its licence file's SHA-256 recorded, **not offered**
 | Load in the host | 0.5 s | 0.6 s |
 | Time to first token (grammar on) | 165 ms | 426 ms |
 | One request, end to end | 4.3–4.8 s | 5.1–8.3 s |
-| Five plain requests → constraints | 4 of 5 | **5 of 5**, all sensible ("upbeat around 128 bpm" → 122–134 BPM; "calm music for reading" → energy ≤ 35; "bright and happy" → brightness 1.0) |
+| Five plain requests → constraints | 3 of 5 (the other two became ordinary sessions: one empty answer, one contradicting the request, now dropped) | **5 of 5**, all sensible ("upbeat around 128 bpm" → 122–134 BPM; "calm music for reading" → energy ≤ 35; "bright and happy" → brightness 1.0) |
 | Intro | short, factual | factual, from the reasons given |
 | Ideas | none produced | real artists and songs (shown "not checked" until searched) |
 
@@ -96,7 +96,10 @@ What the real models taught (fixed, each with tests):
 - it **filled every numeric field** the same way (e.g. "calm" → energy 50–100). A field is now kept only when
   the request concerns it and does not contradict its direction; explicit numbers ("128 bpm") always stay;
 - the constraints grammar **allowed a field to repeat**, and a model looped on it (the parser rejected it). The
-  grammar is now generated so each field appears at most once, in order.
+  grammar is now generated so each field appears at most once, in order; a raw generation now ends after
+  9 tokens in 0.84 s (1.7B) instead of running to the cap.
+- **Recommendation from these numbers:** the Medium tier (1.7B) is the one that understands requests well; the
+  Small tier is usable but weak. The catalogue already makes Medium the default from 6 GB of RAM and on Windows.
 
 ## Not done yet (gate 9 does not pass without these)
 | Item | How |
