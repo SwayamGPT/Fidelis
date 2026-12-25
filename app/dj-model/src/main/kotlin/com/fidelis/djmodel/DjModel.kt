@@ -66,7 +66,7 @@ class DjModel(
         val text = StrictParser.text(userText.take(500), "request", 500) ?: return Request.Ordinary(msgs + "Say what you would like to hear")
         val out = gen(REQUEST_SYSTEM, text, Grammars.constraints, timeoutMs) ?: return Request.Ordinary(msgs + "The model did not answer: an ordinary session instead")
         val parsed = try { StrictParser.constraints(out) } catch (e: Rejected) { return Request.Ordinary(msgs + "The model's answer was not usable: an ordinary session instead") }
-        val c = ConstraintSolver.keepNamedKeyAndMode(parsed, text)
+        val c = ConstraintSolver.keepRelevant(ConstraintSolver.keepNamedKeyAndMode(parsed, text), text)
         if (c == RequestConstraints()) return Request.Ordinary(msgs)
         val r = ConstraintSolver.apply(tracks, c)
         msgs += r.messages

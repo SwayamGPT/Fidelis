@@ -49,7 +49,11 @@ jobs:
           if-no-files-found: error
 
   real-model:
-    name: A real pinned model through the whole path (Qwen3 0.6B, Linux)
+    name: A real pinned model through the whole path (${{ matrix.model }}, Linux)
+    strategy:
+      fail-fast: false
+      matrix:
+        model: [qwen3-0.6b, qwen3-1.7b]
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -66,7 +70,7 @@ jobs:
       - name: Download (pinned, verified), load and ask
         working-directory: app
         env:
-          FIDELIS_REAL_MODEL: qwen3-0.6b
+          FIDELIS_REAL_MODEL: ${{ matrix.model }}
         run: ./gradlew --no-daemon :dj-model:test --tests "*RealModelTest*" "-Dfidelis.modelHost=$GITHUB_WORKSPACE/native/model-host/build/fidelis-model-host" -i | grep -E "real model|PASSED|FAILED|Exception" || true
       - name: Result
         working-directory: app

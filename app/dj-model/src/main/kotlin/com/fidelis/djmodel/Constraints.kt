@@ -82,6 +82,31 @@ object ConstraintSolver {
     private val KEY_NAMED = Regex("(?:\\b(?:key of|in)\\s+[A-G](?:#|♯|b|♭)?(?![A-Za-z]))|(?:\\b[A-G](?:#|♯|b|♭)?\\s*(?:major|minor|maj|min)\\b)")
     private val MODE_WORD = Regex("(?i)\\b(major|minor|maj|min)\\b")
 
+    private val TEMPO = Regex("(?i)\\b(bpm|tempo|fast|faster|slow|slower|upbeat|uptempo|downtempo|dance|dancing|run|running|jog|workout|gym|beats? per minute)\\b|\\b\\d{2,3}\\s*bpm\\b")
+    private val ENERGY = Regex("(?i)\\b(calm|chill|relax\\w*|quiet|soft|gentle|mellow|sleep\\w*|study\\w*|reading|focus\\w*|energetic|energy|intense|loud|hard|heavy|party|workout|gym|hype|powerful|aggressive|peaceful|ambient)\\b")
+    private val BRIGHT = Regex("(?i)\\b(bright|dark|happy|sad|gloomy|sunny|cheerful|melanchol\\w*|moody|uplifting|somber|sombre|light)\\b")
+    private val LOW_ENERGY = Regex("(?i)\\b(calm|chill|relax\\w*|quiet|soft|gentle|mellow|sleep\\w*|study\\w*|reading|focus\\w*|peaceful|ambient)\\b")
+    private val HIGH_ENERGY = Regex("(?i)\\b(energetic|intense|loud|hard|heavy|party|workout|gym|hype|powerful|aggressive)\\b")
+    private val SLOW = Regex("(?i)\\b(slow|slower|downtempo)\\b")
+    private val FAST = Regex("(?i)\\b(fast|faster|upbeat|uptempo|dance|dancing|run|running)\\b")
+
+    /**
+     * The model proposes; the request decides what it concerns. A numeric field is kept only when the request
+     * speaks of it (tempo words for BPM, energy words for energy, mood words for brightness), and not when it
+     * contradicts the request's own direction ("calm" with energy ≥ 50, "slow" with ≥ 110 BPM). A small real
+     * model was seen filling every field the same way whatever was asked.
+     */
+    fun keepRelevant(c: RequestConstraints, userText: String): RequestConstraints {
+        var r = c
+        val explicitBpm = Regex("(?i)\\b\\d{2,3}\\s*bpm\\b").containsMatchIn(userText)
+        if (!TEMPO.containsMatchIn(userText)) r = r.copy(bpmMin = null, bpmMax = null)
+        else if (!explicitBpm && ((SLOW.containsMatchIn(userText) && (r.bpmMin ?: 0.0) >= 110) || (FAST.containsMatchIn(userText) && (r.bpmMax ?: 999.0) <= 100))) r = r.copy(bpmMin = null, bpmMax = null)
+        if (!ENERGY.containsMatchIn(userText)) r = r.copy(energyMin = null, energyMax = null)
+        else if ((LOW_ENERGY.containsMatchIn(userText) && (r.energyMin ?: 0.0) >= 50) || (HIGH_ENERGY.containsMatchIn(userText) && (r.energyMax ?: 100.0) <= 50)) r = r.copy(energyMin = null, energyMax = null)
+        if (!BRIGHT.containsMatchIn(userText)) r = r.copy(brightness = null)
+        return r
+    }
+
     /** Requests the DJ cannot honour (spec §15): vocals. */
     private val VOCALS = Regex("(?i)\\b(vocals?|vocal-free|instrumental|singing|singer|lyrics|no voice|without voice|a cappella)\\b")
     fun vocalsRequested(userText: String) = VOCALS.containsMatchIn(userText)

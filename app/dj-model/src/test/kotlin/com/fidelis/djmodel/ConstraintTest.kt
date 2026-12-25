@@ -67,4 +67,16 @@ class ConstraintTest {
         assertEquals(minorReq, ConstraintSolver.keepNamedKeyAndMode(minorReq, "something in A minor"))
         assertEquals(RequestConstraints(key = 6, minor = true), ConstraintSolver.keepNamedKeyAndMode(RequestConstraints(key = 6, minor = true), "F# min"))
     }
+
+    @Test fun numeric_fields_are_kept_only_when_the_request_concerns_them_and_agrees() {
+        val filled = RequestConstraints(bpmMin = 115.0, bpmMax = 140.0, energyMin = 50.0, energyMax = 100.0, brightness = 0.2)
+        fun k(t: String) = ConstraintSolver.keepRelevant(filled, t)
+        assertEquals(RequestConstraints(), k("calm music for reading"), "no tempo or mood asked; energy contradicts 'calm'")
+        assertEquals(RequestConstraints(bpmMin = 115.0, bpmMax = 140.0, energyMin = 50.0, energyMax = 100.0), k("upbeat workout"))
+        assertEquals(RequestConstraints(bpmMin = 115.0, bpmMax = 140.0), k("something around 128 bpm"))
+        assertEquals(RequestConstraints(brightness = 0.2), k("something sad"))
+        val calm = RequestConstraints(energyMax = 30.0)
+        assertEquals(calm, ConstraintSolver.keepRelevant(calm, "calm music for reading"), "agreeing fields stay")
+        assertEquals(RequestConstraints(), ConstraintSolver.keepRelevant(RequestConstraints(bpmMin = 120.0), "slow songs"), "'slow' with ≥ 110 BPM is dropped")
+    }
 }
