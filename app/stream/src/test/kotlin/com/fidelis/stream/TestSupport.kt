@@ -55,3 +55,13 @@ fun waitUntil(timeoutMs: Long = 10_000, what: String = "condition", state: () ->
         Thread.sleep(5)
     }
 }
+
+    /** Every thread with its locks where the JVM offers them (java.lang.management), stacks otherwise (Android). */
+fun threadDump(): String = runCatching {
+    val f = Class.forName("java.lang.management.ManagementFactory")
+    val bean = f.getMethod("getThreadMXBean").invoke(null)
+    val infos = bean.javaClass.getMethod("dumpAllThreads", Boolean::class.javaPrimitiveType, Boolean::class.javaPrimitiveType).apply { isAccessible = true }.invoke(bean, true, true) as Array<*>
+    infos.joinToString("\n") { it.toString() }
+}.getOrElse {
+    Thread.getAllStackTraces().entries.joinToString("\n") { (t, st) -> "\"${t.name}\" ${t.state}" + st.joinToString("") { "\n    at $it" } }
+}

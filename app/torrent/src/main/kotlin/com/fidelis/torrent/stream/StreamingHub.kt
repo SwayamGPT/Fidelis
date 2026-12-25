@@ -25,8 +25,8 @@ class StreamingHub(
     soulseek: () -> SoulseekClient?,
     torrent: () -> TorrentEngine?,
     quotaBytes: Long = DEFAULT_QUOTA,
-    /** A platform hook (Android: posix_fallocate) for physical reservation (C4); null on the JVM. */
-    fileOps: com.fidelis.stream.FileOps = RealFileOps(),
+    /** Real files with the platform's physical reservation hook (C4): Android posix_fallocate, NTFS FileAllocationInfo. */
+    private val fileOps: com.fidelis.stream.FileOps = RealFileOps(),
     archive: ArchiveStreamProvider = ArchiveStreamProvider(),
     /** Share of the cache reserved for the current and next streams (C5). */
     reservedShare: Double = 0.25,
@@ -133,7 +133,7 @@ class StreamingHub(
         val old = controller
         old.close()
         cacheDir.resolve("entries").deleteRecursively()
-        controller = newController(RealFileOps())
+        controller = newController(fileOps)
         items.clear()
     }
 

@@ -1,6 +1,5 @@
 package com.fidelis.stream
 
-import java.lang.management.ManagementFactory
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
@@ -135,8 +134,6 @@ class LifecycleStressTest {
         c2.close()
         println("stress: ${opCount.get() - 4} ops, ${reads.get()} reads (${cancelledReads.get()} cancelled)")
     }
-
-    private fun threadDump(): String = ManagementFactory.getThreadMXBean().dumpAllThreads(true, true).joinToString("\n") { it.toString() }
 
     @Suppress("unused") private val keepImports = Collections.emptyList<Any>()
 }

@@ -36,10 +36,17 @@ interface FileHandle : AutoCloseable {
 }
 
 /**
- * Real files. Physical reservation is a hook: on Android it is set to `Os.posix_fallocate`
- * (gate 6); on the JVM there is no fallocate, so admission falls back to a free-space check (C4).
+ * Physically allocates [size] bytes for the file at [path] (open as [raf]) without exposing old disk contents
+ * (C4): Android `posix_fallocate` (mode 0), Windows `SetFileInformationByHandle(FileAllocationInfo)`. Returns
+ * false when the platform or file system cannot; admission then relies on the free-space check.
  */
-class RealFileOps(private val allocate: ((RandomAccessFile, Long) -> Boolean)? = null) : FileOps {
+fun interface PhysicalAllocator { fun allocate(raf: RandomAccessFile, path: String, size: Long): Boolean }
+
+/**
+ * Real files. Physical reservation is a platform hook ([PhysicalAllocator]); without one (plain JVM) admission
+ * falls back to a free-space check (C4).
+ */
+class RealFileOps(private val allocator: PhysicalAllocator? = null) : FileOps {
     private fun p(s: String): Path = Paths.get(s)
 
     override fun open(path: String): FileHandle {
@@ -60,8 +67,9 @@ class RealFileOps(private val allocate: ((RandomAccessFile, Long) -> Boolean)? =
             override fun write(pos: Long, buf: ByteArray, off: Int, len: Int) = synchronized(io) { raf.seek(pos); raf.write(buf, off, len) }
             override fun sync() = synchronized(io) { raf.fd.sync() }
             override fun reserve(size: Long): Boolean = synchronized(io) {
-                val physical = allocate?.invoke(raf, size) ?: false
-                if (!physical && raf.length() < size) raf.setLength(size)
+                val physical = runCatching { allocator?.allocate(raf, path, size) }.getOrNull() ?: false
+                // The file always has its final length (fallocate sets it; NTFS allocation does not).
+                if (raf.length() < size) raf.setLength(size)
                 physical
             }
             override fun close() = synchronized(io) { raf.close() }

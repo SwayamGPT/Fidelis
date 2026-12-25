@@ -87,7 +87,7 @@ class DesktopAcquisition(private val configDir: File, private val musicDir: () -
     val streaming = com.fidelis.torrent.stream.StreamingHub(
         File(System.getenv("LOCALAPPDATA")?.let { File(it, "Fidelis") } ?: configDir, "stream-cache"),
         { acquirer?.client }, { torrent?.streamEngine() }, streamPrefs.getLong("quota", com.fidelis.torrent.stream.StreamingHub.DEFAULT_QUOTA),
-        reservedShare = streamPrefs.getDouble("reserved", 0.25))
+        fileOps = com.fidelis.stream.RealFileOps(NtfsAllocate), reservedShare = streamPrefs.getDouble("reserved", 0.25))
 
     fun streamQuota(): Long = streamPrefs.getLong("quota", com.fidelis.torrent.stream.StreamingHub.DEFAULT_QUOTA)
     fun setStreamQuota(bytes: Long) { streamPrefs.putLong("quota", bytes); streaming.setQuota(bytes) }

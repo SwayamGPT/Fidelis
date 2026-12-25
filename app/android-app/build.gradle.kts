@@ -56,6 +56,9 @@ android {
     ndkVersion = "27.2.12479018"
     externalNativeBuild { cmake { path = file("src/main/cpp/CMakeLists.txt"); version = "3.22.1" } }
     defaultConfig { ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") + listOfNotNull((findProperty("emulatorAbi") as String?)) } }
+    // C15: the streaming core's own suite (reads, generations, cancellation, deadlines, identity, durability,
+    // accounting) also runs on Android, as instrumented tests on the emulator.
+    sourceSets.getByName("androidTest").java.srcDir("../stream/src/test/kotlin")
 
     // Spotify App Remote (not on Maven Central): compiled in only when ./fetch-spotify-sdk.sh has
     // downloaded the AAR (CI does). Without it Spotify is controlled through Connect.
@@ -94,6 +97,8 @@ dependencies {
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("junit:junit:4.13.2")
+    androidTestImplementation(kotlin("test"))
+    androidTestImplementation(kotlin("test-junit"))
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.material:material-icons-core")
     implementation("androidx.activity:activity-compose:1.9.3")
@@ -106,4 +111,11 @@ dependencies {
 if (project.hasProperty("screenshots")) {
     apply(plugin = "app.cash.paparazzi")
     android.sourceSets["test"].kotlin.srcDir("src/screenshotTest/kotlin")
+}
+
+// The stream suite in androidTest uses the stream module's internal test hooks: the module is a Kotlin friend of
+// the instrumented-test compilation only (never of the app).
+tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().matching { it.name.contains("AndroidTest") }.configureEach {
+    val stream = project(":stream").layout.buildDirectory
+    compilerOptions.freeCompilerArgs.add("-Xfriend-paths=${stream.get().dir("libs").file("stream.jar").asFile.path},${stream.get().dir("classes/kotlin/main").asFile.path}")
 }
