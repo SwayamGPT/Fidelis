@@ -76,6 +76,14 @@ class StreamingPlaybackTest {
         override fun onError(index: Int, item: QueueItem?, error: Throwable) { errors += index; messages += if (error is RuntimeException && error !is StreamUnavailableException) error.stackTraceToString().take(1500) else error.toString() }
     }
 
+    /** Where a stream is, for a timeout message: still opening, or its status (state, ranges, ahead, note). */
+    private fun where(q: QueueItem): String {
+        val s = q.stream as? StreamItem ?: return "not a stream"
+        val h = s.handleOrNull() ?: return "still opening (no handle yet)"
+        val st = h.status()
+        return "open: ${st.state}, ranges ${st.bufferedRanges}, ahead ${st.bufferedAheadBytes} B / ${st.bufferedAheadSeconds} s, note ${st.note}"
+    }
+
     private val exact = OutputNegotiator { src -> OutputPlan(OutputMode.BIT_PERFECT, src, src, MixerSelection.None("test"), "test") }
 
     private fun controller(p: FakeStreamProvider) = StreamController(RealFileOps(), tempRoot(), testPolicy(quota = 64L shl 20, reservedMin = 8L shl 20).copy(progressTimeoutNanos = 2_000_000_000, readDeadlineNanos = 10_000_000_000), listOf(p))
@@ -104,8 +112,10 @@ class StreamingPlaybackTest {
         val sink = Sink(speed = 1.0); val rec = Rec()
         val targets = mutableListOf(0)
         PlaybackEngine(sink, exact, rec, positionIntervalMs = 20).use { e ->
-            e.setQueue(listOf(StreamItem(c, "fake", "a").queueItem("a", "A")))
-            waitUntil(20_000, "playing") { rec.state == PlayState.PLAYING }
+            val qa = StreamItem(c, "fake", "a").queueItem("a", "A")
+            e.setQueue(listOf(qa))
+            runCatching { waitUntil(20_000, "playing") { rec.state == PlayState.PLAYING } }
+                .onFailure { throw AssertionError("never started: states ${rec.states}, errors ${rec.messages}; stream a: ${where(qa)}", it) }
             val rnd = kotlin.random.Random(7)
             repeat(12) {
                 Thread.sleep(rnd.nextLong(20, 120))
@@ -147,9 +157,10 @@ class StreamingPlaybackTest {
         val c = controller(p)
         val sink = Sink(speed = 2.0); val rec = Rec()
         PlaybackEngine(sink, exact, rec, positionIntervalMs = 20).use { e ->
-            e.setQueue(listOf(StreamItem(c, "fake", "a").queueItem("a", "A"), StreamItem(c, "fake", "b").queueItem("b", "B")))
+            val qa = StreamItem(c, "fake", "a").queueItem("a", "A")
+            e.setQueue(listOf(qa, StreamItem(c, "fake", "b").queueItem("b", "B")))
             runCatching { waitUntil(20_000, "source unavailable") { rec.state == PlayState.SOURCE_UNAVAILABLE } }
-                .onFailure { throw AssertionError("states ${rec.states}, errors ${rec.errors} ${rec.messages}, changes ${rec.changes}", it) }
+                .onFailure { throw AssertionError("states ${rec.states}, errors ${rec.errors} ${rec.messages}, changes ${rec.changes}; stream a: ${where(qa)}", it) }
             Thread.sleep(300)
             assertFalse(1 in rec.changes, "never skipped to the next track")
             p.sources["a"] = p.sources["a"]!!.copy(behavior = FakeBehavior(bytesPerSecond = 2_000_000))
