@@ -248,22 +248,31 @@ fun StreamStrip(ui: PlayerUiState, service: com.fidelis.player.service.PlayerSer
     val hub = com.fidelis.player.acquire.StreamingController.hub ?: return
     val item = ui.queue.getOrNull(ui.index) ?: return
     val label = hub.label(item, ui.state) ?: return
+    StreamStripView(label, ui.state, hub.bufferedSeconds(item), hub.status(item)?.note, hub.streamInfo(item), hub.soulseekSource(item) != null,
+        onRetry = { service?.retryStream() }, onSave = { com.fidelis.player.acquire.AcquireController.saveStreamed(item) })
+}
+
+/** The stream strip from plain values (also rendered by the screenshot tests). */
+@Composable
+fun StreamStripView(label: String, state: com.fidelis.playback.PlayState, bufferedSeconds: Double?, note: String?,
+                    info: com.fidelis.torrent.stream.StreamingHub.StreamInfo?, canSave: Boolean,
+                    onRetry: () -> Unit, onSave: () -> Unit, infoOpen: Boolean = false) {
     val accent = MaterialTheme.colorScheme.primary
     Column(Modifier.fillMaxWidth().fxCard(Fx.shape(16)).padding(16.dp, 12.dp)) {
         Text("STREAM", style = MaterialTheme.typography.labelSmall, color = Fx.c.textTertiary)
-        Text(label, style = MaterialTheme.typography.bodyMedium, color = when (ui.state) {
+        Text(label, style = MaterialTheme.typography.bodyMedium, color = when (state) {
             com.fidelis.playback.PlayState.SOURCE_UNAVAILABLE -> Fx.c.error
             com.fidelis.playback.PlayState.RETRY_REQUIRED, com.fidelis.playback.PlayState.BUFFERING -> Fx.c.warning
             else -> Fx.c.onSurface })
-        hub.bufferedSeconds(item)?.let { secs ->
+        bufferedSeconds?.let { secs ->
             Text("%.0f s buffered ahead".format(java.util.Locale.ROOT, secs), style = MaterialTheme.typography.bodySmall, color = Fx.c.textTertiary)
         }
-        hub.status(item)?.note?.takeIf { it != label && !label.contains(it) }?.let {
+        note?.takeIf { it != label && !label.contains(it) }?.let {
             Text(it, style = MaterialTheme.typography.bodySmall, color = Fx.c.textTertiary)
         }
-        var info by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
-        androidx.compose.material3.TextButton(onClick = { info = !info }) { Text(if (info) "Hide stream info" else "Stream info", color = accent) }
-        if (info) hub.streamInfo(item)?.let { si ->
+        var open by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(infoOpen) }
+        androidx.compose.material3.TextButton(onClick = { open = !open }) { Text(if (open) "Hide stream info" else "Stream info", color = accent) }
+        if (open) info?.let { si ->
             val lines = listOfNotNull(
                 si.rateBytesPerSecond?.let { "Rate: ${"%.0f".format(java.util.Locale.ROOT, it / 1024.0)} KB/s" },
                 si.bufferedSeconds?.let { "Buffered: ${"%.0f".format(java.util.Locale.ROOT, it)} s ahead" },
@@ -271,10 +280,9 @@ fun StreamStrip(ui: PlayerUiState, service: com.fidelis.player.service.PlayerSer
             for (l in lines) Text(l, style = MaterialTheme.typography.bodySmall, color = Fx.c.textTertiary)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
-            if (ui.state == com.fidelis.playback.PlayState.RETRY_REQUIRED || ui.state == com.fidelis.playback.PlayState.SOURCE_UNAVAILABLE)
-                androidx.compose.material3.TextButton(onClick = { service?.retryStream() }) { Text("Retry", color = accent) }
-            if (hub.soulseekSource(item) != null)
-                androidx.compose.material3.TextButton(onClick = { com.fidelis.player.acquire.AcquireController.saveStreamed(item) }) { Text("Save to library", color = accent) }
+            if (state == com.fidelis.playback.PlayState.RETRY_REQUIRED || state == com.fidelis.playback.PlayState.SOURCE_UNAVAILABLE)
+                androidx.compose.material3.TextButton(onClick = onRetry) { Text("Retry", color = accent) }
+            if (canSave) androidx.compose.material3.TextButton(onClick = onSave) { Text("Save to library", color = accent) }
         }
     }
 }

@@ -1,0 +1,43 @@
+name: Screenshots
+
+# Android screenshots on the JVM (Paparazzi, opt-in with -Pscreenshots): the theme matrix and the streaming and
+# DJ views. Images are uploaded; the streaming and DJ ones are also printed (base64) for review from the log.
+on:
+  push:
+    branches: ["**"]
+    paths: ["app/android-app/src/main/kotlin/com/fidelis/player/ui/**", "app/android-app/src/screenshotTest/**", ".github/workflows/screenshots.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  record:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v6
+      - name: SDK packages
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018" "cmake;3.22.1" > /dev/null
+      - name: Record
+        run: ./gradlew --no-daemon :android-app:recordPaparazziDebug -Pscreenshots
+      - uses: actions/upload-artifact@v5
+        with:
+          name: android-screenshots
+          path: app/android-app/src/test/snapshots/images/
+          if-no-files-found: error
+      - name: Print the streaming and DJ images
+        run: |
+          for f in android-app/src/test/snapshots/images/*StreamingDjShotsTest*.png; do
+            echo "IMG $(basename "$f") $(base64 -w0 "$f")"
+          done

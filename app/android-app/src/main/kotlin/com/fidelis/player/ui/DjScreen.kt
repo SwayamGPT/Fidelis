@@ -79,16 +79,7 @@ fun DjScreen(svc: PlayerService, ui: PlayerUiState, onBack: () -> Unit) {
             m.message?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Fx.c.warning) }
             m.intro?.let { Text("Up next: $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
             m.introNote?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Fx.c.textTertiary) }
-            for (idea in m.ideas) {
-                val stage = when (idea.stage) {
-                    com.fidelis.djmodel.IdeaStage.SUGGESTED_NOT_CHECKED -> "Suggested · not checked"
-                    com.fidelis.djmodel.IdeaStage.SEARCHED_NOT_FOUND -> "Searched · not found"
-                    com.fidelis.djmodel.IdeaStage.FOUND_IN_SEARCH -> "Found in search · ${idea.where}"
-                    com.fidelis.djmodel.IdeaStage.SOURCE_AVAILABLE -> "Available · ${idea.where}"
-                }
-                Text("${idea.suggestion.artist}${idea.suggestion.title?.let { " · $it" } ?: ""}", style = MaterialTheme.typography.bodyMedium)
-                Text(listOfNotNull(stage, idea.suggestion.reason).joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = Fx.c.textTertiary)
-            }
+            for (idea in m.ideas) IdeaRow("${idea.suggestion.artist}${idea.suggestion.title?.let { " · $it" } ?: ""}", ideaStage(idea.stage, idea.where), idea.suggestion.reason)
             Control("Familiar", "Exploratory", exploratory) { exploratory = it }
             Control("Relaxed", "Energetic", energetic) { energetic = it }
             Control("Smooth", "Varied", varied) { varied = it }
@@ -107,16 +98,7 @@ fun DjScreen(svc: PlayerService, ui: PlayerUiState, onBack: () -> Unit) {
         }
         val segments = d.picks.groupBy { it.segment }
         for ((seg, picks) in segments) {
-            item {
-                Column(Modifier.fillMaxWidth().fxCard(Fx.shape(16)).padding(14.dp)) {
-                    Text("SEGMENT ${seg + 1}", style = MaterialTheme.typography.labelSmall, color = Fx.c.textTertiary)
-                    for (p in picks) {
-                        Spacer(Modifier.height(8.dp))
-                        Text("${p.artist} · ${p.title}", style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(p.reasons.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
-                    }
-                }
-            }
+            item { SegmentCard(seg, picks.map { "${it.artist} · ${it.title}" to it.reasons }) }
         }
         if (d.past.isNotEmpty()) {
             item { Text("PAST SESSIONS", style = MaterialTheme.typography.labelSmall, color = Fx.c.textTertiary) }
@@ -130,6 +112,33 @@ fun DjScreen(svc: PlayerService, ui: PlayerUiState, onBack: () -> Unit) {
             }
         }
     }
+}
+
+/** One DJ segment: each pick with the reasons it was chosen (also rendered by the screenshot tests). */
+@Composable
+fun SegmentCard(seg: Int, picks: List<Pair<String, List<String>>>) {
+    Column(Modifier.fillMaxWidth().fxCard(Fx.shape(16)).padding(14.dp)) {
+        Text("SEGMENT ${seg + 1}", style = MaterialTheme.typography.labelSmall, color = Fx.c.textTertiary)
+        for ((track, reasons) in picks) {
+            Spacer(Modifier.height(8.dp))
+            Text(track, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(reasons.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+        }
+    }
+}
+
+/** A new-song idea at the stage it really reached (spec §15). */
+@Composable
+fun IdeaRow(title: String, stage: String, reason: String?) {
+    Text(title, style = MaterialTheme.typography.bodyMedium)
+    Text(listOfNotNull(stage, reason).joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = Fx.c.textTertiary)
+}
+
+fun ideaStage(stage: com.fidelis.djmodel.IdeaStage, where: String?): String = when (stage) {
+    com.fidelis.djmodel.IdeaStage.SUGGESTED_NOT_CHECKED -> "Suggested · not checked"
+    com.fidelis.djmodel.IdeaStage.SEARCHED_NOT_FOUND -> "Searched · not found"
+    com.fidelis.djmodel.IdeaStage.FOUND_IN_SEARCH -> "Found in search · $where"
+    com.fidelis.djmodel.IdeaStage.SOURCE_AVAILABLE -> "Available · $where"
 }
 
 @Composable
