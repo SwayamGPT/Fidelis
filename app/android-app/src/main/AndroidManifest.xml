@@ -88,6 +88,11 @@
             android:foregroundServiceType="dataSync" />
 
         <service
+            android:name=".dj.ModelDownloadService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+        <service
             android:name=".acquire.TransferJobService"
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />

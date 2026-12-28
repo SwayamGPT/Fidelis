@@ -34,6 +34,8 @@ class PlaybackListens(
         userStart = startId; this.shuffle = shuffle; this.djSession = djSession; this.context = context ?: djSession?.let { "dj:$it" }
     }
 
+    /** A DJ session that starts after the song playing now: that song's listen goes on untouched. */
+    @Synchronized fun sessionAfterCurrent(djSession: String) { this.djSession = djSession; this.context = "dj:$djSession" }
     @Synchronized fun userSkipped() { pending = Ended.SKIPPED }
     @Synchronized fun userStopped() { if (current != null) end(Ended.STOPPED_BY_USER) }
     @Synchronized fun position(ms: Long) { positionMs = ms }

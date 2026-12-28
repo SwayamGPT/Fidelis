@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenu
@@ -47,14 +48,37 @@ fun SettingsScreen(svc: PlayerService, onBack: () -> Unit) {
     val ui by svc.ui.collectAsState()
     val acq by AcquireController.ui.collectAsState()
     val ctx = LocalContext.current
+    // A short list of sections; each opens on its own page (the whole list on one page was too crowded).
+    var section by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
+    androidx.activity.compose.BackHandler(enabled = section != null) { section = null }
+    val model by com.fidelis.player.dj.DjModelController.ui.collectAsState()
+    val summaries = linkedMapOf(
+        "Appearance" to "Theme and colours",
+        "Equaliser" to if (ui.dsp.active) "On" else "Off",
+        "Playback" to "Crossfade, notifications, lyrics, buffer",
+        "Downloads" to "Mobile data, quality checks, stream cache, Soulseek",
+        "BitTorrent (experimental)" to "Search sources, seeding, storage",
+        "DJ" to "Sessions from your library, analysis",
+        "DJ model (optional)" to (model.offered.firstOrNull { it.id in model.installed }?.let { "Installed: ${it.name}" }
+            ?: model.downloading?.let { "Downloading ${(model.progress * 100).toInt()} %" } ?: "Requests, intros and new-song ideas"),
+        "Privacy" to "Listening history",
+        "Updates" to "Installed: ${com.fidelis.player.update.AppUpdater.currentVersion(ctx)}",
+        "Advanced" to "Technical details, reports, diagnostics",
+    )
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = Fx.t.spacing.page.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        PageHeader("Settings", onBack)
+        PageHeader(section ?: "Settings", { if (section != null) section = null else onBack() })
+        if (section == null) {
+            SettingsIndex(summaries) { section = it }
+            Spacer(Modifier.height(24.dp))
+            return@Column
+        }
+        val open = section
 
-        SettingsGroup("Appearance") {
+        SettingsGroup("Appearance", open) {
             AppearanceSettings()
         }
-        SettingsGroup("Equaliser") { EqualizerSettings(ui.dsp) { svc.setDsp(it) } }
-        SettingsGroup("Playback") {
+        SettingsGroup("Equaliser", open) { EqualizerSettings(ui.dsp) { svc.setDsp(it) } }
+        SettingsGroup("Playback", open) {
             Choice("Crossfade", ui.crossfadeMs.takeIf { it > 0 } ?: svc.crossfadeMs(), listOf(0, 2000, 4000, 6000, 10000), { if (it == 0) "off (gapless)" else "${it / 1000} s" }) { svc.setCrossfade(it) }
             Choice("When a notification sounds", svc.notificationBehaviour(), PlayerService.NotificationBehaviour.entries.toList(), { it.label }) { svc.setNotificationBehaviour(it) }
             Text("Lower the volume: about 12 dB quieter until the sound ends. On Direct USB this turns the DAC itself down, so the audio stays bit-perfect; where that is not possible it pauses. Calls and alarms always pause.",
@@ -74,16 +98,16 @@ fun SettingsScreen(svc: PlayerService, onBack: () -> Unit) {
             var adaptive by remember { mutableStateOf(svc.adaptiveQuality()) }
             Toggle("Lower processing quality if the phone can't keep up", "Only when processing (EQ, resampling) is on; always shown in the playback report.", adaptive) { adaptive = it; svc.setAdaptiveQuality(it) }
         }
-        SettingsGroup("Downloads") {
+        SettingsGroup("Downloads", open) {
             Toggle("Allow downloads on mobile data", "Off: downloads wait for Wi-Fi (sharing always does).", acq.mobileDataAllowed) { AcquireController.setMobileDataAllowed(it) }
             Choice("Reject downloads that are", AcquireController.inspectPolicy(), com.fidelis.library.inspect.InspectPolicy.entries.toList(), { it.label }) { AcquireController.setInspectPolicy(it) }
             DownloadPreferences()
         }
-        SettingsGroup("BitTorrent (experimental)") { TorrentPreferences() }
-        SettingsGroup("DJ") { DjPreferences() }
-        SettingsGroup("DJ model (optional)") { DjModelPreferences() }
-        SettingsGroup("Privacy") { PrivacyPreferences() }
-        SettingsGroup("Updates") {
+        SettingsGroup("BitTorrent (experimental)", open) { TorrentPreferences() }
+        SettingsGroup("DJ", open) { DjPreferences() }
+        SettingsGroup("DJ model (optional)", open) { DjModelPreferences() }
+        SettingsGroup("Privacy", open) { PrivacyPreferences() }
+        SettingsGroup("Updates", open) {
             val upd by com.fidelis.player.update.AppUpdater.state.collectAsState()
             var auto by remember { mutableStateOf(com.fidelis.player.update.AppUpdater.autoCheck(ctx)) }
             Toggle("Check for updates automatically", "Once a day, from the project's GitHub releases. You always confirm the install.", auto) { auto = it; com.fidelis.player.update.AppUpdater.setAutoCheck(ctx, it) }
@@ -103,7 +127,7 @@ fun SettingsScreen(svc: PlayerService, onBack: () -> Unit) {
             }
             (upd as? com.fidelis.player.update.UpdateState.Available)?.let { TextButton(onClick = { com.fidelis.player.update.AppUpdater.install(ctx) }) { Text("Update to ${it.release.version}") } }
         }
-        SettingsGroup("Advanced") {
+        SettingsGroup("Advanced", open) {
             Toggle("Show technical details", "Signal path, verification checks, stream statistics and diagnostics on the main screens.", advanced) { svc.setAdvanced(it) }
             Text("Reports", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
             PlaybackReportSection(svc)
@@ -128,13 +152,25 @@ fun SettingsScreen(svc: PlayerService, onBack: () -> Unit) {
     }
 }
 
-/** A titled card of settings rows. */
+/** The settings sections, each with a one-line summary (also rendered by the screenshot tests). */
 @Composable
-private fun SettingsGroup(title: String, content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(title.uppercase(), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(start = 4.dp))
-        Column(Modifier.fillMaxWidth().fxCard(Fx.shape(18)).padding(Fx.t.spacing.card.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
+fun SettingsIndex(summaries: Map<String, String>, open: (String) -> Unit) {
+    Column(Modifier.fillMaxWidth().fxCard(Fx.shape(18)).padding(vertical = 6.dp)) {
+        summaries.forEach { (title, summary) ->
+            Column(Modifier.fillMaxWidth().clickable { open(title) }.padding(horizontal = Fx.t.spacing.card.dp, vertical = 12.dp)) {
+                Text(title, style = MaterialTheme.typography.bodyLarge)
+                Text(summary, style = MaterialTheme.typography.bodySmall, color = Fx.c.textSecondary, maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            }
+        }
     }
+}
+
+/** One section's card of settings rows, drawn only when that section is open (its title is the page title). */
+@Composable
+private fun SettingsGroup(title: String, open: String?, content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
+    if (title != open) return
+    Column(Modifier.fillMaxWidth().fxCard(Fx.shape(18)).padding(Fx.t.spacing.card.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
 }
 
 @Composable
@@ -201,23 +237,46 @@ private fun DjModelPreferences() {
         !m.runtimeIncluded -> Text("The model runtime is not included in this build.", style = MaterialTheme.typography.bodySmall, color = Fx.c.textTertiary)
         m.offered.isEmpty() -> Text("No model is available for this device in this version yet.", style = MaterialTheme.typography.bodySmall, color = Fx.c.textTertiary)
     }
-    for (e in m.offered) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(e.name + if (e.optIn) " (opt-in)" else "", style = MaterialTheme.typography.bodyMedium)
-                Text("${"%.1f".format(java.util.Locale.ROOT, e.bytes / 1e9)} GB · ${e.licence}" + if (e.nonCommercial) " · non-commercial use only" else "", style = MaterialTheme.typography.bodySmall, color = Fx.c.textTertiary)
-            }
-            when {
-                m.downloading == e.id -> Text("${(m.progress * 100).toInt()} %")
-                e.id in m.installed -> androidx.compose.material3.TextButton(onClick = { c.remove(e) }) { Text("Remove") }
-                else -> androidx.compose.material3.TextButton(onClick = { c.download(e) }) { Text("Download") }
-            }
-        }
-    }
+    for (e in m.offered) ModelRow(e, downloading = m.downloading, progress = m.progress, installed = e.id in m.installed,
+        askMobile = m.askMobile == e.id, error = m.errors[e.id], note = m.downloadNote, onDownload = { c.download(e, it) }, onCancel = { c.cancelDownload() },
+        onRemove = { c.remove(e) }, onWait = { c.dismissMobile() })
     Toggle("Download only on Wi-Fi", "The model is large.", m.wifiOnly) { c.setWifiOnly(it) }
     Toggle("Offline ideas", "Suggestions from the model alone, marked \"not checked\".", m.offlineIdeas) { c.setOfflineIdeas(it) }
     Toggle("Online ideas", "Sends artist and title searches to Soulseek and the Internet Archive (at most 5 per request) to check what exists.", m.onlineIdeas) { c.setOnlineIdeas(it) }
     Toggle("Spoken intros", "Between tracks, with an offline voice, and only when Fidelis does not have exclusive use of your DAC.", m.spokenIntros) { c.setSpokenIntros(it) }
     m.message?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Fx.c.warning) }
     androidx.compose.material3.TextButton(onClick = { c.removeAll() }) { Text("Remove model data", color = Fx.c.error) }
+}
+
+/** One downloadable model: its size and licence, then Download / Cancel / Remove, progress, and what went wrong. */
+@Composable
+fun ModelRow(e: com.fidelis.djmodel.ModelEntry, downloading: String?, progress: Float, installed: Boolean, askMobile: Boolean, error: String?, note: String? = null,
+             onDownload: (mobileOk: Boolean) -> Unit, onCancel: () -> Unit, onRemove: () -> Unit, onWait: () -> Unit) {
+    val gb = "%.1f".format(java.util.Locale.ROOT, e.bytes / 1e9)
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(e.name + if (e.optIn) " (opt-in)" else "", style = MaterialTheme.typography.bodyMedium)
+                Text("$gb GB · ${e.licence}" + if (e.nonCommercial) " · non-commercial use only" else "", style = MaterialTheme.typography.bodySmall, color = Fx.c.textTertiary)
+            }
+            when {
+                downloading == e.id -> TextButton(onClick = onCancel) { Text("Cancel") }
+                installed -> TextButton(onClick = onRemove) { Text("Remove") }
+                else -> TextButton(enabled = downloading == null, onClick = { onDownload(false) }) { Text("Download") }
+            }
+        }
+        if (downloading == e.id) {
+            androidx.compose.material3.LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
+            Text(note ?: "${(progress * 100).toInt()} % of $gb GB · continues in the background", style = MaterialTheme.typography.bodySmall,
+                color = if (note != null) Fx.c.warning else Fx.c.textSecondary)
+        }
+        if (askMobile) {
+            Text("You're on mobile data, and the model is $gb GB.", style = MaterialTheme.typography.bodySmall, color = Fx.c.warning)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { onDownload(true) }) { Text("Download on mobile data") }
+                TextButton(onClick = onWait) { Text("Wait for Wi-Fi") }
+            }
+        }
+        error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Fx.c.error) }
+    }
 }

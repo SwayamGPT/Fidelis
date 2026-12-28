@@ -61,4 +61,22 @@ class StreamingDjShotsTest {
         IdeaRow("Arc Weather · Small Hours", ideaStage(IdeaStage.SOURCE_AVAILABLE, "Internet Archive"), null)
         IdeaRow("Paper Lanterns · Undertow", ideaStage(IdeaStage.SEARCHED_NOT_FOUND, null), null)
     }
+
+    @Test fun settingsSections() = shot("settings-sections") {
+        SettingsIndex(linkedMapOf(
+            "Appearance" to "Theme and colours", "Equaliser" to "Off", "Playback" to "Crossfade, notifications, lyrics, buffer",
+            "Downloads" to "Mobile data, quality checks, stream cache, Soulseek", "BitTorrent (experimental)" to "Search sources, seeding, storage",
+            "DJ" to "Sessions from your library, analysis", "DJ model (optional)" to "Downloading 42 %", "Privacy" to "Listening history",
+            "Updates" to "Installed: 0.0.13", "Advanced" to "Technical details, reports, diagnostics")) {}
+    }
+
+    @Test fun modelRows() = shot("dj-model-rows") {
+        val models = com.fidelis.djmodel.Catalog.load().models
+        val small = models.first { it.id == "qwen3-0.6b" }; val medium = models.first { it.id == "qwen3-1.7b" }; val large = models.first { it.id == "qwen3-4b" }
+        ModelRow(small, downloading = null, progress = 0f, installed = false, askMobile = true, error = null, onDownload = {}, onCancel = {}, onRemove = {}, onWait = {})
+        ModelRow(medium, downloading = medium.id, progress = 0.42f, installed = false, askMobile = false, error = null,
+            note = "Connection lost; trying again in 6 s (attempt 2 of 8)", onDownload = {}, onCancel = {}, onRemove = {}, onWait = {})
+        ModelRow(large, downloading = medium.id, progress = 0f, installed = false, askMobile = false,
+            error = "Download stopped: Software caused connection abort. Download again to continue where it stopped.", onDownload = {}, onCancel = {}, onRemove = {}, onWait = {})
+    }
 }

@@ -66,11 +66,14 @@ class DesktopDjModel(private val dj: DesktopDj, private val soulseek: () -> com.
     }
 
     fun request(text: String, play: (List<com.fidelis.desktop.library.DesktopTrack>, String) -> Unit) = io.execute {
-        if (!ensureLoaded()) { dj.start(com.fidelis.dj.SessionKind.MIX, null, com.fidelis.dj.Controls(), play); return@execute }
+        // A request that cannot be honoured changes nothing: the music keeps playing.
+        if (!ensureLoaded()) { _ui.update { it.copy(message = (it.message ?: "The DJ model is not available") + ". Nothing was changed.") }; return@execute }
         when (val r = model.request(text, dj.store.tracks())) {
             is DjModel.Request.Pool -> { _ui.update { it.copy(message = r.messages.joinToString(" · ").ifEmpty { null }) }; dj.startWith(r.pool, play) }
-            is DjModel.Request.Ordinary -> { _ui.update { it.copy(message = r.messages.joinToString(" · ").ifEmpty { null }) }
-                if (r.hardPool != null) dj.startWith(r.hardPool!!, play) else dj.start(com.fidelis.dj.SessionKind.MIX, null, com.fidelis.dj.Controls(), play) }
+            is DjModel.Request.Ordinary -> {
+                _ui.update { it.copy(message = (r.messages + if (r.hardPool == null) listOf("Nothing was changed") else emptyList()).joinToString(" · ")) }
+                r.hardPool?.let { dj.startWith(it, play) }
+            }
         }
     }
 

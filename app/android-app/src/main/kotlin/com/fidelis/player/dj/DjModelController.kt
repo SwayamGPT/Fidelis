@@ -32,6 +32,12 @@ data class ModelUi(
     val ideas: List<Idea> = emptyList(),
     val intro: String? = null, val introNote: String? = null,
     val message: String? = null,
+    /** A model the user tapped while on mobile data with "Wi-Fi only" on: the row asks before downloading. */
+    val askMobile: String? = null,
+    /** The last problem per model, shown under that model's row. */
+    val errors: Map<String, String> = emptyMap(),
+    /** While downloading: "Connection lost, trying again…" and the like. */
+    val downloadNote: String? = null,
 )
 
 /**
@@ -87,15 +93,56 @@ object DjModelController {
         return caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
     }
 
-    fun download(e: ModelEntry) {
-        if (_ui.value.wifiOnly && !onWifi()) { _ui.update { it.copy(message = "Connect to Wi-Fi to download the model (or allow mobile data in Settings)") }; return }
-        _ui.update { it.copy(downloading = e.id, progress = 0f) }
+    @Volatile private var cancelRequested = false
+
+    /**
+     * Starts (or resumes) a download. On mobile data with "Wi-Fi only" on it does not start: the model's row asks
+     * first ([mobileOk] = the user said yes for this download). Problems are shown under the model's row.
+     */
+    fun download(e: ModelEntry, mobileOk: Boolean = false) {
+        if (_ui.value.downloading != null) return
+        if (_ui.value.wifiOnly && !mobileOk && !onWifi()) { _ui.update { it.copy(askMobile = e.id) }; return }
+        cancelRequested = false
+        _ui.update { it.copy(downloading = e.id, progress = 0f, askMobile = null, errors = it.errors - e.id, downloadNote = null) }
+        ModelDownloadService.start(app) // keeps the connection alive when Fidelis is not on screen
         io.execute {
-            runCatching { store.download(e, catalog.runtimeCommit, progress = { b, t -> _ui.update { it.copy(progress = b.toFloat() / t) } }) }
-                .onFailure { err -> _ui.update { it.copy(message = "Download stopped: ${err.message}") } }
-            _ui.update { it.copy(downloading = null) }; refresh()
+            var shown = -1
+            var attempt = 0
+            while (true) {
+                val r = runCatching {
+                    store.download(e, catalog.runtimeCommit, cancelled = { cancelRequested }, progress = { b, t ->
+                        val pct = (b * 100 / t).toInt()
+                        if (pct != shown) { shown = pct; _ui.update { it.copy(progress = b.toFloat() / t, downloadNote = null) } }
+                    })
+                }
+                val err = r.exceptionOrNull() ?: break
+                if (cancelRequested) { _ui.update { it.copy(errors = it.errors + (e.id to "Paused. Download again to continue where it stopped.")) }; break }
+                // A dropped connection resumes from the bytes already saved; a bad file or no space does not.
+                if (!retryable(err) || ++attempt > MAX_ATTEMPTS) {
+                    _ui.update { it.copy(errors = it.errors + (e.id to "Download stopped: ${err.message ?: err.javaClass.simpleName}. Download again to continue where it stopped.")) }
+                    break
+                }
+                val waitS = minOf(30L, 3L shl (attempt - 1))
+                _ui.update { it.copy(downloadNote = "Connection lost; trying again in $waitS s (attempt $attempt of $MAX_ATTEMPTS)") }
+                var waited = 0L
+                while (waited < waitS * 1000 && !cancelRequested) { Thread.sleep(250); waited += 250 }
+                if (cancelRequested) { _ui.update { it.copy(errors = it.errors + (e.id to "Paused. Download again to continue where it stopped.")) }; break }
+            }
+            _ui.update { it.copy(downloading = null, downloadNote = null) }; refresh()
         }
     }
+
+    private const val MAX_ATTEMPTS = 8
+    private fun retryable(e: Throwable): Boolean {
+        if (e is com.fidelis.djmodel.ModelStore.NotEnoughSpace) return false
+        val m = e.message.orEmpty()
+        if (listOf("SHA-256", "GGUF", "architecture", "not pinned", "more than the pinned size").any { it in m }) return false
+        if (Regex("HTTP 4\\d\\d").containsMatchIn(m)) return false
+        return e is java.io.IOException
+    }
+
+    fun cancelDownload() { cancelRequested = true }
+    fun dismissMobile() = _ui.update { it.copy(askMobile = null) }
 
     fun remove(e: ModelEntry) = io.execute { if (model.active?.id == e.id) model.unload(); store.remove(e); refresh() }
     /** Settings → remove model data: every model, temp and partial file, cache and remembered failure. */
@@ -111,10 +158,15 @@ object DjModelController {
     /** A plain-language request (spec §15): constraints, then the deterministic DJ over the matching pool. */
     fun request(text: String, play: (List<com.fidelis.playback.QueueItem>, String) -> Unit) = io.execute {
         val tracks = DjController.store.tracks()
-        if (!ensureLoaded()) { _ui.update { it.copy(message = (it.message ?: "No model") + ": an ordinary session instead") }; DjController.start(com.fidelis.dj.SessionKind.MIX, null, com.fidelis.dj.Controls(), play); return@execute }
+        // A request that cannot be honoured changes nothing: the music keeps playing (it used to start an
+        // ordinary session by itself, which cut the song the user was listening to).
+        if (!ensureLoaded()) { _ui.update { it.copy(message = (it.message ?: "The DJ model is not available") + ". Nothing was changed.") }; return@execute }
         when (val r = model.request(text, tracks)) {
             is DjModel.Request.Pool -> { _ui.update { it.copy(message = r.messages.joinToString(" · ").ifEmpty { null }) }; DjController.startWith(r.pool, play) }
-            is DjModel.Request.Ordinary -> { _ui.update { it.copy(message = r.messages.joinToString(" · ").ifEmpty { null }) }; if (r.hardPool != null) DjController.startWith(r.hardPool!!, play) else DjController.start(com.fidelis.dj.SessionKind.MIX, null, com.fidelis.dj.Controls(), play) }
+            is DjModel.Request.Ordinary -> {
+                _ui.update { it.copy(message = (r.messages + if (r.hardPool == null) listOf("Nothing was changed") else emptyList()).joinToString(" · ")) }
+                r.hardPool?.let { DjController.startWith(it, play) }
+            }
         }
     }
 

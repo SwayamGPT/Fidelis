@@ -64,10 +64,10 @@ class DjModel(
         val msgs = ArrayList<String>()
         if (ConstraintSolver.vocalsRequested(userText)) msgs += ConstraintSolver.VOCALS_MESSAGE
         val text = StrictParser.text(userText.take(500), "request", 500) ?: return Request.Ordinary(msgs + "Say what you would like to hear")
-        val out = gen(REQUEST_SYSTEM, text, Grammars.constraints, timeoutMs) ?: return Request.Ordinary(msgs + "The model did not answer: an ordinary session instead")
-        val parsed = try { StrictParser.constraints(out) } catch (e: Rejected) { return Request.Ordinary(msgs + "The model's answer was not usable: an ordinary session instead") }
+        val out = gen(REQUEST_SYSTEM, text, Grammars.constraints, timeoutMs) ?: return Request.Ordinary(msgs + "The DJ model did not answer in time")
+        val parsed = try { StrictParser.constraints(out) } catch (e: Rejected) { return Request.Ordinary(msgs + UNDERSTOOD_NOTHING) }
         val c = ConstraintSolver.keepRelevant(ConstraintSolver.keepNamedKeyAndMode(parsed, text), text)
-        if (c == RequestConstraints()) return Request.Ordinary(msgs)
+        if (c == RequestConstraints()) return Request.Ordinary(msgs + UNDERSTOOD_NOTHING)
         val r = ConstraintSolver.apply(tracks, c)
         msgs += r.messages
         return if (r.stop) Request.Ordinary(msgs, r.hardPool.takeIf { it.isNotEmpty() }) else Request.Pool(r.pool, c, msgs)
@@ -92,6 +92,7 @@ class DjModel(
     }
 
     companion object {
+        const val UNDERSTOOD_NOTHING = "Couldn't turn that into tempo, energy or mood. Try words like calm, upbeat, dark, bright or a BPM"
         const val REQUEST_SYSTEM = "You turn a music request into JSON. Fields, all optional: bpm_min, bpm_max (tempo in beats per minute), " +
             "energy_min, energy_max (0 = very calm, 100 = very intense), brightness (0 = dark, 1 = bright), key (C to B) and mode (major or minor). " +
             "Include a field only when the request clearly asks for it. Never include key or mode unless the request names them. " +

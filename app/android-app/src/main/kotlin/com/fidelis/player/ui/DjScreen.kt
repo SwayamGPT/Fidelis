@@ -72,7 +72,7 @@ fun DjScreen(svc: PlayerService, ui: PlayerUiState, onBack: () -> Unit) {
                 var req by remember { mutableStateOf("") }
                 androidx.compose.material3.OutlinedTextField(req, { req = it.take(500) }, label = { Text("Ask the DJ (e.g. \"calm, around 90 BPM\")") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    androidx.compose.material3.TextButton(enabled = req.isNotBlank(), onClick = { com.fidelis.player.dj.DjModelController.request(req) { items, id -> svc.playQueue(items, 0, id) } }) { Text("Play this") }
+                    androidx.compose.material3.TextButton(enabled = req.isNotBlank(), onClick = { com.fidelis.player.dj.DjModelController.request(req) { items, id -> DjController.started(items, id, svc.playDj(items, id)) } }) { Text("Play this") }
                     if (m.offlineIdeas || m.onlineIdeas) androidx.compose.material3.TextButton(onClick = { com.fidelis.player.dj.DjModelController.findIdeas() }) { Text("New ideas") }
                 }
             }
@@ -88,9 +88,13 @@ fun DjScreen(svc: PlayerService, ui: PlayerUiState, onBack: () -> Unit) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = {
                     val seed = current?.let { q -> seedFor(kind, q.id) }
-                    DjController.start(kind, seed, Controls(exploratory.toDouble(), energetic.toDouble(), varied.toDouble())) { items, id -> svc.playQueue(items, 0, id) }
+                    DjController.start(kind, seed, Controls(exploratory.toDouble(), energetic.toDouble(), varied.toDouble())) { items, id -> DjController.started(items, id, svc.playDj(items, id)) }
                 }, shape = Fx.pill) { Text(if (d.sessionId == null) "Start" else "New session") }
                 if (d.sessionId != null) OutlinedButton(onClick = { DjController.skipSegment { svc.replaceUpcoming(it) } }, shape = Fx.pill) { Text("Skip segment") }
+            }
+            if (d.startsAfterCurrent) Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("The session starts after this song.", style = MaterialTheme.typography.bodySmall, color = Fx.c.textSecondary, modifier = Modifier.weight(1f))
+                androidx.compose.material3.TextButton(onClick = { DjController.playWaitingNow { items, id -> svc.playDj(items, id, now = true) } }) { Text("Play now") }
             }
             d.message?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Fx.c.warning) }
             if (d.queued > 0) Text("Still learning your library: ${d.analysed} of ${d.analysed + d.queued} tracks measured. Tempo, key and energy reasons appear as they are.",

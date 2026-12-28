@@ -37,6 +37,8 @@ data class DjUi(
     val picks: List<PickUi> = emptyList(),
     val past: List<PastSession> = emptyList(),
     val message: String? = null,
+    /** A session waiting for the current song to end ("Play now" starts it at once). */
+    val startsAfterCurrent: Boolean = false,
 )
 
 /**
@@ -91,6 +93,16 @@ object DjController {
     fun dismissMessage() = _ui.update { it.copy(message = null) }
 
     // ---- sessions ---------------------------------------------------------------------------------
+
+    @Volatile private var waiting: Pair<List<QueueItem>, String>? = null
+    /** The session was queued after the current song ([queued] true) or started now. */
+    fun started(items: List<QueueItem>, id: String, queued: Boolean) {
+        waiting = if (queued) items to id else null
+        _ui.update { it.copy(startsAfterCurrent = queued) }
+    }
+    /** "Play now": the waiting session starts at once. */
+    fun playWaitingNow(play: (List<QueueItem>, String) -> Unit) { waiting?.let { (items, id) -> waiting = null; _ui.update { it.copy(startsAfterCurrent = false) }; play(items, id) } }
+    fun sessionReachedPlayback() { if (waiting != null) { waiting = null; _ui.update { it.copy(startsAfterCurrent = false) } } }
 
     /** Starts a session and plays its first two segments. [play] receives the queue and the session id. */
     fun start(kind: SessionKind, seed: Long?, controls: Controls, play: (List<QueueItem>, String) -> Unit) = io.execute {

@@ -251,6 +251,19 @@ class PlayerService : Service() {
         engine.setQueue(order, at, play = true)
     }
 
+    /**
+     * Starts a DJ session. While a song is playing the session begins after it, so the song is never cut off
+     * part-way; otherwise it plays now. Returns true when it was queued after the current song.
+     */
+    fun playDj(items: List<QueueItem>, djSession: String, now: Boolean = false): Boolean {
+        val u = _ui.value
+        if (now || u.state != PlayState.PLAYING || u.queue.getOrNull(u.index) == null) { playQueue(items, 0, djSession); return false }
+        this.djSession = djSession
+        listens.sessionAfterCurrent(djSession)
+        engine.replaceQueue(u.queue.take(u.index + 1) + items)
+        return true
+    }
+
     /** The queue in its original (unshuffled) order. */
     private var originalQueue: List<QueueItem> = emptyList()
 
@@ -637,6 +650,7 @@ class PlayerService : Service() {
         override fun onQueueChanged(items: List<QueueItem>, index: Int) { _ui.update { it.copy(queue = items, index = index) } }
         override fun onTrackChanged(index: Int, item: QueueItem, plan: OutputPlan) {
             listens.trackChanged(item.id, null, plan.mode.name)
+            com.fidelis.player.dj.DjController.sessionReachedPlayback() // a session queued after a song has begun
             com.fidelis.player.dj.DjController.maybeExtend(index, _ui.value.queue.size, djSession) { more -> engine.append(more) }
             if (djSession != null && !item.id.startsWith("intro:")) collectionsIo.execute {
                 // The next pick's intro (spec §15): text always; spoken only between tracks, on shared outputs, if ready in time.

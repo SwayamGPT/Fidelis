@@ -19,5 +19,6 @@ class ForegroundServiceTypeTest {
             .associate { it.getAttributeNS(ns, "name") to it.getAttributeNS(ns, "foregroundServiceType") }
         assertEquals("mediaPlayback", types[".service.PlayerService"])
         assertEquals("dataSync", types[".acquire.AcquisitionService"])
+        assertEquals("dataSync", types[".dj.ModelDownloadService"])
     }
 }
