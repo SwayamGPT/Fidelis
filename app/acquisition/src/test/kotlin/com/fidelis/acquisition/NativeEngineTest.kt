@@ -130,6 +130,23 @@ class NativeEngineTest {
         assertEquals(null, e.duplicateOf(FilePick("sharer", "$folder\\02. Other Song.flac", 1, artist = "Band")))
     }
 
+    /** Japanese titles used to fold to "" (only a-z and 0-9 were kept), so they were never recognised as duplicates. */
+    @Test fun japaneseSongsAreRecognisedAsDuplicates() {
+        val tagged = flac("j.flac", 2, mapOf("ARTIST" to listOf("米津玄師"), "ALBUM" to listOf("STRAY SHEEP"), "TITLE" to listOf("感電")))
+        val folder = "@@f\\米津玄師\\STRAY SHEEP"
+        val other = "@@g\\J-Pop\\米津玄師 - STRAY SHEEP"
+        val s = sharer(mapOf("$folder\\01. 感電.flac" to tagged, "$other\\01 - 感電.flac" to tagged))
+        val me = client("me"); waitFor("logins") { s.isLoggedIn && me.isLoggedIn }
+        val e = engine(me, null)
+        val pick = FilePick("sharer", "$folder\\01. 感電.flac", tagged.length(), artist = "米津玄師", album = "STRAY SHEEP")
+        val done = e.finish(e.requestFileIfNew(pick, "phone").first!!.id)
+        assertEquals(States.AVAILABLE, done.state, "the Japanese download imports: $done")
+        val mirror = FilePick("sharer", "$other\\01 - 感電.flac", tagged.length(), artist = "米津玄師", album = "STRAY SHEEP")
+        assertEquals("already in your library", e.requestFileIfNew(mirror, "phone").second)
+        // Another Japanese song by the same artist is not a duplicate.
+        assertEquals(null, e.duplicateOf(FilePick("sharer", "$folder\\02. 馬と鹿.flac", 1, artist = "米津玄師")))
+    }
+
     @Test fun deletedSongCanBeDownloadedAgain() {
         val tagged = flac("t.flac", 2, mapOf("ARTIST" to listOf("Band"), "ALBUM" to listOf("Record"), "TITLE" to listOf("Tune")))
         val folder = "@@f\\Band\\Record"

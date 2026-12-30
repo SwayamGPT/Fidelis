@@ -182,7 +182,7 @@ fun TorrentSection(play: (List<com.fidelis.playback.QueueItem>) -> Unit = {}) {
         if (t.settings.archiveEnabled || t.settings.indexers.isNotEmpty()) {
             var q by remember { mutableStateOf("") }
             OutlinedTextField(q, { q = it }, label = { Text("Search the Internet Archive" + if (t.settings.indexers.isEmpty()) "" else " and your indexers") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            OutlinedButton(enabled = q.trim().length >= 2 && !t.searching, onClick = { TorrentController.search(q) }) { Text(if (t.searching) "Searching…" else "Search") }
+            OutlinedButton(enabled = com.fidelis.acquisition.SearchText.searchable(q) && !t.searching, onClick = { TorrentController.search(q) }) { Text(if (t.searching) "Searching…" else "Search") }
         }
         t.busy?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Fx.c.textSecondary) }
         t.error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Fx.c.error) }

@@ -69,7 +69,7 @@ fun SearchPage(app: DesktopApp, acq: AcquireState) {
             OutlinedTextField(query, { query = it }, Modifier.widthIn(max = 560.dp).weight(1f), singleLine = true, enabled = acq.connected,
                 placeholder = { Text("Artist, album or track") }, leadingIcon = { Icon(Icons.Default.Search, null, tint = Fx.c.textSecondary) }, shape = Fx.shape(14),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { app.acquire.search(query) }))
-            Button(onClick = { app.acquire.search(query) }, enabled = acq.connected && query.trim().length >= 2, shape = Fx.pill) { Text("Search") }
+            Button(onClick = { app.acquire.search(query) }, enabled = acq.connected && com.fidelis.acquisition.SearchText.searchable(query), shape = Fx.pill) { Text("Search") }
             FilterChip(losslessOnly, { losslessOnly = !losslessOnly }, { Text("Lossless only") }, shape = Fx.pill, border = null,
                 colors = FilterChipDefaults.filterChipColors(selectedContainerColor = accent, selectedLabelColor = Fx.c.background, containerColor = Fx.c.surface, labelColor = Fx.c.textSecondary))
         }

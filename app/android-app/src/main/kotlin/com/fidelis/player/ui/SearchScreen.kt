@@ -95,6 +95,7 @@ fun SearchScreen(acq: AcquireUi, play: (List<com.fidelis.playback.QueueItem>) ->
                     if (s.blocked != null) "Blocked by Soulseek" else "No ${if (losslessOnly) "lossless " else ""}results",
                     when {
                         s.blocked != null -> "Soulseek's server bans “${s.blocked}” from its search network, so no client returns results for it. Searching an album or track title on its own may still work."
+                        com.fidelis.acquisition.SearchText.hasCjk(s.query) && (s.responses == 0 || !losslessOnly) -> com.fidelis.acquisition.SearchText.CJK_HINT
                         s.responses == 0 -> "Nobody answered. Check that you're online; if other searches also get no answers, peers may not be reaching this phone (see Downloads → diagnostics)."
                         else -> "${s.responses} users answered with ${s.files} files, but none as a lossless album. Turn off “Lossless only” to see them, or try fewer words."
                     })

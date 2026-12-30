@@ -25,4 +25,9 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
 }
 
-tasks.test { useJUnit() }
+tasks.test {
+    useJUnit()
+    // File names in any script (the Japanese duplicate test): the JVM maps them through the locale, which bare CI
+    // or sandbox shells may leave unset. Android and Windows always use Unicode file names.
+    environment("LC_ALL", "C.UTF-8")
+}

@@ -69,7 +69,7 @@ fun TorrentPage(app: DesktopApp, openSettings: () -> Unit) {
                     var q by remember { mutableStateOf("") }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(q, { q = it }, label = { Text(if (t.settings.indexers.isEmpty()) "Search the Internet Archive (artist, album)" else "Search the Internet Archive and your indexers") }, singleLine = true, modifier = Modifier.weight(1f))
-                        OutlinedButton(enabled = q.trim().length >= 2 && !t.searching, onClick = { app.acquire.searchTorrents(q) }, shape = Fx.shape(8)) { Text(if (t.searching) "Searching…" else "Search") }
+                        OutlinedButton(enabled = com.fidelis.acquisition.SearchText.searchable(q) && !t.searching, onClick = { app.acquire.searchTorrents(q) }, shape = Fx.shape(8)) { Text(if (t.searching) "Searching…" else "Search") }
                     }
                 }
                 t.busy?.let { Text(it, color = Fx.c.textSecondary, style = MaterialTheme.typography.bodySmall) }

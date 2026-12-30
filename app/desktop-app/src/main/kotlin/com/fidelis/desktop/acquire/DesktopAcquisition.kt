@@ -347,7 +347,7 @@ class DesktopAcquisition(private val configDir: File, private val musicDir: () -
 
     fun search(query: String) {
         val a = acquirer ?: return
-        val q = query.trim().takeIf { it.length >= 2 } ?: return
+        val q = query.trim().takeIf { com.fidelis.acquisition.SearchText.searchable(it) } ?: return
         search?.close()
         update { it.copy(search = SearchState(q)) }
         bg.execute {

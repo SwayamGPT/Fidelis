@@ -230,7 +230,10 @@ class AcquisitionEngine(
     }
 
     // ---- duplicate guard ------------------------------------------------------------------------
-    private fun norm(s: String?) = s?.let { com.fidelis.library.Keys.fold(it).replace(Regex("[^a-z0-9]"), "") }.orEmpty()
+    private fun norm(s: String?) = s?.let { com.fidelis.library.Keys.fold(it).replace(NON_WORD, "") }.orEmpty()
+    // Letters and digits of every script: with [^a-z0-9] every Japanese, Chinese or Korean title became "", so those
+    // songs were never recognised as already downloading or already in the library.
+    private val NON_WORD = Regex("[^\\p{L}\\p{N}]")
     @Volatile private var libraryIndex: Pair<Long, Map<String, List<String>>>? = null
 
     /** "artist|title" (folded) → file paths of every track in the library; rebuilt at most every 10 s. */

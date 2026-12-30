@@ -241,7 +241,7 @@ object AcquireController {
 
     fun search(query: String) {
         val a = acquirer ?: return
-        val q = query.trim().takeIf { it.length >= 2 } ?: return
+        val q = query.trim().takeIf { com.fidelis.acquisition.SearchText.searchable(it) } ?: return
         search?.close()
         _ui.update { it.copy(search = SearchUi(q)) }
         scope.launch {
