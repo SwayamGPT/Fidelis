@@ -27,7 +27,7 @@ public sealed partial class NowPlayingPage : Page
         var p = App.Shell.Player;
         var t = p?.Current;
         TrackTitle.Text = t?.Title ?? "Nothing playing";
-        TrackArtist.Text = t is null ? "Pick something in the Library." : $"{t.Artist} · {t.Album}";
+        TrackArtist.Text = t is null ? "Pick something in the Library." : t.ArtistAlbum;
         TrackFormat.Text = t is null ? "" : $"{t.Codec} {t.Format}" + (t.Streamed ? " · streamed" : "");
         Badge.Text = p?.Badge ?? "No output";
         Device.Text = p?.DeviceName ?? "";

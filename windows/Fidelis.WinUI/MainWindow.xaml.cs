@@ -99,7 +99,7 @@ public sealed partial class MainWindow : Window
         var p = shell?.Player;
         var t = p?.Current;
         BarTitle.Text = t?.Title ?? "Nothing playing";
-        BarArtist.Text = t is null ? "" : $"{t.Artist} · {t.Album}";
+        BarArtist.Text = t?.ArtistAlbum ?? "";
         BarBadge.Text = p?.Badge ?? "";
         BarDevice.Text = p?.DeviceName ?? "";
         var playing = p?.State == PlayState.PLAYING;
@@ -169,9 +169,14 @@ public sealed partial class MainWindow : Window
     private void RestorePlacement()
     {
         var s = Settings;
-        AppWindow.Resize(new Windows.Graphics.SizeInt32(Math.Clamp(s.Width, 720, 7680), Math.Clamp(s.Height, 520, 4320)));
+        // Never larger than the screen's work area (a first start on a small screen used to run off its edges).
+        var area = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary).WorkArea;
+        var w = Math.Min(Math.Clamp(s.Width, 720, 7680), Math.Max(720, area.Width - 32));
+        var h = Math.Min(Math.Clamp(s.Height, 520, 4320), Math.Max(520, area.Height - 32));
+        AppWindow.Resize(new Windows.Graphics.SizeInt32(w, h));
         if (s.X is int x && s.Y is int y && DisplayArea.GetFromPoint(new Windows.Graphics.PointInt32(x + 40, y + 20), DisplayAreaFallback.None) is not null)
             AppWindow.Move(new Windows.Graphics.PointInt32(x, y));
+        else AppWindow.Move(new Windows.Graphics.PointInt32(area.X + (area.Width - w) / 2, area.Y + (area.Height - h) / 2));
         if (AppWindow.Presenter is OverlappedPresenter p)
         {
             p.PreferredMinimumWidth = 720; p.PreferredMinimumHeight = 520;

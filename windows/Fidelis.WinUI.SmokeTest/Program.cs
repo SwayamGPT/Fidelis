@@ -35,7 +35,8 @@ try
     Find("album-play")?.AsButton().Invoke();
     var title = Retry(() => TextOf("bar-title") is var t && t != "Nothing playing" && t.Length > 0 ? t : null, TimeSpan.FromSeconds(30));
     Check(title is not null, $"playing: \"{TextOf("bar-title")}\"");
-    Check(TextOf("bar-badge").Length > 0, $"the output badge is shown (\"{TextOf("bar-badge")}\")");
+    var badge = Retry(() => TextOf("bar-badge") is var b && b.Length > 0 && b != "No output" ? b : null, TimeSpan.FromSeconds(20));
+    Check(badge is not null && badge.Contains("bit-perfect", StringComparison.OrdinalIgnoreCase), $"the output says it is bit-perfect (\"{TextOf("bar-badge")}\")");
     Shot("album");
 
     foreach (var page in new[] { "now", "playlists", "dj", "search", "spotify", "downloads", "torrents", "network", "sound" })

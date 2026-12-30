@@ -109,6 +109,9 @@ class DesktopApp(private val options: Options) : AutoCloseable {
     }
 
     private val prefs = Preferences.userRoot().node("com/fidelis/desktop")
+    // Declared before anything that can load a library: the first load indexes the folder into it on another
+    // thread, which found it still null when it was declared further down (headless start, faster load).
+    val collections = com.fidelis.desktop.library.DesktopCollections(File(com.fidelis.desktop.spotify.userConfigDir(), "collections.db"))
     private val io = Executors.newSingleThreadExecutor { r -> Thread(r, "fidelis-desktop-io").apply { isDaemon = true } }
     private val _state = MutableStateFlow(AppState())
     val state: StateFlow<AppState> = _state.asStateFlow()
@@ -268,7 +271,6 @@ class DesktopApp(private val options: Options) : AutoCloseable {
     val updates = DesktopUpdater(onQuit = { close(); kotlin.system.exitProcess(0) }).also { it.checkOnStart() }
 
     /** Playlists, Favourites and listening history (Windows). */
-    val collections = com.fidelis.desktop.library.DesktopCollections(File(com.fidelis.desktop.spotify.userConfigDir(), "collections.db"))
     /** The DJ (off by default); background analysis only while playback is stable. */
     val dj by lazy { com.fidelis.desktop.dj.DesktopDj(collections) { acquire.streaming.resources.allow(com.fidelis.stream.ResourceManager.Work.ANALYSIS) } }
     /** The optional DJ model (downloaded on first use; a child process). */

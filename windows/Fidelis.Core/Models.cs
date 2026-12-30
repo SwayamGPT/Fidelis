@@ -26,6 +26,11 @@ public sealed record Track
     public required string Codec { get; init; }
     /// <summary>A stream (Soulseek, BitTorrent, Internet Archive), not a library file.</summary>
     public required bool Streamed { get; init; }
+
+    /// <summary>The track number to show: blank when the file has none (0).</summary>
+    [JsonIgnore] public string NumberText => Number > 0 ? Number.ToString() : "";
+    /// <summary>"Artist · Album", leaving out what is unknown or empty.</summary>
+    [JsonIgnore] public string ArtistAlbum => string.Join(" · ", new[] { Artist, Album }.Where(s => !string.IsNullOrWhiteSpace(s)));
 }
 
 public sealed record Album
