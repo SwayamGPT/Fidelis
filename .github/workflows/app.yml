@@ -241,12 +241,12 @@ jobs:
       - uses: gradle/actions/setup-gradle@v6
 
       - name: Desktop tests against the real DLL (simulated device)
-        run: ./gradlew --no-daemon :desktop-app:test
+        run: ./gradlew --no-daemon :desktop-core:test :desktop-app:test
 
       - name: NTFS physical reservation really ran (C4, not skipped)
         shell: bash
         run: |
-          f=desktop-app/build/test-results/test/TEST-com.fidelis.desktop.acquire.NtfsAllocateTest.xml
+          f=desktop-core/build/test-results/test/TEST-com.fidelis.desktop.acquire.NtfsAllocateTest.xml
           grep -q 'skipped="0"' "$f" && grep -q 'failures="0"' "$f" && grep -q 'errors="0"' "$f"
           grep -o "NTFS allocation: [^<]*" "$f" || true
 
@@ -294,7 +294,9 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: desktop-reports-${{ needs.version.outputs.name }}
-          path: app/desktop-app/build/reports/tests/
+          path: |
+            app/desktop-core/build/reports/tests/
+            app/desktop-app/build/reports/tests/
           retention-days: 14
           if-no-files-found: ignore
 

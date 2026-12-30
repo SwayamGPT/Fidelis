@@ -51,9 +51,10 @@ fun AcquirePane(app: DesktopApp, st: AppState, modifier: Modifier) {
             style = MaterialTheme.typography.bodySmall, color = Fx.c.textSecondary)
         st.downloadError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         HorizontalDivider()
-        if (st.downloads.isEmpty()) Text("No requests yet.", style = MaterialTheme.typography.bodySmall)
+        val downloads = st.downloads.orEmpty() // a local copy: the state class lives in :desktop-core
+        if (downloads.isEmpty()) Text("No requests yet.", style = MaterialTheme.typography.bodySmall)
         LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            items(st.downloads.sortedByDescending { it.updatedAt }, key = { it.id }) { d -> DownloadRow(d, { c -> app.selectCandidate(d.id, c) }, { app.cancelDownload(d.id) }) }
+            items(downloads.sortedByDescending { it.updatedAt }, key = { it.id }) { d -> DownloadRow(d, { c -> app.selectCandidate(d.id, c) }, { app.cancelDownload(d.id) }) }
         }
     }
 }

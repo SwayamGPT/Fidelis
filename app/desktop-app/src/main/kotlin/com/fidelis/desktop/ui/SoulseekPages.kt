@@ -210,7 +210,7 @@ fun DownloadsPage(app: DesktopApp, acq: AcquireState, st: AppState) {
                 Box(Modifier.size(9.dp).background(if (acq.connected) Fx.c.success else Fx.c.warning, CircleShape))
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(acq.username, style = MaterialTheme.typography.titleMedium)
+                    Text(acq.username.orEmpty(), style = MaterialTheme.typography.titleMedium)
                     Text("Soulseek · ${acq.status} · sharing ${acq.sharedFiles} files from ${acq.musicDir}", style = MaterialTheme.typography.bodySmall, color = Fx.c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (acq.diagnostics.isNotEmpty()) Text("Diagnostics: ${acq.diagnostics}", style = MaterialTheme.typography.labelMedium, color = Fx.c.textTertiary)
                 }

@@ -41,4 +41,5 @@ include(":hub-server")    // Windows hub service: Ktor HTTPS API, pairing, sync,
 // Android app (Phase 1: the audio engine that replaces Poweramp).
 include(":android-app")
 // Windows player (Phase 5): Compose Desktop over the Rust WASAPI exclusive-mode engine.
+include(":desktop-core")  // the Windows player without a window (driven by the WinUI front end)
 include(":desktop-app")
