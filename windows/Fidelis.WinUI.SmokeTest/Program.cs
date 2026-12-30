@@ -20,6 +20,14 @@ try
     Check(window.Title == "Fidelis", $"the window is Fidelis (\"{window.Title}\")");
     AutomationElement? Find(string id, int seconds = 20) => Retry(() => window.FindFirstDescendant(cf => cf.ByAutomationId(id)), TimeSpan.FromSeconds(seconds));
     string TextOf(string id) => Find(id, 5)?.Name ?? "";
+    // Activate through UI Automation (no screen position needed); a click only if the element offers neither pattern.
+    void Activate(AutomationElement? e)
+    {
+        if (e is null) return;
+        if (e.Patterns.Invoke.IsSupported) e.Patterns.Invoke.Pattern.Invoke();
+        else if (e.Patterns.SelectionItem.IsSupported) e.Patterns.SelectionItem.Pattern.Select();
+        else e.Click();
+    }
     void Shot(string name) { Thread.Sleep(700); Capture.Element(window).ToFile(Path.Combine(shots, name + ".png")); Console.WriteLine("SHOT " + name); }
 
     // The engine started and loaded the test folder.
@@ -43,19 +51,19 @@ try
     {
         var item = Find("nav-" + page, 5);
         Check(item is not null, $"navigation item {page}");
-        item?.Click();
+        Activate(item);
         Shot("page-" + page);
     }
 
     // Settings, then the Fidelis look, then Now Playing in it.
     var settings = Retry(() => window.FindFirstDescendant(cf => cf.ByName("Settings").And(cf.ByControlType(ControlType.ListItem))), TimeSpan.FromSeconds(5));
-    settings?.Click();
+    Activate(settings);
     Check(Find("settings-look") is not null, "the Settings page opened");
     Shot("settings-native");
     var fidelis = Find("settings-look")?.FindFirstDescendant(cf => cf.ByName("Fidelis themes"));
-    fidelis?.Click();
+    Activate(fidelis);
     Shot("settings-fidelis");
-    Find("nav-now", 5)?.Click();
+    Activate(Find("nav-now", 5));
     Shot("now-fidelis");
 }
 catch (Exception e) { failures.Add("crashed: " + e.Message); Console.WriteLine(e); }
