@@ -9,6 +9,7 @@
             <ColumnDefinition Width="3*" />
             <ColumnDefinition Width="2*" />
         </Grid.ColumnDefinitions>
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
         <StackPanel Spacing="8">
             <TextBlock Text="Now Playing" Style="{StaticResource TitleTextBlockStyle}" />
             <Border Width="280" Height="280" HorizontalAlignment="Left" CornerRadius="8" Margin="0,16,0,8"
@@ -31,6 +32,7 @@
             <InfoBar x:Name="ErrorBar" IsOpen="False" Severity="Error" IsClosable="False" Margin="0,8,0,0" />
             <Button x:Name="RetryButton" Content="Retry" Visibility="Collapsed" Click="OnRetry" />
         </StackPanel>
+        </ScrollViewer>
         <Grid Grid.Column="1" RowSpacing="8">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
