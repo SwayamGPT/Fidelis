@@ -220,6 +220,9 @@ class DesktopBridgeApi(private val app: DesktopApp) : BridgeApi {
         "updates.check" -> app.updates.check()
         "updates.install" -> app.updates.install()
         "updates.dismiss" -> app.updates.dismiss()
+        // the Fidelis look (Settings → Appearance): the shared design system's styles and colours for Windows
+        "theme.styles" -> com.fidelis.design.ThemeStyle.forPlatform(com.fidelis.design.Platform.WINDOWS).map { mapOf("name" to it.name, "label" to it.label, "blurb" to it.blurb) }
+        "theme.colors" -> com.fidelis.design.Tokens.of(com.fidelis.design.ThemeStyle.valueOf(p.str("style")), com.fidelis.design.Platform.WINDOWS, p.bool("dark")).colors
         // the bridge itself
         "bridge.topics" -> topics.keys.toList()
         "bridge.ping" -> "pong"

@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
+    <PackageReference Include="xunit" Version="2.9.2" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Fidelis.Core\Fidelis.Core.csproj" />
+    <!-- The Kotlin core writes these (app/desktop-core BridgeTest); the C# models must read every one. -->
+    <None Include="..\bridge-fixtures\*.json" LinkBase="bridge-fixtures" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

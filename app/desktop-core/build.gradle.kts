@@ -5,6 +5,14 @@ plugins {
     id("org.jetbrains.kotlin.jvm")
     id("org.jetbrains.kotlin.plugin.serialization")
     `java-library`
+    application
+}
+
+// The windowless core the WinUI front end starts: `installDist` gives core/{bin/fidelis-core.bat, lib}.
+application {
+    mainClass.set("com.fidelis.desktop.bridge.CoreMainKt")
+    applicationName = "fidelis-core"
+    applicationDefaultJvmArgs = listOf("-Dfile.encoding=UTF-8", "-Dstdout.encoding=UTF-8", "-Xss2m")
 }
 
 java {

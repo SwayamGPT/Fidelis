@@ -21,6 +21,11 @@ appears in the sources.
 | com.google.code.gson:gson | Apache-2.0 | spotify |
 | org.slf4j:slf4j-simple | MIT | hub server |
 | junit:junit | EPL-1.0 | tests only |
+| Microsoft.WindowsAppSDK (WinUI 3) | MIT | Windows app (windows/Fidelis.WinUI), bundled self-contained |
+| Microsoft.Windows.SDK.BuildTools | MIT | Windows app build only |
+| CommunityToolkit.Mvvm | MIT | Windows app |
+| xunit, xunit.runner.visualstudio, Microsoft.NET.Test.Sdk | Apache-2.0 / MIT | Windows app tests only (not shipped) |
+| FlaUI.UIA3 | MIT | Windows app UI smoke test on CI only (not shipped) |
 | androidx.test:runner | Apache-2.0 | Android instrumented tests only (not in the app) |
 | androidx.test.ext:junit | Apache-2.0 | Android instrumented tests only (not in the app) |
 | org.jflac:jflac-codec | LGPL-2.1 | **test spike only** (windows/jna-spike, a cross-check; never shipped) |

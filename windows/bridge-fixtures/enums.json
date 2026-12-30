@@ -1,0 +1,29 @@
+{
+    "PlayState": [
+        "IDLE",
+        "PLAYING",
+        "PAUSED",
+        "ENDED",
+        "ERROR",
+        "BUFFERING",
+        "RETRY_REQUIRED",
+        "SOURCE_UNAVAILABLE"
+    ],
+    "RepeatMode": [
+        "OFF",
+        "ALL",
+        "ONE"
+    ],
+    "Session": [
+        "NONE",
+        "LOCAL",
+        "SPOTIFY"
+    ],
+    "SessionKind": [
+        "DISCOVERY",
+        "MIX",
+        "ARTIST",
+        "ALBUM",
+        "LIVE"
+    ]
+}

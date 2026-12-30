@@ -12,6 +12,7 @@ import java.io.PrintStream
  * end of the pipe closes, [UiBridge.run] returns and the core shuts down: it is never left running alone.
  */
 fun main(args: Array<String>) {
+    configureNativeDir()
     val bridgeOut = System.out
     System.setOut(PrintStream(System.err, true, "UTF-8")) // nothing else may write to the bridge
     val instance = SingleInstance.tryAcquire(File(System.getProperty("user.home"), ".fidelis"))
@@ -25,3 +26,16 @@ fun main(args: Array<String>) {
     }
     kotlin.system.exitProcess(0)
 }
+
+/**
+ * The installed core is `<install>\core\{bin,lib,native}`: the native parts (fidelis_audio.dll,
+ * fidelis_torrent.dll, the model host) sit in `native`, next to `lib`. The two properties the Compose app's
+ * packager used to set point there, so every existing lookup finds them unchanged.
+ */
+private fun configureNativeDir() {
+    val jar = runCatching { File(UiBridge::class.java.protectionDomain.codeSource.location.toURI()) }.getOrNull() ?: return
+    val native = File(jar.parentFile?.parentFile, "native").takeIf { it.isDirectory } ?: return
+    if (System.getProperty("jna.library.path") == null) System.setProperty("jna.library.path", native.absolutePath)
+    if (System.getProperty("compose.application.resources.dir") == null) System.setProperty("compose.application.resources.dir", native.absolutePath)
+}
+

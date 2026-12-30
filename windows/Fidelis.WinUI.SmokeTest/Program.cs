@@ -1,0 +1,75 @@
+using System.Diagnostics;
+using FlaUI.Core;
+using FlaUI.Core.AutomationElements;
+using FlaUI.Core.Capturing;
+using FlaUI.Core.Definitions;
+using FlaUI.UIA3;
+
+// Usage: Fidelis.WinUI.SmokeTest <Fidelis.exe> <screenshot dir>
+// The environment gives the core and a folder: FIDELIS_CORE, FIDELIS_CORE_ARGS="--folder|<dir>", FIDELIS_AUDIO_BACKEND=null.
+var exe = args[0];
+var shots = Directory.CreateDirectory(args[1]).FullName;
+var failures = new List<string>();
+void Check(bool ok, string what) { Console.WriteLine((ok ? "PASS " : "FAIL ") + what); if (!ok) failures.Add(what); }
+
+using var automation = new UIA3Automation();
+var app = Application.Launch(new ProcessStartInfo(exe) { UseShellExecute = false });
+try
+{
+    var window = Retry(() => app.GetMainWindow(automation, TimeSpan.FromSeconds(5)), TimeSpan.FromSeconds(60)) ?? throw new Exception("no main window");
+    Check(window.Title == "Fidelis", $"the window is Fidelis (\"{window.Title}\")");
+    AutomationElement? Find(string id, int seconds = 20) => Retry(() => window.FindFirstDescendant(cf => cf.ByAutomationId(id)), TimeSpan.FromSeconds(seconds));
+    string TextOf(string id) => Find(id, 5)?.Name ?? "";
+    void Shot(string name) { Thread.Sleep(700); Capture.Element(window).ToFile(Path.Combine(shots, name + ".png")); Console.WriteLine("SHOT " + name); }
+
+    // The engine started and loaded the test folder.
+    var summary = Retry(() => Find("library-summary") is { } e && e.Name.Contains("album") ? e : null, TimeSpan.FromSeconds(90));
+    Check(summary is not null, $"the library loaded ({TextOf("library-summary")})");
+    Check(!(TextOf("notice").Contains("engine")), $"no engine failure notice (\"{TextOf("notice")}\")");
+    Shot("library");
+
+    // Play the first album: the player bar shows its first track, and the output says what it does.
+    var albums = Find("library-albums");
+    var first = albums?.FindFirstDescendant(cf => cf.ByControlType(ControlType.ListItem));
+    first?.Click();
+    Find("album-play")?.AsButton().Invoke();
+    var title = Retry(() => TextOf("bar-title") is var t && t != "Nothing playing" && t.Length > 0 ? t : null, TimeSpan.FromSeconds(30));
+    Check(title is not null, $"playing: \"{TextOf("bar-title")}\"");
+    Check(TextOf("bar-badge").Length > 0, $"the output badge is shown (\"{TextOf("bar-badge")}\")");
+    Shot("album");
+
+    foreach (var page in new[] { "now", "playlists", "dj", "search", "spotify", "downloads", "torrents", "network", "sound" })
+    {
+        var item = Find("nav-" + page, 5);
+        Check(item is not null, $"navigation item {page}");
+        item?.Click();
+        Shot("page-" + page);
+    }
+
+    // Settings, then the Fidelis look, then Now Playing in it.
+    var settings = Retry(() => window.FindFirstDescendant(cf => cf.ByName("Settings").And(cf.ByControlType(ControlType.ListItem))), TimeSpan.FromSeconds(5));
+    settings?.Click();
+    Check(Find("settings-look") is not null, "the Settings page opened");
+    Shot("settings-native");
+    var fidelis = Find("settings-look")?.FindFirstDescendant(cf => cf.ByName("Fidelis themes"));
+    fidelis?.Click();
+    Shot("settings-fidelis");
+    Find("nav-now", 5)?.Click();
+    Shot("now-fidelis");
+}
+catch (Exception e) { failures.Add("crashed: " + e.Message); Console.WriteLine(e); }
+finally { app.Close(); Thread.Sleep(2000); if (!app.HasExited) app.Kill(); }
+
+Console.WriteLine(failures.Count == 0 ? "SMOKE TEST PASSED" : $"SMOKE TEST FAILED: {string.Join("; ", failures)}");
+return failures.Count == 0 ? 0 : 1;
+
+static T? Retry<T>(Func<T?> f, TimeSpan timeout) where T : class
+{
+    var until = DateTime.UtcNow + timeout;
+    while (true)
+    {
+        try { if (f() is { } v) return v; } catch (Exception) when (DateTime.UtcNow < until) { }
+        if (DateTime.UtcNow >= until) return null;
+        Thread.Sleep(250);
+    }
+}

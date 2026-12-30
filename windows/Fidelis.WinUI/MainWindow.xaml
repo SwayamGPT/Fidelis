@@ -1,0 +1,116 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Window
+    x:Class="Fidelis.WinUI.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="Fidelis">
+    <Grid x:Name="Root">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="48" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- The title bar: Fidelis' content reaches the top; the system draws the caption buttons. -->
+        <Grid x:Name="TitleBar" Padding="16,0,0,0">
+            <TextBlock Text="Fidelis" VerticalAlignment="Center" Style="{StaticResource CaptionTextBlockStyle}" />
+        </Grid>
+
+        <NavigationView x:Name="Nav" Grid.Row="1" PaneDisplayMode="Left" IsBackButtonVisible="Collapsed"
+                        IsSettingsVisible="True" SelectionChanged="OnNavigate" AutomationProperties.AutomationId="nav">
+            <NavigationView.MenuItems>
+                <NavigationViewItemHeader Content="Listen" />
+                <NavigationViewItem Content="Now Playing" Tag="now" AutomationProperties.AutomationId="nav-now">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE768;" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem Content="Library" Tag="library" AutomationProperties.AutomationId="nav-library">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE8F1;" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem Content="Playlists" Tag="playlists" AutomationProperties.AutomationId="nav-playlists">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xEA37;" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem Content="DJ" Tag="dj" AutomationProperties.AutomationId="nav-dj">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE8D6;" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItemHeader Content="Discover" />
+                <NavigationViewItem Content="Search" Tag="search" AutomationProperties.AutomationId="nav-search">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE721;" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem Content="Spotify" Tag="spotify" AutomationProperties.AutomationId="nav-spotify">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE93C;" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem Content="Downloads" Tag="downloads" AutomationProperties.AutomationId="nav-downloads">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE896;" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem Content="Torrents" Tag="torrents" AutomationProperties.AutomationId="nav-torrents">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE8B7;" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem Content="Network" Tag="network" AutomationProperties.AutomationId="nav-network">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE968;" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItemHeader Content="Tools" />
+                <NavigationViewItem Content="Sound" Tag="sound" AutomationProperties.AutomationId="nav-sound">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE767;" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
+            </NavigationView.MenuItems>
+            <Grid>
+                <Frame x:Name="Pages" />
+                <InfoBar x:Name="NoticeBar" IsOpen="False" Severity="Warning" VerticalAlignment="Top" Margin="16,8"
+                         AutomationProperties.AutomationId="notice" />
+            </Grid>
+        </NavigationView>
+
+        <!-- The player bar: always visible. -->
+        <Grid Grid.Row="2" Padding="16,10" ColumnSpacing="16" BorderThickness="0,1,0,0"
+              BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="2*" />
+                <ColumnDefinition Width="3*" />
+                <ColumnDefinition Width="2*" />
+            </Grid.ColumnDefinitions>
+            <StackPanel VerticalAlignment="Center">
+                <TextBlock x:Name="BarTitle" Text="Nothing playing" Style="{StaticResource BodyStrongTextBlockStyle}" TextTrimming="CharacterEllipsis"
+                           AutomationProperties.AutomationId="bar-title" />
+                <TextBlock x:Name="BarArtist" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                           TextTrimming="CharacterEllipsis" />
+            </StackPanel>
+            <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="4">
+                    <AppBarToggleButton x:Name="ShuffleButton" Label="Shuffle" LabelPosition="Collapsed" Click="OnShuffle" ToolTipService.ToolTip="Shuffle">
+                        <AppBarToggleButton.Icon><FontIcon Glyph="&#xE8B1;" /></AppBarToggleButton.Icon>
+                    </AppBarToggleButton>
+                    <AppBarButton Label="Previous" LabelPosition="Collapsed" Click="OnPrevious" ToolTipService.ToolTip="Previous (Ctrl+Left)">
+                        <AppBarButton.Icon><FontIcon Glyph="&#xE892;" /></AppBarButton.Icon>
+                    </AppBarButton>
+                    <AppBarButton x:Name="PlayButton" Label="Play" LabelPosition="Collapsed" Click="OnPlayPause" ToolTipService.ToolTip="Play or pause (Space)"
+                                  AutomationProperties.AutomationId="bar-play">
+                        <AppBarButton.Icon><FontIcon x:Name="PlayGlyph" Glyph="&#xE768;" /></AppBarButton.Icon>
+                    </AppBarButton>
+                    <AppBarButton Label="Next" LabelPosition="Collapsed" Click="OnNext" ToolTipService.ToolTip="Next (Ctrl+Right)">
+                        <AppBarButton.Icon><FontIcon Glyph="&#xE893;" /></AppBarButton.Icon>
+                    </AppBarButton>
+                    <AppBarButton x:Name="RepeatButton" Label="Repeat" LabelPosition="Collapsed" Click="OnRepeat" ToolTipService.ToolTip="Repeat: off">
+                        <AppBarButton.Icon><FontIcon x:Name="RepeatGlyph" Glyph="&#xE8EE;" /></AppBarButton.Icon>
+                    </AppBarButton>
+                </StackPanel>
+                <Grid ColumnSpacing="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock x:Name="Elapsed" Text="0:00" VerticalAlignment="Center" Style="{StaticResource CaptionTextBlockStyle}" />
+                    <Slider x:Name="Seek" Grid.Column="1" Minimum="0" Maximum="1" StepFrequency="1000" IsThumbToolTipEnabled="False"
+                            AutomationProperties.Name="Position" AutomationProperties.AutomationId="bar-seek" />
+                    <TextBlock x:Name="Total" Grid.Column="2" Text="0:00" VerticalAlignment="Center" Style="{StaticResource CaptionTextBlockStyle}" />
+                </Grid>
+            </StackPanel>
+            <StackPanel Grid.Column="2" VerticalAlignment="Center" HorizontalAlignment="Right">
+                <TextBlock x:Name="BarBadge" Style="{StaticResource CaptionTextBlockStyle}" HorizontalAlignment="Right" TextTrimming="CharacterEllipsis"
+                           Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" AutomationProperties.AutomationId="bar-badge" />
+                <TextBlock x:Name="BarDevice" Style="{StaticResource CaptionTextBlockStyle}" HorizontalAlignment="Right" TextTrimming="CharacterEllipsis"
+                           Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+            </StackPanel>
+        </Grid>
+    </Grid>
+</Window>

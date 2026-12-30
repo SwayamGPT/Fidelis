@@ -1,0 +1,62 @@
+using System.Text.Json;
+using Fidelis.Core;
+using Xunit;
+
+namespace Fidelis.Core.Tests;
+
+/// <summary>Every message the Kotlin core writes must be read exactly by the C# models: no unknown, no missing field.</summary>
+public class ContractTests
+{
+    private static JsonElement Fixture(string name) =>
+        JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "bridge-fixtures", name + ".json"))).RootElement.Clone();
+
+    [Fact] public void App() { var a = BridgeJson.Read<AppState>(Fixture("app")); Assert.Equal("USB DAC", Assert.Single(a.Devices).Name); Assert.Equal(Session.NONE, a.Session); }
+    [Fact] public void Library() { var l = BridgeJson.Read<List<Album>>(Fixture("library")); Assert.Equal(3, Assert.Single(l).Tracks.Count); Assert.False(l[0].Tracks[0].Streamed); }
+    [Fact] public void Player()
+    {
+        var p = BridgeJson.Read<PlayerState>(Fixture("player"));
+        Assert.Equal(PlayState.PLAYING, p.State);
+        Assert.Equal("Song 2", p.Current?.Title);
+        Assert.Equal("BIT-PERFECT · WASAPI exclusive", p.Badge);
+        Assert.False(p.Dsp.Enabled);
+    }
+    [Fact] public void Position() => Assert.Equal(61_000, BridgeJson.Read<Position>(Fixture("position")).PositionMs);
+    [Fact] public void Acquire() => Assert.True(BridgeJson.Read<AcquireState>(Fixture("acquire")).Connected);
+    [Fact] public void Dj() { var d = BridgeJson.Read<DjState>(Fixture("dj")); Assert.Equal(SessionKind.MIX, d.Kind); Assert.Contains("New to you", Assert.Single(d.Picks).Reasons); }
+    [Fact] public void DjModel() { var m = BridgeJson.Read<DjModelState>(Fixture("djModel")); Assert.Equal("qwen3-1.7b", m.Downloading); Assert.Equal("Qwen3 1.7B", Assert.Single(m.Offered).Name); }
+    [Fact] public void Spotify() => Assert.True(BridgeJson.Read<SpotifyState>(Fixture("spotify")).BuiltIn);
+
+    [Fact] public void Updates()
+    {
+        Assert.IsType<UpdateIdle>(BridgeJson.Read<UpdateState>(Fixture("updates-idle")));
+        Assert.Equal("0.0.13", Assert.IsType<UpdateUpToDate>(BridgeJson.Read<UpdateState>(Fixture("updates-uptodate"))).Version);
+        Assert.Equal("offline", Assert.IsType<UpdateFailed>(BridgeJson.Read<UpdateState>(Fixture("updates-failed"))).Message);
+    }
+
+    [Fact] public void Theme()
+    {
+        var c = BridgeJson.Read<ThemeColors>(Fixture("theme-colors"));
+        Assert.Equal(0xFFu, (uint)c.Background >> 24); // opaque
+        Assert.Contains(BridgeJson.Read<List<ThemeStyleInfo>>(Fixture("theme-styles")), s => s.Name == "FIDELIS");
+    }
+
+    [Fact] public void Enums_match_the_kotlin_ones_exactly()
+    {
+        var e = Fixture("enums");
+        void Same<T>(string name) where T : struct, Enum =>
+            Assert.Equal(e.GetProperty(name).EnumerateArray().Select(x => x.GetString()!), Enum.GetNames<T>());
+        Same<PlayState>("PlayState"); Same<RepeatMode>("RepeatMode"); Same<Session>("Session"); Same<SessionKind>("SessionKind");
+    }
+
+    [Fact] public void An_unknown_field_is_refused()
+    {
+        var json = JsonDocument.Parse("""{"positionMs":1,"durationMs":2,"index":0,"surprise":true}""").RootElement;
+        Assert.Throws<JsonException>(() => BridgeJson.Read<Position>(json));
+    }
+
+    [Fact] public void A_missing_field_is_refused()
+    {
+        var json = JsonDocument.Parse("""{"positionMs":1,"index":0}""").RootElement;
+        Assert.Throws<JsonException>(() => BridgeJson.Read<Position>(json));
+    }
+}

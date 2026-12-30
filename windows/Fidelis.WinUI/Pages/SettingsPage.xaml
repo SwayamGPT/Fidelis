@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="Fidelis.WinUI.Pages.SettingsPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <ScrollViewer>
+        <StackPanel Padding="32,24" Spacing="24" MaxWidth="860" HorizontalAlignment="Left">
+            <TextBlock Text="Settings" Style="{StaticResource TitleTextBlockStyle}" />
+
+            <StackPanel Spacing="8">
+                <TextBlock Text="Output" Style="{StaticResource SubtitleTextBlockStyle}" />
+                <TextBlock Text="Fidelis opens this device in exclusive mode, in the file's own format: nothing is mixed, resampled or changed. Volume is the device's own."
+                           TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <ComboBox x:Name="Devices" Header="Output device" MinWidth="360" SelectionChanged="OnDevice" DisplayMemberPath="Name"
+                          AutomationProperties.AutomationId="settings-device" />
+            </StackPanel>
+
+            <StackPanel Spacing="8">
+                <TextBlock Text="Appearance" Style="{StaticResource SubtitleTextBlockStyle}" />
+                <RadioButtons x:Name="LookChoice" Header="Look" SelectionChanged="OnLook" AutomationProperties.AutomationId="settings-look">
+                    <x:String>Windows 11 (Mica, follows Windows' light or dark)</x:String>
+                    <x:String>Fidelis themes</x:String>
+                </RadioButtons>
+                <ComboBox x:Name="Styles" Header="Fidelis style" MinWidth="360" SelectionChanged="OnStyle" DisplayMemberPath="Label" />
+                <TextBlock x:Name="StyleBlurb" TextWrapping="Wrap" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+            </StackPanel>
+
+            <StackPanel Spacing="8">
+                <TextBlock Text="Updates" Style="{StaticResource SubtitleTextBlockStyle}" />
+                <StackPanel Orientation="Horizontal" Spacing="12">
+                    <Button Content="Check now" Click="OnCheck" />
+                    <Button x:Name="InstallButton" Content="Install update" Style="{StaticResource AccentButtonStyle}" Click="OnInstall" Visibility="Collapsed" />
+                    <TextBlock x:Name="UpdateStatus" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                </StackPanel>
+            </StackPanel>
+
+            <StackPanel Spacing="4">
+                <TextBlock Text="About" Style="{StaticResource SubtitleTextBlockStyle}" />
+                <TextBlock x:Name="About" TextWrapping="Wrap" IsTextSelectionEnabled="True" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+            </StackPanel>
+        </StackPanel>
+    </ScrollViewer>
+</Page>

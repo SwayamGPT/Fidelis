@@ -1,0 +1,22 @@
+{
+    "background": -16053491,
+    "surface": -15329766,
+    "surfaceRaised": -14671834,
+    "surfaceOverlay": -14540246,
+    "primary": -2056112,
+    "onPrimary": -16777216,
+    "primaryContainer": 870359120,
+    "onPrimaryContainer": -2056112,
+    "secondary": -2056112,
+    "onBackground": -855308,
+    "onSurface": -855308,
+    "textSecondary": -6250326,
+    "textTertiary": -7434600,
+    "textDisabled": -11184802,
+    "outline": -9342596,
+    "divider": -14013903,
+    "focus": -2056112,
+    "success": -11743094,
+    "warning": -870325,
+    "error": -34190
+}

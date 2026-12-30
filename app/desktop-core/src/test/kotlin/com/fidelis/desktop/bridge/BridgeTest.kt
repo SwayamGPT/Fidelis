@@ -106,6 +106,11 @@ class BridgeTest {
             "updates-idle" to DesktopUpdate.Idle,
             "updates-uptodate" to DesktopUpdate.UpToDate("0.0.13"),
             "updates-failed" to DesktopUpdate.Failed("offline"),
+            "theme-colors" to com.fidelis.design.Tokens.of(com.fidelis.design.ThemeStyle.FIDELIS, com.fidelis.design.Platform.WINDOWS, true).colors,
+            "theme-styles" to com.fidelis.design.ThemeStyle.forPlatform(com.fidelis.design.Platform.WINDOWS).map { mapOf("name" to it.name, "label" to it.label, "blurb" to it.blurb) },
+            // Every enum the C# models mirror, so a new value on either side fails a test.
+            "enums" to mapOf("PlayState" to PlayState.entries, "RepeatMode" to com.fidelis.playback.RepeatMode.entries,
+                "Session" to com.fidelis.spotify.Session.entries, "SessionKind" to com.fidelis.dj.SessionKind.entries),
         )
     }
 

@@ -1,0 +1,42 @@
+[
+    {
+        "name": "FIDELIS",
+        "label": "Fidelis",
+        "blurb": "The original: warm near-black or warm white, coloured by the album cover."
+    },
+    {
+        "name": "MINIMAL",
+        "label": "Minimal",
+        "blurb": "Neutral, quiet surfaces, restrained colour, compact and clean."
+    },
+    {
+        "name": "AMOLED",
+        "label": "AMOLED",
+        "blurb": "True black (or pure white): crisp, high contrast, least light on OLED screens."
+    },
+    {
+        "name": "GLASS",
+        "label": "Glass",
+        "blurb": "Frosted translucent panels over the blurred cover and a soft gradient."
+    },
+    {
+        "name": "FLUENT",
+        "label": "Fluent",
+        "blurb": "Windows 11 style: layered Mica-like surfaces, your Windows accent colour, Segoe UI. (Real Mica and Acrylic need window effects Compose Desktop can't use, so the look is recreated.)"
+    },
+    {
+        "name": "WINDOWS_CLASSIC",
+        "label": "Windows",
+        "blurb": "Professional dark grey (or light grey) surfaces, muted borders, subtle accent."
+    },
+    {
+        "name": "MODERN_MEDIA",
+        "label": "Modern Media",
+        "blurb": "Immersive and artwork-led: huge covers, artwork-tinted surfaces, big controls."
+    },
+    {
+        "name": "NEON",
+        "label": "Neon",
+        "blurb": "Cyberpunk: deep navy, cyan and magenta, with glow only where it matters."
+    }
+]

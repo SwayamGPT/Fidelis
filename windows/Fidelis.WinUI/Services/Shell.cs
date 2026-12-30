@@ -1,0 +1,73 @@
+using CommunityToolkit.Mvvm.ComponentModel;
+using Fidelis.Core;
+using Microsoft.UI.Dispatching;
+
+namespace Fidelis.WinUI.Services;
+
+/// <summary>
+/// The app's state as pages see it: the latest state of every core topic, updated on the UI thread, and the
+/// commands. One instance (App.Shell) for all pages.
+/// </summary>
+public sealed partial class Shell : ObservableObject
+{
+    private readonly DispatcherQueue ui;
+    private readonly CoreHost host = new();
+
+    [ObservableProperty] private AppState? app;
+    [ObservableProperty] private IReadOnlyList<Album> library = [];
+    [ObservableProperty] private PlayerState? player;
+    [ObservableProperty] private Position? position;
+    [ObservableProperty] private UpdateState? updates;
+    [ObservableProperty] private DjState? dj;
+    [ObservableProperty] private DjModelState? djModel;
+    [ObservableProperty] private AcquireState? acquire;
+    [ObservableProperty] private SpotifyState? spotify;
+    /// <summary>Something to tell the user (a failed command, the engine stopping); shown in the info bar.</summary>
+    [ObservableProperty] private string? notice;
+
+    public Shell(DispatcherQueue ui)
+    {
+        this.ui = ui;
+        host.Connected += c => _ = ConnectAsync(c);
+        host.Failed += why => On(() => Notice = why);
+    }
+
+    public void Start() => host.Start();
+
+    private async Task ConnectAsync(CoreClient c)
+    {
+        c.Unasked += (topic, state) => { if (topic == "openUrl" && state.GetString() is { } url) On(() => _ = Windows.System.Launcher.LaunchUriAsync(new Uri(url))); };
+        c.BadState += (topic, ex) => On(() => Notice = $"Could not read the engine's {topic} state: {ex.Message}");
+        await c.SubscribeAsync<AppState>(Topics.App, s => On(() => App = s));
+        await c.SubscribeAsync<List<Album>>(Topics.Library, s => On(() => Library = s));
+        await c.SubscribeAsync<PlayerState>(Topics.Player, s => On(() => Player = s));
+        await c.SubscribeAsync<Position>(Topics.Position, s => On(() => Position = s));
+        await c.SubscribeAsync<UpdateState>(Topics.Updates, s => On(() => Updates = s));
+        await c.SubscribeAsync<DjState>(Topics.Dj, s => On(() => Dj = s));
+        await c.SubscribeAsync<DjModelState>(Topics.DjModel, s => On(() => DjModel = s));
+        await c.SubscribeAsync<AcquireState>(Topics.Acquire, s => On(() => Acquire = s));
+        await c.SubscribeAsync<SpotifyState>(Topics.Spotify, s => On(() => Spotify = s));
+    }
+
+    private void On(Action a) { if (ui.HasThreadAccess) a(); else ui.TryEnqueue(() => a()); }
+
+    /// <summary>Runs a core command; a refusal is shown, never thrown at the UI.</summary>
+    public async void Run(string method, object? parameters = null)
+    {
+        try
+        {
+            if (host.Client is not { } c) { Notice = "The Fidelis engine is not running."; return; }
+            await c.CallAsync(method, parameters);
+        }
+        catch (CoreCallException e) { Notice = e.CoreMessage; }
+    }
+
+    /// <summary>Runs a core command that answers with text (a report, a message).</summary>
+    public async Task<string?> AskAsync(string method, object? parameters = null)
+    {
+        try { return host.Client is { } c ? (await c.CallAsync(method, parameters)).ToString() : null; }
+        catch (CoreCallException e) { Notice = e.CoreMessage; return null; }
+    }
+
+    public ValueTask StopAsync() => host.DisposeAsync();
+}

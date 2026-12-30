@@ -1,0 +1,261 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace Fidelis.Core;
+
+// The bridge's message formats, as the Kotlin core writes them (windows/bridge-fixtures pins each one).
+// Every property is `required`: a field the core stops sending fails the contract test, and unknown fields are
+// refused (see BridgeJson). Parts no page uses yet stay JsonElement and get typed when a page needs them.
+
+public enum PlayState { IDLE, PLAYING, PAUSED, ENDED, ERROR, BUFFERING, RETRY_REQUIRED, SOURCE_UNAVAILABLE }
+public enum SessionKind { DISCOVERY, MIX, ARTIST, ALBUM, LIVE }
+public enum RepeatMode { OFF, ALL, ONE }
+public enum Session { NONE, LOCAL, SPOTIFY }
+
+public sealed record Track
+{
+    public required string Key { get; init; }
+    public required string Title { get; init; }
+    public required string Artist { get; init; }
+    public required string Album { get; init; }
+    public required int Disc { get; init; }
+    public required int Number { get; init; }
+    public required long DurationMs { get; init; }
+    /// <summary>e.g. "24/96"</summary>
+    public required string Format { get; init; }
+    public required string Codec { get; init; }
+    /// <summary>A stream (Soulseek, BitTorrent, Internet Archive), not a library file.</summary>
+    public required bool Streamed { get; init; }
+}
+
+public sealed record Album
+{
+    public required string Key { get; init; }
+    public required string Title { get; init; }
+    public required string Artist { get; init; }
+    public required int? Year { get; init; }
+    public required IReadOnlyList<Track> Tracks { get; init; }
+}
+
+public sealed record OutputDevice
+{
+    public required string Id { get; init; }
+    public required string Name { get; init; }
+    public required bool IsDefault { get; init; }
+    public required string Backend { get; init; }
+}
+
+public sealed record AppState
+{
+    public required IReadOnlyList<Album> Albums { get; init; }
+    public required string Source { get; init; }
+    public required string Hub { get; init; }
+    public required bool Loading { get; init; }
+    public required IReadOnlyList<OutputDevice> Devices { get; init; }
+    public required string? EngineError { get; init; }
+    public required string? Message { get; init; }
+    public required Session Session { get; init; }
+    public required JsonElement? Downloads { get; init; }
+    public required string? DownloadError { get; init; }
+}
+
+public sealed record DspSettings
+{
+    public required bool Enabled { get; init; }
+    public required string? Preset { get; init; }
+    public required int? OutputRate { get; init; }
+    public required bool Dither { get; init; }
+    public required string Quality { get; init; }
+    public required double HeadroomDb { get; init; }
+    public required string ChannelMap { get; init; }
+    public required int? BassMonoHz { get; init; }
+    public required double Speed { get; init; }
+    public required double? LoudnessDb { get; init; }
+    public required string Normalize { get; init; }
+    public required string DitherKind { get; init; }
+    public required bool Limiter { get; init; }
+}
+
+public sealed record PlayerState
+{
+    public required PlayState State { get; init; }
+    public required IReadOnlyList<Track> Queue { get; init; }
+    public required int Index { get; init; }
+    /// <summary>Always 0 here: the position has its own topic.</summary>
+    public required long PositionMs { get; init; }
+    public required long DurationMs { get; init; }
+    public required RepeatMode Repeat { get; init; }
+    public required bool Shuffle { get; init; }
+    public required long? SleepAt { get; init; }
+    public required bool SleepAtTrackEnd { get; init; }
+    public required string? DeviceId { get; init; }
+    public required string? DeviceName { get; init; }
+    public required JsonElement? Plan { get; init; }
+    public required JsonElement? Output { get; init; }
+    /// <summary>"BIT-PERFECT · WASAPI exclusive", or what the output really does.</summary>
+    public required string Badge { get; init; }
+    public required JsonElement? Report { get; init; }
+    public required JsonElement? Engine { get; init; }
+    public required IReadOnlyDictionary<string, string> Md5 { get; init; }
+    public required string? Error { get; init; }
+    public required DspSettings Dsp { get; init; }
+    public required JsonElement SignalPath { get; init; }
+
+    [JsonIgnore] public Track? Current => Index >= 0 && Index < Queue.Count ? Queue[Index] : null;
+}
+
+public sealed record Position
+{
+    public required long PositionMs { get; init; }
+    public required long DurationMs { get; init; }
+    public required int Index { get; init; }
+}
+
+public sealed record DjControls
+{
+    public required double Exploratory { get; init; }
+    public required double Energetic { get; init; }
+    public required double Varied { get; init; }
+}
+
+public sealed record DjPick
+{
+    public required int Position { get; init; }
+    public required int Segment { get; init; }
+    public required string Title { get; init; }
+    public required string Artist { get; init; }
+    public required IReadOnlyList<string> Reasons { get; init; }
+}
+
+public sealed record DjState
+{
+    public required bool Enabled { get; init; }
+    public required bool HistoryOn { get; init; }
+    public required int? RetentionDays { get; init; }
+    public required long Analysed { get; init; }
+    public required long Queued { get; init; }
+    public required long Failed { get; init; }
+    public required string? SessionId { get; init; }
+    public required SessionKind Kind { get; init; }
+    public required DjControls Controls { get; init; }
+    public required IReadOnlyList<DjPick> Picks { get; init; }
+    public required JsonElement Past { get; init; }
+    public required string? Message { get; init; }
+}
+
+public sealed record ModelEntry
+{
+    public required string Id { get; init; }
+    public required string Name { get; init; }
+    public required string Tier { get; init; }
+    public required string Family { get; init; }
+    public required string Repo { get; init; }
+    public required string Quant { get; init; }
+    public required int MinRamGb { get; init; }
+    public required string Licence { get; init; }
+    public required string? LicenceUrl { get; init; }
+    public required bool NonCommercial { get; init; }
+    public required bool OptIn { get; init; }
+    public required bool Fallback { get; init; }
+    public required bool LicenceChecked { get; init; }
+    public required int Layers { get; init; }
+    public required int KvDim { get; init; }
+    public required long ApproxBytes { get; init; }
+    public required string? Revision { get; init; }
+    public required string? File { get; init; }
+    public required long? Size { get; init; }
+    public required string? Sha256 { get; init; }
+}
+
+public sealed record DjModelState
+{
+    public required bool RuntimeIncluded { get; init; }
+    public required IReadOnlyList<ModelEntry> Offered { get; init; }
+    public required IReadOnlyList<string> Installed { get; init; }
+    public required string? Downloading { get; init; }
+    public required double Progress { get; init; }
+    public required bool OfflineIdeas { get; init; }
+    public required bool OnlineIdeas { get; init; }
+    public required bool SpokenIntros { get; init; }
+    public required JsonElement Ideas { get; init; }
+    public required string? Intro { get; init; }
+    public required string? IntroNote { get; init; }
+    public required string? Message { get; init; }
+}
+
+public sealed record SpotifyState
+{
+    public required string? ClientId { get; init; }
+    public required bool BuiltIn { get; init; }
+    public required bool LoggedIn { get; init; }
+    public required bool Busy { get; init; }
+    public required JsonElement Results { get; init; }
+    public required string? Message { get; init; }
+}
+
+/// <summary>The Soulseek side (search, downloads, sharing) and BitTorrent, as one state.</summary>
+public sealed record AcquireState
+{
+    public required string? Username { get; init; }
+    public required string Status { get; init; }
+    public required bool Connected { get; init; }
+    public required string? LoginError { get; init; }
+    public required bool Sharing { get; init; }
+    public required int SharedFiles { get; init; }
+    public required string MusicDir { get; init; }
+    public required JsonElement Downloads { get; init; }
+    public required JsonElement? Search { get; init; }
+    public required string? Message { get; init; }
+    public required string Diagnostics { get; init; }
+    public required JsonElement Settings { get; init; }
+    public required JsonElement Torrent { get; init; }
+}
+
+/// <summary>The updater, one case at a time ("type" names it).</summary>
+[JsonPolymorphic(TypeDiscriminatorPropertyName = "type")]
+[JsonDerivedType(typeof(UpdateIdle), "Idle")]
+[JsonDerivedType(typeof(UpdateChecking), "Checking")]
+[JsonDerivedType(typeof(UpdateUpToDate), "UpToDate")]
+[JsonDerivedType(typeof(UpdateAvailable), "Available")]
+[JsonDerivedType(typeof(UpdateDownloading), "Downloading")]
+[JsonDerivedType(typeof(UpdateFailed), "Failed")]
+public abstract record UpdateState;
+public sealed record UpdateIdle : UpdateState;
+public sealed record UpdateChecking : UpdateState;
+public sealed record UpdateUpToDate : UpdateState { public required string Version { get; init; } }
+public sealed record UpdateAvailable : UpdateState { public required JsonElement Release { get; init; } public required JsonElement Asset { get; init; } }
+public sealed record UpdateDownloading : UpdateState { public required JsonElement Release { get; init; } public required int Percent { get; init; } }
+public sealed record UpdateFailed : UpdateState { public required string Message { get; init; } }
+
+/// <summary>A Fidelis theme style offered on Windows (design module, ThemeStyle).</summary>
+public sealed record ThemeStyleInfo
+{
+    public required string Name { get; init; }
+    public required string Label { get; init; }
+    public required string Blurb { get; init; }
+}
+
+/// <summary>A style's colours (design module, Colors), each a signed 32-bit ARGB value.</summary>
+public sealed record ThemeColors
+{
+    public required int Background { get; init; }
+    public required int Surface { get; init; }
+    public required int SurfaceRaised { get; init; }
+    public required int SurfaceOverlay { get; init; }
+    public required int Primary { get; init; }
+    public required int OnPrimary { get; init; }
+    public required int PrimaryContainer { get; init; }
+    public required int OnPrimaryContainer { get; init; }
+    public required int Secondary { get; init; }
+    public required int OnBackground { get; init; }
+    public required int OnSurface { get; init; }
+    public required int TextSecondary { get; init; }
+    public required int TextTertiary { get; init; }
+    public required int TextDisabled { get; init; }
+    public required int Outline { get; init; }
+    public required int Divider { get; init; }
+    public required int Focus { get; init; }
+    public required int Success { get; init; }
+    public required int Warning { get; init; }
+    public required int Error { get; init; }
+}
