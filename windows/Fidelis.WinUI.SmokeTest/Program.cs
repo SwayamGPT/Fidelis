@@ -58,7 +58,13 @@ try
     Shot("now-fidelis");
 }
 catch (Exception e) { failures.Add("crashed: " + e.Message); Console.WriteLine(e); }
-finally { app.Close(); Thread.Sleep(2000); if (!app.HasExited) app.Kill(); }
+finally
+{
+    if (app.HasExited) { failures.Add($"the app exited by itself (code {app.ExitCode})"); }
+    else { try { app.Close(); Thread.Sleep(2000); if (!app.HasExited) app.Kill(); } catch (InvalidOperationException) { } }
+    var crash = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Fidelis", "winui-crash.log");
+    if (File.Exists(crash)) { Console.WriteLine("--- winui-crash.log"); Console.WriteLine(File.ReadAllText(crash)); }
+}
 
 Console.WriteLine(failures.Count == 0 ? "SMOKE TEST PASSED" : $"SMOKE TEST FAILED: {string.Join("; ", failures)}");
 return failures.Count == 0 ? 0 : 1;

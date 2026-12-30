@@ -15,6 +15,8 @@
     <!-- Unpackaged and self-contained: an ordinary installed app (MSI), no Store or MSIX. -->
     <WindowsPackageType>None</WindowsPackageType>
     <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <!-- Builds resources.pri (the compiled XAML resources) for an unpackaged app too; without it it cannot start. -->
+    <EnableMsixTooling>true</EnableMsixTooling>
     <SelfContained>true</SelfContained>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>

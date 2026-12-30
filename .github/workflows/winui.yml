@@ -54,7 +54,7 @@ jobs:
           Copy-Item -Recurse app/desktop-core/build/install/fidelis-core out/app/core
           New-Item -ItemType Directory -Force out/app/core/native | Out-Null
           Copy-Item windows/fidelis-audio/target/release/fidelis_audio.dll out/app/core/native/
-          Get-ChildItem out/app -Name | Select-Object -First 40
+          Get-ChildItem out/app -File -Name | Where-Object { $_ -match '^(Fidelis|resources|Microsoft\.(UI|WindowsAppRuntime)).*' }
 
       - name: A short test album (generated WAV files)
         run: python windows/Fidelis.WinUI.SmokeTest/make_album.py "$env:RUNNER_TEMP\music"
