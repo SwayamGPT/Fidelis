@@ -1,0 +1,52 @@
+{
+    "username": "listener",
+    "status": "signed in",
+    "connected": true,
+    "loginError": null,
+    "sharing": false,
+    "sharedFiles": 0,
+    "musicDir": "",
+    "downloads": [],
+    "search": null,
+    "message": null,
+    "diagnostics": "",
+    "settings": {
+        "formatOrder": [
+            "FLAC",
+            "WAV",
+            "AIFF"
+        ],
+        "allowLossy": false,
+        "minBits": null,
+        "minRate": null,
+        "sharing": true,
+        "shareFolders": [],
+        "shareFormats": [],
+        "shareOnlyVerified": true,
+        "uploadsOnMobileData": false,
+        "uploadSlots": 2,
+        "uploadLimitKBps": 0
+    },
+    "torrent": {
+        "settings": {
+            "enabled": false,
+            "indexers": [],
+            "seedByDefault": true,
+            "downloadLimitKBps": 0,
+            "uploadLimitKBps": 0,
+            "port": 0,
+            "allowLan": false,
+            "mobileData": false,
+            "reserveGb": 2,
+            "noticeAccepted": false,
+            "archiveEnabled": true
+        },
+        "running": false,
+        "error": null,
+        "busy": null,
+        "sheet": null,
+        "groups": [],
+        "results": [],
+        "searching": false
+    }
+}

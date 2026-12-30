@@ -47,6 +47,9 @@ tasks.test {
     // Never touch a real audio device from tests.
     environment("FIDELIS_AUDIO_BACKEND", "null")
     environment("LC_ALL", "C.UTF-8")
+    // The bridge's message formats, shared with the WinUI tests (windows/Fidelis.WinUI.Tests).
+    systemProperty("fidelis.bridgeFixtures", rootDir.resolve("../windows/bridge-fixtures").absolutePath)
+    System.getProperty("fidelis.bridge.writeFixtures")?.let { systemProperty("fidelis.bridge.writeFixtures", it) }
     testLogging { events("passed", "skipped", "failed") }
 }
 

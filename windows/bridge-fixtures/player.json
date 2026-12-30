@@ -1,0 +1,73 @@
+{
+    "state": "PLAYING",
+    "queue": [
+        {
+            "key": "path:C:\\Music\\Band\\Album\\01 Song 1.flac",
+            "title": "Song 1",
+            "artist": "Band",
+            "album": "Album",
+            "disc": 1,
+            "number": 1,
+            "durationMs": 200001,
+            "format": "24/96",
+            "codec": "FLAC",
+            "streamed": false
+        },
+        {
+            "key": "path:C:\\Music\\Band\\Album\\02 Song 2.flac",
+            "title": "Song 2",
+            "artist": "Band",
+            "album": "Album",
+            "disc": 1,
+            "number": 2,
+            "durationMs": 200002,
+            "format": "24/96",
+            "codec": "FLAC",
+            "streamed": false
+        },
+        {
+            "key": "path:C:\\Music\\Band\\Album\\03 Song 3.flac",
+            "title": "Song 3",
+            "artist": "Band",
+            "album": "Album",
+            "disc": 1,
+            "number": 3,
+            "durationMs": 200003,
+            "format": "24/96",
+            "codec": "FLAC",
+            "streamed": false
+        }
+    ],
+    "index": 1,
+    "positionMs": 0,
+    "durationMs": 200002,
+    "repeat": "OFF",
+    "shuffle": false,
+    "sleepAt": null,
+    "sleepAtTrackEnd": false,
+    "deviceId": "{0.0.0}.{dac}",
+    "deviceName": "USB DAC",
+    "plan": null,
+    "output": null,
+    "badge": "BIT-PERFECT · WASAPI exclusive",
+    "report": null,
+    "engine": null,
+    "md5": {},
+    "error": null,
+    "dsp": {
+        "enabled": false,
+        "preset": null,
+        "outputRate": null,
+        "dither": true,
+        "quality": "HIGH",
+        "headroomDb": -1.0,
+        "channelMap": "NONE",
+        "bassMonoHz": null,
+        "speed": 1.0,
+        "loudnessDb": null,
+        "normalize": "OFF",
+        "ditherKind": "TPDF",
+        "limiter": false
+    },
+    "signalPath": []
+}

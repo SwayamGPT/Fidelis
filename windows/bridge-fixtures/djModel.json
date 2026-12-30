@@ -1,0 +1,37 @@
+{
+    "runtimeIncluded": false,
+    "offered": [
+        {
+            "id": "qwen3-1.7b",
+            "name": "Qwen3 1.7B",
+            "tier": "MEDIUM",
+            "family": "qwen3",
+            "repo": "Qwen/Qwen3-1.7B-GGUF",
+            "quant": "Q8_0",
+            "minRamGb": 6,
+            "licence": "Apache-2.0",
+            "licenceUrl": "https://www.apache.org/licenses/LICENSE-2.0",
+            "nonCommercial": false,
+            "optIn": false,
+            "fallback": false,
+            "licenceChecked": true,
+            "layers": 28,
+            "kvDim": 1024,
+            "approxBytes": 1834426016,
+            "revision": "90862c4b9d2787eaed51d12237eafdfe7c5f6077",
+            "file": "Qwen3-1.7B-Q8_0.gguf",
+            "size": 1834426016,
+            "sha256": "061b54daade076b5d3362dac252678d17da8c68f07560be70818cace6590cb1a"
+        }
+    ],
+    "installed": [],
+    "downloading": "qwen3-1.7b",
+    "progress": 0.42,
+    "offlineIdeas": true,
+    "onlineIdeas": false,
+    "spokenIntros": false,
+    "ideas": [],
+    "intro": null,
+    "introNote": null,
+    "message": null
+}

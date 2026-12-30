@@ -1,0 +1,19 @@
+{
+    "albums": [],
+    "source": "Folder: C:\\Music",
+    "hub": "Hub: not connected",
+    "loading": false,
+    "devices": [
+        {
+            "id": "{0.0.0}.{dac}",
+            "name": "USB DAC",
+            "isDefault": true,
+            "backend": "wasapi"
+        }
+    ],
+    "engineError": null,
+    "message": null,
+    "session": "NONE",
+    "downloads": null,
+    "downloadError": null
+}

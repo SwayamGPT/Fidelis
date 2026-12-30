@@ -1,0 +1,29 @@
+{
+    "enabled": true,
+    "historyOn": true,
+    "retentionDays": 730,
+    "analysed": 0,
+    "queued": 0,
+    "failed": 0,
+    "sessionId": "s1",
+    "kind": "MIX",
+    "controls": {
+        "exploratory": 0.0,
+        "energetic": 0.0,
+        "varied": 0.0
+    },
+    "picks": [
+        {
+            "position": 0,
+            "segment": 0,
+            "title": "Song 1",
+            "artist": "Band",
+            "reasons": [
+                "New to you",
+                "Smooth tempo (96 → 98 BPM)"
+            ]
+        }
+    ],
+    "past": [],
+    "message": null
+}

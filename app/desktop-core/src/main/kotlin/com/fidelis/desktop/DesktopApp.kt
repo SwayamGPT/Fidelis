@@ -196,14 +196,15 @@ class DesktopApp(private val options: Options) : AutoCloseable {
     fun deleteTracks(tracks: List<DesktopTrack>): String {
         val files = tracks.mapNotNull { t -> t.key.removePrefix("path:").takeIf { t.key.startsWith("path:") }?.let { File(it) } }
         if (files.isEmpty()) return "Only files in your folder library can be deleted here."
-        val desktop = runCatching { java.awt.Desktop.getDesktop().takeIf { it.isSupported(java.awt.Desktop.Action.MOVE_TO_TRASH) } }.getOrNull()
+        // The shell's undoable delete works without a window (the WinUI front end runs this core headless).
+        val bin = com.fidelis.desktop.library.RecycleBin.available
         var done = 0
-        for (f in files) if (runCatching { desktop?.moveToTrash(f) ?: f.delete() }.getOrDefault(false)) done++
+        for (f in files) if (runCatching { if (bin) com.fidelis.desktop.library.RecycleBin.move(f) else f.delete() }.getOrDefault(false)) done++
         // Remove a folder left empty (apart from cover art) by deleting a whole album.
-        files.mapNotNull { it.parentFile }.distinct().forEach { d -> if (d.listFiles()?.none { it.extension.lowercase() in com.fidelis.codec.flac.AudioFormats.playableExtensions } == true && desktop == null) Unit }
+        files.mapNotNull { it.parentFile }.distinct().forEach { d -> if (d.listFiles()?.none { it.extension.lowercase() in com.fidelis.codec.flac.AudioFormats.playableExtensions } == true && !bin) Unit }
         player?.removeTracks(tracks.map { it.key }.toSet())
         currentFolder?.let { dir -> io.execute { load(FolderLibrarySource(dir)) } }
-        return if (done == files.size) "Moved ${done} file${if (done == 1) "" else "s"} to the ${if (desktop != null) "Recycle Bin" else "bin (deleted)"}." else "Deleted $done of ${files.size} files."
+        return if (done == files.size) "Moved ${done} file${if (done == 1) "" else "s"} to the ${if (bin) "Recycle Bin" else "bin (deleted)"}." else "Deleted $done of ${files.size} files."
     }
 
     fun toggleLocal() {
@@ -230,7 +231,8 @@ class DesktopApp(private val options: Options) : AutoCloseable {
         spotify.configure(id)
     }
 
-    fun spotifyLogin() = sessions.execute { spotify.login() }
+    /** [openBrowser]: how to show the login page (the WinUI front end opens it; the Compose UI uses the default). */
+    fun spotifyLogin(openBrowser: ((String) -> Unit)? = null) = sessions.execute { if (openBrowser != null) spotify.login(openBrowser) else spotify.login() }
     fun spotifySearch(q: String) = sessions.execute { spotify.search(q) }
 
     private fun <T> hubCall(block: (ControlClient) -> T): T? = synchronized(this) {
