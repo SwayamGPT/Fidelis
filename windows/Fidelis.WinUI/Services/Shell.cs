@@ -50,7 +50,7 @@ public sealed partial class Shell : ObservableObject
         {
             if (topic == "openUrl" && state.GetString() is { } url) On(() => _ = Windows.System.Launcher.LaunchUriAsync(new Uri(url)));
             // Installing an update: Windows Installer replaces the app, so the window closes and the core is not restarted.
-            if (topic == "quit") { host.ExpectExit(); On(() => App.Window.Close()); }
+            if (topic == "quit") { host.ExpectExit(); On(() => Fidelis.WinUI.App.Window.Close()); }
         };
         c.BadState += (topic, ex) => On(() => Notice = $"Could not read the engine's {topic} state: {ex.Message}");
         await c.SubscribeAsync<AppState>(Topics.App, s => On(() => App = s));
