@@ -20,8 +20,8 @@ object BuiltInIndexerCatalog {
         BuiltInIndexerDefinition(
             id = "archive.org",
             name = "Internet Archive",
-            description = "Search public audio collections, live recordings and independent releases.",
-            rightsNote = "The uploader's licence is displayed when supplied; check rights before downloading or sharing.",
+            description = "Search public-domain, Creative Commons and band-authorised live music collections.",
+            rightsNote = "Items with unknown rights are hidden; verify the displayed licence before downloading or sharing.",
         ),
     )
 
