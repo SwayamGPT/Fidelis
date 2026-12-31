@@ -74,7 +74,8 @@
             "mobileData": false,
             "reserveGb": 2,
             "noticeAccepted": false,
-            "archiveEnabled": true
+            "archiveEnabled": true,
+            "builtInIndexerIds": null
         },
         "running": false,
         "error": null,

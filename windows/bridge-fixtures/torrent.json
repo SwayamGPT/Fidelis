@@ -18,7 +18,8 @@
         "mobileData": false,
         "reserveGb": 2,
         "noticeAccepted": true,
-        "archiveEnabled": true
+        "archiveEnabled": true,
+        "builtInIndexerIds": null
     },
     "canSearch": true,
     "hasIndexers": false,

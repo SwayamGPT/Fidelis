@@ -65,7 +65,9 @@ public class ContractTests
         Assert.Equal(2000, v.Playback!.CrossfadeMs); Assert.Contains(v.BufferProfiles, c => c.Name == "LOW_LATENCY");
         Assert.Null(BridgeJson.Read<SettingsView>(Fixture("settings-no-engine")).Playback);
         Assert.Equal(24, BridgeJson.Read<AcquireState>(Fixture("acquire")).Settings.MinBits);
-        Assert.Equal("ref-1", BridgeJson.Read<TorrentView>(Fixture("torrent")).Settings.Indexers[0].KeyRef);
+        var ts = BridgeJson.Read<TorrentView>(Fixture("torrent")).Settings;
+        Assert.Equal("ref-1", ts.Indexers[0].KeyRef);
+        Assert.Null(ts.BuiltInIndexerIds); // older settings: the built-in sources follow ArchiveEnabled
     }
     [Fact] public void NowPlaying()
     {
