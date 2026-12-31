@@ -144,8 +144,39 @@ public sealed record DjState
     public required SessionKind Kind { get; init; }
     public required DjControls Controls { get; init; }
     public required IReadOnlyList<DjPick> Picks { get; init; }
-    public required JsonElement Past { get; init; }
+    public required IReadOnlyList<DjPastSession> Past { get; init; }
     public required string? Message { get; init; }
+    /// <summary>A session is waiting for the current song to end ("Play now" starts it at once).</summary>
+    public required bool StartsAfterCurrent { get; init; }
+}
+
+public sealed record DjPastSession
+{
+    public required string Id { get; init; }
+    public required string Kind { get; init; }
+    public required long StartedAt { get; init; }
+    public required int Picked { get; init; }
+    public required int Played { get; init; }
+    public required int Skipped { get; init; }
+}
+
+public enum IdeaStage { SUGGESTED_NOT_CHECKED, SEARCHED_NOT_FOUND, FOUND_IN_SEARCH, SOURCE_AVAILABLE }
+
+public sealed record Suggestion
+{
+    public required string Artist { get; init; }
+    public required string? Title { get; init; }
+    public required string? Reason { get; init; }
+}
+
+/// <summary>A new-song idea from the model, with how far it has been checked.</summary>
+public sealed record Idea
+{
+    public required Suggestion Suggestion { get; init; }
+    public required IdeaStage Stage { get; init; }
+    public required bool CanPlay { get; init; }
+    public required bool CanDownload { get; init; }
+    public required string? Where { get; init; }
 }
 
 public sealed record ModelEntry
@@ -182,7 +213,7 @@ public sealed record DjModelState
     public required bool OfflineIdeas { get; init; }
     public required bool OnlineIdeas { get; init; }
     public required bool SpokenIntros { get; init; }
-    public required JsonElement Ideas { get; init; }
+    public required IReadOnlyList<Idea> Ideas { get; init; }
     public required string? Intro { get; init; }
     public required string? IntroNote { get; init; }
     public required string? Message { get; init; }

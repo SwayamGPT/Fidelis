@@ -30,8 +30,20 @@
     "offlineIdeas": true,
     "onlineIdeas": false,
     "spokenIntros": false,
-    "ideas": [],
-    "intro": null,
+    "ideas": [
+        {
+            "suggestion": {
+                "artist": "Northern Static",
+                "title": "Glass Avenue",
+                "reason": "Similar mood"
+            },
+            "stage": "FOUND_IN_SEARCH",
+            "canPlay": true,
+            "canDownload": false,
+            "where": "Soulseek"
+        }
+    ],
+    "intro": "Next, Song 2 by Band.",
     "introNote": null,
     "message": null
 }

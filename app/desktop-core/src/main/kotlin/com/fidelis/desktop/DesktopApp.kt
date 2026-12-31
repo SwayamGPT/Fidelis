@@ -279,6 +279,7 @@ class DesktopApp(private val options: Options) : AutoCloseable {
         // Listening history is recorded when each listen ends, with its signals (spec §9).
         player?.listens = dj.listens
         player?.onDjTrack = { index, size, session ->
+            dj.trackChanged()
             dj.maybeExtend(index, size, session) { more -> player?.appendTracks(more) }
             val p = player; val cur = p?.ui?.value?.queue?.getOrNull(index)
             if (session != null && cur != null && !cur.key.startsWith("intro:")) dj.pickAfter(cur.key)?.let { (next, prev) ->

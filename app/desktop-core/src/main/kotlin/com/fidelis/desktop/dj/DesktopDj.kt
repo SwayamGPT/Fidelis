@@ -24,6 +24,8 @@ data class DesktopDjUi(
     val analysed: Long = 0, val queued: Long = 0, val failed: Long = 0,
     val sessionId: String? = null, val kind: SessionKind = SessionKind.MIX, val controls: Controls = Controls(),
     val picks: List<DjPickUi> = emptyList(), val past: List<DjPastSession> = emptyList(), val message: String? = null,
+    /** A session waiting for the current song to end ("Play now" starts it at once). */
+    val startsAfterCurrent: Boolean = false,
 )
 
 /** The DJ on Windows (spec §12, §13): the same store and recommender as the phone; analysis runs only while the DJ is on. */
@@ -88,6 +90,14 @@ class DesktopDj(private val collections: DesktopCollections, private val allowBa
         val i = r.picks.indexOfFirst { it.track.fileId == file }
         return if (i < 0 || i + 1 >= r.picks.size) null else r.picks[i + 1] to r.picks[i]
     }
+
+    @Volatile private var waiting: Pair<List<DesktopTrack>, String>? = null
+    /** A session started: queued after the current song ([queued]) or playing now. */
+    fun started(tracks: List<DesktopTrack>, id: String, queued: Boolean) { waiting = if (queued) tracks to id else null; _ui.update { it.copy(startsAfterCurrent = queued) } }
+    /** "Play now": the waiting session starts at once. */
+    fun playWaitingNow(play: (List<DesktopTrack>, String) -> Unit) { waiting?.let { (t, id) -> waiting = null; _ui.update { it.copy(startsAfterCurrent = false) }; play(t, id) } }
+    /** The song changed: a waiting session has begun. */
+    fun trackChanged() { if (waiting != null) { waiting = null; _ui.update { it.copy(startsAfterCurrent = false) } } }
 
     fun skipSegment(replace: (List<DesktopTrack>) -> Unit) = io.execute {
         val r = recommender ?: return@execute

@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="Fidelis.WinUI.Pages.DjPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <ScrollViewer>
+        <StackPanel Padding="32,24" Spacing="16" MaxWidth="900" HorizontalAlignment="Left">
+            <TextBlock Text="DJ" Style="{StaticResource TitleTextBlockStyle}" />
+
+            <!-- Off -->
+            <StackPanel x:Name="OffPanel" Spacing="12" Visibility="Collapsed">
+                <TextBlock TextWrapping="Wrap" Text="The DJ is off. It builds sessions from your own library and explains each pick; nothing leaves this PC." />
+                <Button Content="Turn on the DJ" Style="{StaticResource AccentButtonStyle}" Click="OnTurnOn" AutomationProperties.AutomationId="dj-enable" />
+            </StackPanel>
+
+            <!-- On -->
+            <StackPanel x:Name="OnPanel" Spacing="16" Visibility="Collapsed">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                    <ToggleButton x:Name="KindMix" Content="Mix" Tag="MIX" Click="OnKind" />
+                    <ToggleButton x:Name="KindDiscovery" Content="Discovery" Tag="DISCOVERY" Click="OnKind" />
+                    <ToggleButton x:Name="KindLive" Content="Live" Tag="LIVE" Click="OnKind" />
+                    <ToggleButton x:Name="KindArtist" Content="This artist" Tag="ARTIST" Click="OnKind" />
+                    <ToggleButton x:Name="KindAlbum" Content="This album" Tag="ALBUM" Click="OnKind" />
+                </StackPanel>
+
+                <!-- The optional model: plain-language requests and ideas -->
+                <StackPanel x:Name="AskPanel" Spacing="8" MaxWidth="700" HorizontalAlignment="Left" Visibility="Collapsed">
+                    <TextBox x:Name="AskBox" Header="Ask the DJ" PlaceholderText="e.g. calm, around 90 BPM" MaxLength="500" MinWidth="520"
+                             TextChanged="OnAskText" KeyDown="OnAskKey" AutomationProperties.AutomationId="dj-ask" />
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Button x:Name="AskPlay" Content="Play this" IsEnabled="False" Click="OnAsk" />
+                        <Button x:Name="Ideas" Content="New ideas" Click="OnIdeas" />
+                    </StackPanel>
+                </StackPanel>
+                <TextBlock x:Name="ModelMessage" TextWrapping="Wrap" Foreground="{ThemeResource SystemFillColorCautionBrush}" Visibility="Collapsed" />
+                <TextBlock x:Name="Intro" TextWrapping="Wrap" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" Visibility="Collapsed" />
+                <TextBlock x:Name="IntroNote" TextWrapping="Wrap" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorTertiaryBrush}" Visibility="Collapsed" />
+                <StackPanel x:Name="IdeaList" Spacing="4" />
+
+                <Grid MaxWidth="620" HorizontalAlignment="Left" ColumnSpacing="12" RowSpacing="4">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="100" /><ColumnDefinition Width="*" /><ColumnDefinition Width="100" />
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions><RowDefinition /><RowDefinition /><RowDefinition /></Grid.RowDefinitions>
+                    <TextBlock Text="Familiar" VerticalAlignment="Center" />
+                    <Slider x:Name="Exploratory" Grid.Column="1" Minimum="-1" Maximum="1" StepFrequency="0.05" MinWidth="360" AutomationProperties.Name="Familiar to exploratory" />
+                    <TextBlock Text="Exploratory" Grid.Column="2" VerticalAlignment="Center" />
+                    <TextBlock Text="Relaxed" Grid.Row="1" VerticalAlignment="Center" />
+                    <Slider x:Name="Energetic" Grid.Row="1" Grid.Column="1" Minimum="-1" Maximum="1" StepFrequency="0.05" AutomationProperties.Name="Relaxed to energetic" />
+                    <TextBlock Text="Energetic" Grid.Row="1" Grid.Column="2" VerticalAlignment="Center" />
+                    <TextBlock Text="Smooth" Grid.Row="2" VerticalAlignment="Center" />
+                    <Slider x:Name="Varied" Grid.Row="2" Grid.Column="1" Minimum="-1" Maximum="1" StepFrequency="0.05" AutomationProperties.Name="Smooth to varied" />
+                    <TextBlock Text="Varied" Grid.Row="2" Grid.Column="2" VerticalAlignment="Center" />
+                </Grid>
+
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Button x:Name="Start" Content="Start" Style="{StaticResource AccentButtonStyle}" Click="OnStart" AutomationProperties.AutomationId="dj-start" />
+                    <Button x:Name="Skip" Content="Skip segment" Click="OnSkip" Visibility="Collapsed" />
+                </StackPanel>
+                <InfoBar x:Name="Waiting" IsOpen="False" IsClosable="False" Severity="Informational"
+                         Message="The session starts after this song.">
+                    <InfoBar.ActionButton><Button Content="Play now" Click="OnPlayNow" /></InfoBar.ActionButton>
+                </InfoBar>
+                <TextBlock x:Name="Message" TextWrapping="Wrap" Foreground="{ThemeResource SystemFillColorCautionBrush}" Visibility="Collapsed" />
+                <TextBlock x:Name="Learning" TextWrapping="Wrap" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorTertiaryBrush}" Visibility="Collapsed" />
+
+                <StackPanel x:Name="Segments" Spacing="12" />
+
+                <TextBlock x:Name="PastHeader" Text="PAST SESSIONS" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorTertiaryBrush}" Visibility="Collapsed" />
+                <StackPanel x:Name="Past" Spacing="4" />
+            </StackPanel>
+        </StackPanel>
+    </ScrollViewer>
+</Page>

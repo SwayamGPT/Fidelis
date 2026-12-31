@@ -52,6 +52,15 @@ try
         var item = Find("nav-" + page, 5);
         Check(item is not null, $"navigation item {page}");
         Activate(item);
+        if (page == "dj")
+        {
+            // Off by default: turn it on, then start a session (it waits for the song playing now).
+            Activate(Find("dj-enable", 10));
+            var start = Find("dj-start", 10);
+            Check(start is not null, "the DJ turns on");
+            Activate(start);
+            Thread.Sleep(3000);
+        }
         Shot("page-" + page);
     }
 

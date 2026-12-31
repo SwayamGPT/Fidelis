@@ -233,6 +233,19 @@ class DesktopPlayer(
         measureQueue()
     }
 
+    /**
+     * Starts a DJ session. While a song plays it begins after that song (never cut off part-way; its listen
+     * continues); otherwise, or with [now], it plays at once. True when it was queued after the current song.
+     */
+    fun playDj(tracks: List<DesktopTrack>, djSession: String, now: Boolean = false): Boolean {
+        val u = _ui.value
+        if (now || u.state != PlayState.PLAYING || u.current == null) { playQueue(tracks, 0, djSession); return false }
+        this.djSession = djSession
+        listens?.sessionAfterCurrent(djSession)
+        replaceUpcoming(tracks)
+        return true
+    }
+
     fun toggle() {
         when (_ui.value.state) {
             PlayState.PLAYING -> playback.pause()

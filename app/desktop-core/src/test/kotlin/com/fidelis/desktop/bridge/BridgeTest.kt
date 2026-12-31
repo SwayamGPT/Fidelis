@@ -100,8 +100,11 @@ class BridgeTest {
             "player" to PlayerUi(state = PlayState.PLAYING, queue = q, index = 1, durationMs = 200_002, deviceId = "{0.0.0}.{dac}", deviceName = "USB DAC", badge = "BIT-PERFECT · WASAPI exclusive"),
             "position" to mapOf("positionMs" to 61_000L, "durationMs" to 200_002L, "index" to 1),
             "acquire" to AcquireState(username = "listener", status = "signed in", connected = true),
-            "dj" to DesktopDjUi(enabled = true, sessionId = "s1", picks = listOf(DjPickUi(0, 0, "Song 1", "Band", listOf("New to you", "Smooth tempo (96 → 98 BPM)")))),
-            "djModel" to DesktopModelUi(offered = com.fidelis.djmodel.Catalog.load().models.filter { it.id == "qwen3-1.7b" }, downloading = "qwen3-1.7b", progress = 0.42f),
+            "dj" to DesktopDjUi(enabled = true, sessionId = "s1", picks = listOf(DjPickUi(0, 0, "Song 1", "Band", listOf("New to you", "Smooth tempo (96 → 98 BPM)"))),
+                past = listOf(com.fidelis.desktop.dj.DjPastSession("s0", "MIX", 1_798_000_000_000L, 10, 8, 2)), startsAfterCurrent = true),
+            "djModel" to DesktopModelUi(offered = com.fidelis.djmodel.Catalog.load().models.filter { it.id == "qwen3-1.7b" }, downloading = "qwen3-1.7b", progress = 0.42f,
+                ideas = listOf(com.fidelis.djmodel.Idea(com.fidelis.djmodel.Suggestion("Northern Static", "Glass Avenue", "Similar mood"), com.fidelis.djmodel.IdeaStage.FOUND_IN_SEARCH, canPlay = true, where = "Soulseek")),
+                intro = "Next, Song 2 by Band.", introNote = null),
             "spotify" to SpotifyUi(clientId = "abc", builtIn = true),
             "updates-idle" to DesktopUpdate.Idle,
             "updates-uptodate" to DesktopUpdate.UpToDate("0.0.13"),
@@ -110,7 +113,8 @@ class BridgeTest {
             "theme-styles" to com.fidelis.design.ThemeStyle.forPlatform(com.fidelis.design.Platform.WINDOWS).map { mapOf("name" to it.name, "label" to it.label, "blurb" to it.blurb) },
             // Every enum the C# models mirror, so a new value on either side fails a test.
             "enums" to mapOf("PlayState" to PlayState.entries, "RepeatMode" to com.fidelis.playback.RepeatMode.entries,
-                "Session" to com.fidelis.spotify.Session.entries, "SessionKind" to com.fidelis.dj.SessionKind.entries),
+                "Session" to com.fidelis.spotify.Session.entries, "SessionKind" to com.fidelis.dj.SessionKind.entries,
+                "IdeaStage" to com.fidelis.djmodel.IdeaStage.entries),
         )
     }
 

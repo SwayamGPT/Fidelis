@@ -199,10 +199,11 @@ class DesktopBridgeApi(private val app: DesktopApp) : BridgeApi {
         "dj.clearSessions" -> app.dj.clearSessions()
         "dj.clearAnalysis" -> app.dj.clearAnalysis()
         "dj.start" -> app.dj.start(com.fidelis.dj.SessionKind.valueOf(p.str("kind")), p.strOrNull("seedKey"),
-            com.fidelis.dj.Controls(p.dbl("exploratory"), p.dbl("energetic"), p.dbl("varied"))) { t, id -> app.player?.playQueue(t, 0, id) }
+            com.fidelis.dj.Controls(p.dbl("exploratory"), p.dbl("energetic"), p.dbl("varied"))) { t, id -> djPlay(t, id) }
         "dj.skipSegment" -> app.dj.skipSegment { app.player?.replaceUpcoming(it) }
+        "dj.playNow" -> app.dj.playWaitingNow { t, id -> app.player?.playDj(t, id, now = true) }
         // DJ model
-        "djModel.request" -> app.djModel.request(p.str("text")) { t, id -> app.player?.playQueue(t, 0, id) }
+        "djModel.request" -> app.djModel.request(p.str("text")) { t, id -> djPlay(t, id) }
         "djModel.findIdeas" -> app.djModel.findIdeas()
         "djModel.setOfflineIdeas" -> app.djModel.setOfflineIdeas(p.bool("on"))
         "djModel.setOnlineIdeas" -> app.djModel.setOnlineIdeas(p.bool("on"))
@@ -230,5 +231,8 @@ class DesktopBridgeApi(private val app: DesktopApp) : BridgeApi {
     }
 
     private fun JsonObject.dbl(k: String) = this[k]?.jsonPrimitive?.doubleOrNull ?: 0.0
+
+    /** A DJ session starts after the song playing now (as on the phone); the page offers "Play now". */
+    private fun djPlay(t: List<DesktopTrack>, id: String) { val queued = app.player?.playDj(t, id) ?: false; app.dj.started(t, id, queued) }
 
 }

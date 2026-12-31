@@ -25,5 +25,11 @@
         "ARTIST",
         "ALBUM",
         "LIVE"
+    ],
+    "IdeaStage": [
+        "SUGGESTED_NOT_CHECKED",
+        "SEARCHED_NOT_FOUND",
+        "FOUND_IN_SEARCH",
+        "SOURCE_AVAILABLE"
     ]
 }

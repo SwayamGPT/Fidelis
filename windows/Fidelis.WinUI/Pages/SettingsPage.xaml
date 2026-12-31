@@ -2,7 +2,8 @@
 <Page
     x:Class="Fidelis.WinUI.Pages.SettingsPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:Fidelis.WinUI.Controls">
     <ScrollViewer>
         <StackPanel Padding="32,24" Spacing="24" MaxWidth="860" HorizontalAlignment="Left">
             <TextBlock Text="Settings" Style="{StaticResource TitleTextBlockStyle}" />
@@ -24,6 +25,8 @@
                 <ComboBox x:Name="Styles" Header="Fidelis style" MinWidth="360" SelectionChanged="OnStyle" DisplayMemberPath="Label" />
                 <TextBlock x:Name="StyleBlurb" TextWrapping="Wrap" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
             </StackPanel>
+
+            <controls:DjSettings />
 
             <StackPanel Spacing="8">
                 <TextBlock Text="Updates" Style="{StaticResource SubtitleTextBlockStyle}" />

@@ -22,7 +22,7 @@ public class ContractTests
     }
     [Fact] public void Position() => Assert.Equal(61_000, BridgeJson.Read<Position>(Fixture("position")).PositionMs);
     [Fact] public void Acquire() => Assert.True(BridgeJson.Read<AcquireState>(Fixture("acquire")).Connected);
-    [Fact] public void Dj() { var d = BridgeJson.Read<DjState>(Fixture("dj")); Assert.Equal(SessionKind.MIX, d.Kind); Assert.Contains("New to you", Assert.Single(d.Picks).Reasons); }
+    [Fact] public void Dj() { var d = BridgeJson.Read<DjState>(Fixture("dj")); Assert.Equal(SessionKind.MIX, d.Kind); Assert.Contains("New to you", Assert.Single(d.Picks).Reasons); Assert.Equal(8, Assert.Single(d.Past).Played); Assert.True(d.StartsAfterCurrent); }
     [Fact] public void DjModel() { var m = BridgeJson.Read<DjModelState>(Fixture("djModel")); Assert.Equal("qwen3-1.7b", m.Downloading); Assert.Equal("Qwen3 1.7B", Assert.Single(m.Offered).Name); }
     [Fact] public void Spotify() => Assert.True(BridgeJson.Read<SpotifyState>(Fixture("spotify")).BuiltIn);
 
@@ -45,7 +45,7 @@ public class ContractTests
         var e = Fixture("enums");
         void Same<T>(string name) where T : struct, Enum =>
             Assert.Equal(e.GetProperty(name).EnumerateArray().Select(x => x.GetString()!), Enum.GetNames<T>());
-        Same<PlayState>("PlayState"); Same<RepeatMode>("RepeatMode"); Same<Session>("Session"); Same<SessionKind>("SessionKind");
+        Same<PlayState>("PlayState"); Same<RepeatMode>("RepeatMode"); Same<Session>("Session"); Same<SessionKind>("SessionKind"); Same<IdeaStage>("IdeaStage");
     }
 
     [Fact] public void An_unknown_field_is_refused()

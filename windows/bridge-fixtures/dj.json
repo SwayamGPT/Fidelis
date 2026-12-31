@@ -24,6 +24,16 @@
             ]
         }
     ],
-    "past": [],
-    "message": null
+    "past": [
+        {
+            "id": "s0",
+            "kind": "MIX",
+            "startedAt": 1798000000000,
+            "picked": 10,
+            "played": 8,
+            "skipped": 2
+        }
+    ],
+    "message": null,
+    "startsAfterCurrent": true
 }

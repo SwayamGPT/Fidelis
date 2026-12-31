@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="Fidelis.WinUI.Controls.DjSettings"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <StackPanel Spacing="24">
+        <StackPanel Spacing="8">
+            <TextBlock Text="DJ" Style="{StaticResource SubtitleTextBlockStyle}" />
+            <ToggleSwitch x:Name="Enabled" Header="Sessions from your own library, with a reason for each pick. Works offline; nothing leaves this PC."
+                          Toggled="OnEnabled" AutomationProperties.AutomationId="settings-dj" />
+            <TextBlock x:Name="Analysis" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+            <StackPanel Orientation="Horizontal" Spacing="8">
+                <Button Content="Clear DJ sessions" Click="OnClearSessions" />
+                <Button Content="Clear analysis" Click="OnClearAnalysis" />
+            </StackPanel>
+        </StackPanel>
+
+        <StackPanel Spacing="8">
+            <TextBlock Text="Privacy" Style="{StaticResource SubtitleTextBlockStyle}" />
+            <ToggleSwitch x:Name="History" Header="Listening history: what you play, skip and finish, kept only on this PC. Off: nothing new is recorded and the DJ uses your library's tags only."
+                          Toggled="OnHistory" />
+            <ComboBox x:Name="Retention" Header="Keep history for" MinWidth="200" SelectionChanged="OnRetention">
+                <x:String>6 months</x:String><x:String>1 year</x:String><x:String>2 years</x:String><x:String>5 years</x:String><x:String>Forever</x:String>
+            </ComboBox>
+            <Button Content="Forget listening history…" Click="OnForget" />
+        </StackPanel>
+
+        <StackPanel Spacing="8">
+            <TextBlock Text="DJ model (optional)" Style="{StaticResource SubtitleTextBlockStyle}" />
+            <TextBlock x:Name="ModelIntro" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+            <StackPanel x:Name="Models" Spacing="8" />
+            <ToggleSwitch x:Name="OfflineIdeas" Header="Offline ideas: suggestions from the model alone, marked &quot;not checked&quot;." Toggled="OnOffline" />
+            <ToggleSwitch x:Name="OnlineIdeas" Header="Online ideas: sends artist and title searches to Soulseek and the Internet Archive (at most 5 per request)." Toggled="OnOnline" />
+            <ToggleSwitch x:Name="SpokenIntros" Header="Spoken intros: between tracks, with an installed Windows voice, only when Fidelis does not have exclusive use of your DAC." Toggled="OnIntros" />
+            <TextBlock x:Name="ModelMessage" TextWrapping="Wrap" Foreground="{ThemeResource SystemFillColorCautionBrush}" Visibility="Collapsed" />
+            <Button Content="Remove model data…" Click="OnRemoveAll" />
+        </StackPanel>
+    </StackPanel>
+</UserControl>
