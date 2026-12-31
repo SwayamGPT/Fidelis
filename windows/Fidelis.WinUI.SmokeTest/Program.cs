@@ -161,6 +161,9 @@ try
             Check(done is not null, "the downloaded album was verified and is in the library");
         }
         Shot("page-" + page);
+        // A failure the app caught and showed (instead of crashing) is still a failure.
+        var caught = window.FindAllDescendants(cf => cf.ByControlType(ControlType.Text)).Select(NameOf).FirstOrDefault(n => n.StartsWith("Something", StringComparison.Ordinal) && n.Contains("failed", StringComparison.Ordinal));
+        if (caught is not null) Check(false, $"no failure shown on {page} ({caught})");
     }
 
     // Settings, then the Fidelis look, then Now Playing in it.
