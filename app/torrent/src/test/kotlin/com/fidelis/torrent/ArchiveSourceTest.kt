@@ -51,23 +51,22 @@ class ArchiveSourceTest {
     }
 
     @Test
-    fun search_asks_for_audio_without_a_licence_requirement_and_keeps_lossless_items() = runBlocking {
+    fun search_keeps_lossless_items_only_when_rights_are_recognised() = runBlocking {
         val src = source({ ex -> ex.reply(200, search.toByteArray()) })
         val r = src.search(MusicQuery("Band", null)).toList()
-        assertEquals(listOf("band2001-05-01.flac16", "some_album_flac"), r.map { it.provenance.resultId }, "lossy-only and malformed items are dropped")
-        assertEquals(null, r[1].licence, "an item without a stated licence is shown, with no licence")
+        assertEquals(listOf("band2001-05-01.flac16"), r.map { it.provenance.resultId }, "lossy-only, malformed and unknown-rights items are dropped")
         assertEquals("Live recording shared with the band's permission", r[0].licence)
         assertTrue(r[0].torrentUrl!!.endsWith("/download/band2001-05-01.flac16/band2001-05-01.flac16_archive.torrent"))
         val q = seen.single()
         assertTrue("mediatype:audio" in q && "creator:(\"Band\")" in q, q)
         val query = q.substringAfter("q=").substringBefore("&")
-        assertTrue("licenseurl" !in query && "collection:" !in query, "no licence or collection requirement: $query")
+        assertTrue("mediatype:audio" in query, "search is limited to audio before applying the local rights gate: $query")
     }
 
     @Test
     fun lossy_items_appear_only_when_lossy_is_allowed_and_licences_are_named() = runBlocking {
         val r = source({ ex -> ex.reply(200, search.toByteArray()) }, lossy = true).search(MusicQuery(null, null, "ep")).toList()
-        assertEquals(3, r.size)
+        assertEquals(2, r.size, "items without recognised rights remain hidden even when lossy audio is enabled")
         assertEquals("CC BY-NC-SA 3.0", r[1].licence)
     }
 
