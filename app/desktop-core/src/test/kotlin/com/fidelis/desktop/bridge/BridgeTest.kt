@@ -126,7 +126,8 @@ class BridgeTest {
         for ((name, v) in samples()) {
             val text = pretty.encodeToString(JsonElement.serializer(), JsonOut.encode(v)) + "\n"
             val f = File(dir, "$name.json")
-            if (write) { dir.mkdirs(); f.writeText(text) } else if (!f.isFile || f.readText() != text) stale += name
+            // Line endings never count (a Windows checkout may turn LF into CRLF).
+            if (write) { dir.mkdirs(); f.writeText(text) } else if (!f.isFile || f.readText().replace("\r\n", "\n") != text) stale += name
         }
         assertTrue(stale.isEmpty(), "bridge formats changed for $stale: update the C# models, then regenerate with -Dfidelis.bridge.writeFixtures=true")
     }

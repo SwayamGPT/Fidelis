@@ -1,0 +1,2 @@
+# The bridge fixtures are compared byte for byte by the Kotlin test on every platform: always LF.
+windows/bridge-fixtures/*.json text eol=lf
