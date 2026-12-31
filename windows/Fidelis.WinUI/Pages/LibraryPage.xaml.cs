@@ -53,6 +53,21 @@ public sealed partial class LibraryPage : Page
     private void OnPlayNext(object sender, RoutedEventArgs e) { if (open is not null) App.Shell.Run("library.playNext", new { keys = open.Tracks.Select(t => t.Key) }); }
     private void OnAddToQueue(object sender, RoutedEventArgs e) { if (open is not null) App.Shell.Run("library.addToQueue", new { keys = open.Tracks.Select(t => t.Key) }); }
 
+    private async void OnAddToPlaylist(object sender, RoutedEventArgs e) { if (open is not null) await Services.PlaylistPicker.AddAsync(XamlRoot, open.Tracks.Select(t => t.Key).ToList()); }
+
+    /// <summary>A track's own menu (right-click): play next, add to queue, add to playlist.</summary>
+    private void OnTrackMenu(object sender, Microsoft.UI.Xaml.Input.RightTappedRoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { DataContext: Track t } el) return;
+        var menu = new MenuFlyout();
+        void Item(string text, Action a) { var i = new MenuFlyoutItem { Text = text }; i.Click += (_, _) => a(); menu.Items.Add(i); }
+        Item("Play next", () => App.Shell.Run("library.playNext", new { keys = new[] { t.Key } }));
+        Item("Add to queue", () => App.Shell.Run("library.addToQueue", new { keys = new[] { t.Key } }));
+        Item("Add to playlist…", () => _ = Services.PlaylistPicker.AddAsync(XamlRoot, [t.Key]));
+        menu.ShowAt(el, e.GetPosition(el));
+        e.Handled = true;
+    }
+
     private async void OnDelete(object sender, RoutedEventArgs e)
     {
         if (open is null) return;

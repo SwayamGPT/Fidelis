@@ -14,12 +14,19 @@
             <TextBlock Text="Now Playing" Style="{StaticResource TitleTextBlockStyle}" />
             <Border Width="280" Height="280" HorizontalAlignment="Left" CornerRadius="8" Margin="0,16,0,8"
                     Background="{ThemeResource CardBackgroundFillColorDefaultBrush}">
-                <FontIcon Glyph="&#xE8D6;" FontSize="72" Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                <Grid>
+                    <FontIcon Glyph="&#xE8D6;" FontSize="72" Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                    <Image x:Name="Cover" Stretch="UniformToFill" AutomationProperties.AutomationId="now-cover" />
+                </Grid>
             </Border>
             <TextBlock x:Name="TrackTitle" Text="Nothing playing" Style="{StaticResource SubtitleTextBlockStyle}" TextWrapping="Wrap"
                        AutomationProperties.AutomationId="now-title" />
             <TextBlock x:Name="TrackArtist" Style="{StaticResource BodyTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
             <TextBlock x:Name="TrackFormat" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+            <StackPanel x:Name="TrackActions" Orientation="Horizontal" Spacing="8" Visibility="Collapsed">
+                <ToggleButton x:Name="Favourite" Click="OnFavourite" AutomationProperties.AutomationId="now-favourite" />
+                <Button Content="Add to playlist…" Click="OnAddToPlaylist" />
+            </StackPanel>
             <Border Padding="12,8" CornerRadius="6" HorizontalAlignment="Left" Margin="0,8,0,0"
                     Background="{ThemeResource CardBackgroundFillColorDefaultBrush}">
                 <StackPanel>

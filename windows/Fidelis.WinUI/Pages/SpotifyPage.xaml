@@ -19,7 +19,7 @@
                         <Button x:Name="SaveId" Content="Save" IsEnabled="False" VerticalAlignment="Bottom" Click="OnSaveId" />
                     </StackPanel>
                 </StackPanel>
-                <Button x:Name="Connect" Style="{StaticResource AccentButtonStyle}" Click="OnConnect" Visibility="Collapsed" AutomationProperties.AutomationId="spotify-connect" />
+                <Button x:Name="ConnectButton" Style="{StaticResource AccentButtonStyle}" Click="OnConnect" Visibility="Collapsed" AutomationProperties.AutomationId="spotify-connect" />
                 <TextBlock x:Name="Message" TextWrapping="Wrap" Foreground="{ThemeResource SystemFillColorCautionBrush}" Visibility="Collapsed" />
 
                 <Border Padding="20" CornerRadius="8" Margin="0,8,0,0"

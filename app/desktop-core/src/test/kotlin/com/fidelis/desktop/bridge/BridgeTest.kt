@@ -126,6 +126,8 @@ class BridgeTest {
                 intro = "Next, Song 2 by Band.", introNote = null),
             "spotify" to SpotifyUi(clientId = "abc", builtIn = true, loggedIn = true, results = listOf(spotifyItem)),
             "spotifyPlayback" to com.fidelis.spotify.StreamingState(connected = true, playing = true, item = spotifyItem, positionMs = 61_000, device = "DESKTOP"),
+            "playlists" to listOf(com.fidelis.library.PlaylistInfo(1, "Favourites", 3, true), com.fidelis.library.PlaylistInfo(2, "Mix", 12, false)),
+            "playlist" to PlaylistView(2, "Mix", false, listOf(PlaylistTrack(10, "Song 1", "Band", "path:C:\\Music\\1.flac"), PlaylistTrack(11, "Elsewhere", "Band", null))),
             "updates-idle" to DesktopUpdate.Idle,
             "updates-uptodate" to DesktopUpdate.UpToDate("0.0.13"),
             "updates-failed" to DesktopUpdate.Failed("offline"),

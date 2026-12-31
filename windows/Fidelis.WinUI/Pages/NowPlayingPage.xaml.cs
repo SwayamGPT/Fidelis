@@ -22,6 +22,25 @@ public sealed partial class NowPlayingPage : Page
     protected override void OnNavigatedFrom(NavigationEventArgs e) => App.Shell.PropertyChanged -= OnShell;
     private void OnShell(object? s, PropertyChangedEventArgs e) { if (e.PropertyName == nameof(Services.Shell.Player)) Show(); }
 
+    private string? shownTrack;
+
+    private async Task ShowFavouriteAsync(string key)
+    {
+        var on = await App.Shell.AskQuietAsync("favourite.get", new { key }) == "true";
+        if (key != shownTrack) return;
+        Favourite.IsChecked = on;
+        Favourite.Content = on ? "♥ Favourite" : "♡ Favourite";
+    }
+
+    private async void OnFavourite(object sender, RoutedEventArgs e)
+    {
+        if (shownTrack is not { } key) return;
+        await App.Shell.AskAsync("favourite.toggle", new { key });
+        await ShowFavouriteAsync(key);
+    }
+
+    private async void OnAddToPlaylist(object sender, RoutedEventArgs e) { if (shownTrack is { } key) await Services.PlaylistPicker.AddAsync(XamlRoot, [key]); }
+
     private void Show()
     {
         var p = App.Shell.Player;
@@ -29,6 +48,14 @@ public sealed partial class NowPlayingPage : Page
         TrackTitle.Text = t?.Title ?? "Nothing playing";
         TrackArtist.Text = t is null ? "Pick something in the Library." : t.ArtistAlbum;
         TrackFormat.Text = t is null ? "" : $"{t.Codec} {t.Format}" + (t.Streamed ? " · streamed" : "");
+        if (t?.Key != shownTrack)
+        {
+            shownTrack = t?.Key;
+            Cover.Source = null;
+            if (t is not null && !t.Streamed) { Services.Covers.Into(Cover, Services.Covers.Track(t.Key), 560); _ = ShowFavouriteAsync(t.Key); }
+            // Favourites and playlists hold library tracks (not streams).
+            TrackActions.Visibility = t is not null && !t.Streamed ? Visibility.Visible : Visibility.Collapsed;
+        }
         Badge.Text = p?.Badge ?? "No output";
         Device.Text = p?.DeviceName ?? "";
         ErrorBar.Message = p?.Error ?? "";

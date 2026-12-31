@@ -87,7 +87,11 @@ class Library(val driver: SqlDriver, private val clock: () -> Long = System::cur
     /**
      * @param markMissing false for a partial scan (e.g. one imported file): files not listed are left alone.
      */
-    fun scan(entries: Sequence<LibraryEntry>, removeMissing: Boolean = false, markMissing: Boolean = true): ScanReport {
+    /**
+     * [missingUnder]: only files under this folder can be marked missing (a scan of one folder says nothing about
+     * files in other folders). Null: every file not listed counts as missing.
+     */
+    fun scan(entries: Sequence<LibraryEntry>, removeMissing: Boolean = false, markMissing: Boolean = true, missingUnder: String? = null): ScanReport {
         var added = 0; var updated = 0; var unchanged = 0; var unreadable = 0
         val errors = mutableListOf<String>()
         val seen = HashSet<String>()
@@ -138,6 +142,7 @@ class Library(val driver: SqlDriver, private val clock: () -> Long = System::cur
         if (markMissing) db.transaction {
             for (f in files.allFilePaths().executeAsList()) {
                 if (f.path in seen || before[f.id] != f) continue
+                if (missingUnder != null && !f.path.startsWith(missingUnder)) continue
                 if (removeMissing) files.deleteFile(f.id)
                 else if (f.scan_state != ScanState.MISSING.name) files.setScanState(ScanState.MISSING.name, f.id)
                 missing++

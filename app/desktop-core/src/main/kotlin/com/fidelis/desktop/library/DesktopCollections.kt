@@ -18,7 +18,11 @@ class DesktopCollections(dbFile: File) {
 
     /** Indexes [folder] (new or changed files only); files elsewhere stay, so playlists survive switching folders. */
     @Synchronized fun index(folder: File) {
-        runCatching { lib.scan(FileEntries.walk(folder)) }
+        // Only this folder's files can go missing: tracks of other folders stay, so their playlist entries do too.
+        runCatching {
+            val root = folder.toPath().toRealPath().toString().let { if (it.endsWith(File.separator)) it else it + File.separator }
+            lib.scan(FileEntries.walk(folder), missingUnder = root)
+        }
         refresh()
     }
 

@@ -1,0 +1,19 @@
+{
+    "id": 2,
+    "name": "Mix",
+    "favourites": false,
+    "tracks": [
+        {
+            "recordingId": 10,
+            "title": "Song 1",
+            "artist": "Band",
+            "key": "path:C:\\Music\\1.flac"
+        },
+        {
+            "recordingId": 11,
+            "title": "Elsewhere",
+            "artist": "Band",
+            "key": null
+        }
+    ]
+}

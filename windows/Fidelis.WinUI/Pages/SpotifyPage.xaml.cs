@@ -42,12 +42,12 @@ public sealed partial class SpotifyPage : Page
         if (!connected)
         {
             ClientIdPanel.Visibility = Vis(sp.ClientId is null);
-            Connect.Visibility = Vis(sp.ClientId is not null);
+            ConnectButton.Visibility = Vis(sp.ClientId is not null);
             SetupIntro.Text = sp.ClientId is null
                 ? "Spotify (optional). Fidelis remote-controls the Spotify app; Spotify audio never passes through Fidelis and is never bit-perfect."
                 : "Connect your Spotify account (Premium). Fidelis remote-controls the Spotify app and stores only the login token; Spotify audio is never bit-perfect.";
-            Connect.Content = sp.Busy ? "Waiting for your browser…" : "Connect Spotify";
-            Connect.IsEnabled = !sp.Busy;
+            ConnectButton.Content = sp.Busy ? "Waiting for your browser…" : "Connect Spotify";
+            ConnectButton.IsEnabled = !sp.Busy;
             Message.Text = sp.Message ?? ""; Message.Visibility = Vis(sp.Message is not null);
             return;
         }

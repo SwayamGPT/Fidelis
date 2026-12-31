@@ -1,0 +1,14 @@
+[
+    {
+        "id": 1,
+        "name": "Favourites",
+        "entries": 3,
+        "favourites": true
+    },
+    {
+        "id": 2,
+        "name": "Mix",
+        "entries": 12,
+        "favourites": false
+    }
+]

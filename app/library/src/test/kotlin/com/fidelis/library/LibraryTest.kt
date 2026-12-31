@@ -137,6 +137,18 @@ class LibraryTest {
         assertEquals(listOf("Three", "Two"), q.catalogQueries.allTracks().executeAsList().map { it.title }.sorted())
     }
 
+    @Test fun scanningOneFolderLeavesOtherFoldersAlone() {
+        flac("one/a.flac", tags = arrayOf("ARTIST" to "X", "TITLE" to "One"))
+        flac("two/b.flac", tags = arrayOf("ARTIST" to "X", "TITLE" to "Two"))
+        fun scanOf(dir: String) = File(root, dir).let { d -> lib.scan(FileEntries.walk(d), missingUnder = d.toPath().toRealPath().toString() + File.separator) }
+        scanOf("one"); scanOf("two")
+        assertEquals(listOf("One", "Two"), q.catalogQueries.allTracks().executeAsList().map { it.title }.sorted())
+        // A file deleted from the folder scanned still goes missing.
+        File(root, "two/b.flac").delete()
+        assertEquals(1, scanOf("two").missing)
+        assertEquals(listOf("One"), q.catalogQueries.allTracks().executeAsList().map { it.title })
+    }
+
     @Test fun rescanIsIncrementalAndTracksMissingFiles() {
         val a = flac("a.flac", tags = arrayOf("ARTIST" to "X", "TITLE" to "One"))
         flac("b.flac", tags = arrayOf("ARTIST" to "X", "TITLE" to "Two"))

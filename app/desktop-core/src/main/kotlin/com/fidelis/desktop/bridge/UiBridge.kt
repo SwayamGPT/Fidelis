@@ -148,6 +148,7 @@ class DesktopBridgeApi(private val app: DesktopApp) : BridgeApi {
 
     private fun player() = app.player ?: error("the audio engine is not available")
 
+    private val playlists = PlaylistsBridge(app.collections, { app.state.value.albums }, app::playLocal, app::shuffleLocal)
     private val art = ArtFiles(java.io.File(com.fidelis.desktop.spotify.userConfigDir(), "art"), app.acquire.art)
 
     /** Library and queue tracks by key, in the order asked. */
@@ -181,7 +182,7 @@ class DesktopBridgeApi(private val app: DesktopApp) : BridgeApi {
         // library and queue building
         "library.play" -> app.playLocal(tracks(p.keys("keys")), p["start"]?.jsonPrimitive?.intOrNull ?: 0)
         "library.playAlbum" -> app.playLocal(album(p.str("album")).tracks, p["start"]?.jsonPrimitive?.intOrNull ?: 0)
-        "library.shuffle" -> player().shufflePlay(p.strOrNull("album")?.let { album(it).tracks } ?: app.state.value.albums.flatMap { it.tracks })
+        "library.shuffle" -> app.shuffleLocal(p.strOrNull("album")?.let { album(it).tracks } ?: app.state.value.albums.flatMap { it.tracks })
         "library.playNext" -> player().playNext(tracks(p.keys("keys")))
         "library.addToQueue" -> player().addToQueue(tracks(p.keys("keys")))
         "library.delete" -> app.deleteTracks(tracks(p.keys("keys")))
@@ -249,6 +250,17 @@ class DesktopBridgeApi(private val app: DesktopApp) : BridgeApi {
         "theme.styles" -> com.fidelis.design.ThemeStyle.forPlatform(com.fidelis.design.Platform.WINDOWS).map { mapOf("name" to it.name, "label" to it.label, "blurb" to it.blurb) }
         "theme.colors" -> com.fidelis.design.Tokens.of(com.fidelis.design.ThemeStyle.valueOf(p.str("style")), com.fidelis.design.Platform.WINDOWS, p.bool("dark")).colors
         // the bridge itself
+        // playlists, favourites and history
+        "playlists.list" -> playlists.list()
+        "playlists.open" -> playlists.open(p["id"]?.jsonPrimitive?.longOrNull, p.strOrNull("kind"))
+        "playlists.play" -> playlists.play(p["id"]?.jsonPrimitive?.longOrNull, p.strOrNull("kind"), p["index"]?.jsonPrimitive?.intOrNull ?: 0, p["shuffle"]?.jsonPrimitive?.booleanOrNull ?: false)
+        "playlists.create" -> playlists.create(p.str("name"))
+        "playlists.delete" -> playlists.delete(p.long("id"))
+        "playlists.remove" -> playlists.remove(p.long("id"), p.long("recording"))
+        "playlists.add" -> playlists.add(p.long("id"), p.keys("keys"))
+        "playlists.export" -> playlists.export(p["id"]?.jsonPrimitive?.longOrNull, p.strOrNull("kind"), p.str("path"))
+        "favourite.get" -> playlists.isFavourite(p.str("key"))
+        "favourite.toggle" -> playlists.toggleFavourite(p.str("key"))
         // covers, as files (run in the background: see UiBridge)
         "art.track" -> art.track(tracks(listOf(p.str("key"))).single())
         "art.album" -> art.album(p.str("artist"), p.str("album"))

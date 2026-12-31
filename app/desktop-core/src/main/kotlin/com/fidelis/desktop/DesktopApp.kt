@@ -191,6 +191,8 @@ class DesktopApp(private val options: Options) : AutoCloseable {
     }
 
     fun playLocal(tracks: List<DesktopTrack>, start: Int) = startLocal { player?.playQueue(tracks, start) }
+    /** Shuffle-plays [tracks], taking over from Spotify like any local playback. */
+    fun shuffleLocal(tracks: List<DesktopTrack>) = startLocal { player?.shufflePlay(tracks) }
 
     /**
      * Deletes [tracks] from disk (to the Recycle Bin where the system has one), takes them out of

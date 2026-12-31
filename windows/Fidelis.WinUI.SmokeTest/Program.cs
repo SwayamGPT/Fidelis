@@ -26,6 +26,7 @@ try
         if (e is null) return;
         if (e.Patterns.Invoke.IsSupported) e.Patterns.Invoke.Pattern.Invoke();
         else if (e.Patterns.SelectionItem.IsSupported) e.Patterns.SelectionItem.Pattern.Select();
+        else if (e.Patterns.Toggle.IsSupported) e.Patterns.Toggle.Pattern.Toggle();
         else e.Click();
     }
     // FIDELIS_SLSK_SERVER points the core at the stand-in Soulseek network (DemoSoulseek.kt): one peer sharing a 24/96 album.
@@ -89,6 +90,21 @@ try
             Check(start is not null, "the DJ turns on");
             Activate(start);
             Thread.Sleep(3000);
+        }
+        if (page == "now")
+        {
+            var fav = Find("now-favourite", 15);
+            Activate(fav);
+            var on = Retry(() => Find("now-favourite", 2) is { } f && f.Name.StartsWith("♥", StringComparison.Ordinal) ? f : null, TimeSpan.FromSeconds(10));
+            Check(on is not null, $"the playing track can be made a favourite (\"{fav?.Name}\")");
+        }
+        if (page == "playlists")
+        {
+            Check(Retry(() => Find("playlists-list", 2)?.FindFirstDescendant(cf => cf.ByName("Favourites")), TimeSpan.FromSeconds(10)) is not null, "Favourites is listed");
+            Type(Find("playlists-name"), "Smoke mix");
+            Thread.Sleep(300);
+            Activate(Find("playlists-create"));
+            Check(Retry(() => Find("playlists-list", 2)?.FindFirstDescendant(cf => cf.ByName("Smoke mix")), TimeSpan.FromSeconds(10)) is not null, "a new playlist appears");
         }
         if (page == "search")
         {

@@ -28,6 +28,12 @@ public class ContractTests
         var d = Assert.Single(a.Downloads);
         Assert.Equal(30_000_000, d.SizeBytes); Assert.False(d.Finished); Assert.Equal("free slot", Assert.Single(Assert.Single(d.Candidates).Reasons));
     }
+    [Fact] public void Playlists()
+    {
+        Assert.True(BridgeJson.Read<List<PlaylistInfo>>(Fixture("playlists"))[0].Favourites);
+        var p = BridgeJson.Read<PlaylistView>(Fixture("playlist"));
+        Assert.Equal(2, p.Id); Assert.Null(p.Tracks[1].Key); Assert.NotNull(p.Tracks[0].Key);
+    }
     [Fact] public void NoSearchIsNull() => Assert.Null(BridgeJson.ReadOrNull<SearchView>(System.Text.Json.JsonDocument.Parse("null").RootElement));
     [Fact] public void Search()
     {

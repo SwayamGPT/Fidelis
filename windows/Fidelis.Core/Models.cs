@@ -361,6 +361,33 @@ public sealed record SearchFile
     public required bool Downloadable { get; init; }
 }
 
+/// <summary>A playlist in the list (playlists.list).</summary>
+public sealed record PlaylistInfo
+{
+    public required long Id { get; init; }
+    public required string Name { get; init; }
+    public required long Entries { get; init; }
+    public required bool Favourites { get; init; }
+}
+
+/// <summary>A playlist opened (playlists.open): Id is null for Recently played and Most played.</summary>
+public sealed record PlaylistView
+{
+    public required long? Id { get; init; }
+    public required string Name { get; init; }
+    public required bool Favourites { get; init; }
+    public required IReadOnlyList<PlaylistTrack> Tracks { get; init; }
+}
+
+/// <summary>An entry; Key is null when the track is in a folder that is not open now (listed, cannot play).</summary>
+public sealed record PlaylistTrack
+{
+    public required long RecordingId { get; init; }
+    public required string Title { get; init; }
+    public required string Artist { get; init; }
+    public required string? Key { get; init; }
+}
+
 /// <summary>A cover file written by the core (art.track, art.album) and its accent colour (ARGB).</summary>
 public sealed record ArtFile
 {

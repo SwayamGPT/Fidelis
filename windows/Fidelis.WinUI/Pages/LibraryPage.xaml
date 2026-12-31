@@ -61,13 +61,14 @@
                 <Button Content="Shuffle" Click="OnShuffleAlbum" />
                 <Button Content="Play next" Click="OnPlayNext" />
                 <Button Content="Add to queue" Click="OnAddToQueue" />
+                <Button Content="Add to playlist…" Click="OnAddToPlaylist" />
                 <Button Content="Delete…" Click="OnDelete" />
             </StackPanel>
             <ListView x:Name="Tracks" Grid.Row="2" SelectionMode="None" IsItemClickEnabled="True" ItemClick="OnTrack"
                       AutomationProperties.AutomationId="album-tracks">
                 <ListView.ItemTemplate>
                     <DataTemplate x:DataType="core:Track">
-                        <Grid Padding="0,6" ColumnSpacing="16">
+                        <Grid Padding="0,6" ColumnSpacing="16" Background="Transparent" RightTapped="OnTrackMenu">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="32" />
                                 <ColumnDefinition Width="*" />
