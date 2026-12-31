@@ -163,7 +163,7 @@ class PlayerWidget : AppWidgetProvider() {
             val small = Bitmap.createScaledBitmap(src, 48, 48, true)
             val accent = com.fidelis.playback.ArtPalette.accent(IntArray(48 * 48).also { small.getPixels(it, 0, 48, 0, 0, 48, 48) })
             // Two passes of shrinking make a smooth blur without RenderScript.
-            val blurred = Bitmap.createScaledBitmap(Bitmap.createScaledBitmap(src, 8, 4, true), w / 8, h / 8, true)
+            val blurred = Bitmap.createScaledBitmap(Bitmap.createScaledBitmap(Bitmap.createScaledBitmap(src, 16, 16, true), 3, 2, true), w / 8, h / 8, true)
             c.drawBitmap(blurred, null, Rect(0, 0, w, h), Paint(Paint.FILTER_BITMAP_FLAG))
             c.drawColor((accent and 0x00FFFFFF) or 0x59000000)
             val shade = android.graphics.LinearGradient(0f, 0f, w.toFloat(), 0f, intArrayOf(0x4D000000, 0x99000000.toInt()), null, android.graphics.Shader.TileMode.CLAMP)
