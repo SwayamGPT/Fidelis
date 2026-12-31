@@ -1,0 +1,11 @@
+[
+    {
+        "id": "s1",
+        "kind": "webdav",
+        "name": "NAS",
+        "url": "https://nas.local/dav",
+        "user": "me",
+        "share": null,
+        "pinned": true
+    }
+]

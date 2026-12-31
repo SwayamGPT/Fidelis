@@ -1,0 +1,5 @@
+{
+    "ok": false,
+    "message": "Not connected: confirm the certificate fingerprint shown, then check again",
+    "fingerprint": "AB:CD"
+}

@@ -446,6 +446,38 @@ public sealed record PlaylistTrack
     public required string? Key { get; init; }
 }
 
+/// <summary>A network source (network.list); never carries the password.</summary>
+public sealed record SourceView
+{
+    public required string Id { get; init; }
+    public required string Kind { get; init; }
+    public required string Name { get; init; }
+    public required string Url { get; init; }
+    public required string? User { get; init; }
+    public required string? Share { get; init; }
+    public required bool Pinned { get; init; }
+}
+
+/// <summary>A folder or file on a network source (network.browse).</summary>
+public sealed record EntryView
+{
+    public required string Name { get; init; }
+    public required string Path { get; init; }
+    public required bool Dir { get; init; }
+    public required long? Size { get; init; }
+    public required string? Artist { get; init; }
+    public required string? Album { get; init; }
+    public required bool Playable { get; init; }
+}
+
+/// <summary>The answer of network.check: connected, or why not, with a certificate fingerprint to confirm.</summary>
+public sealed record CheckResult
+{
+    public required bool Ok { get; init; }
+    public required string Message { get; init; }
+    public required string? Fingerprint { get; init; }
+}
+
 /// <summary>A cover file written by the core (art.track, art.album) and its accent colour (ARGB).</summary>
 public sealed record ArtFile
 {

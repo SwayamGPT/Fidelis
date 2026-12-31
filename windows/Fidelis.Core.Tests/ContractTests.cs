@@ -47,6 +47,13 @@ public class ContractTests
         var json = System.Text.Json.JsonSerializer.Serialize(new Dictionary<string, object?> { ["outputRate"] = null }, BridgeJson.Options);
         Assert.Equal("{\"outputRate\":null}", json);
     }
+    [Fact] public void Network()
+    {
+        Assert.True(Assert.Single(BridgeJson.Read<List<SourceView>>(Fixture("network-sources"))).Pinned);
+        var e = BridgeJson.Read<List<EntryView>>(Fixture("network-entries"));
+        Assert.True(e[0].Dir); Assert.True(e[1].Playable); Assert.Equal(30_000_000, e[1].Size);
+        Assert.Equal("AB:CD", BridgeJson.Read<CheckResult>(Fixture("network-check")).Fingerprint);
+    }
     [Fact] public void NoSearchIsNull() => Assert.Null(BridgeJson.ReadOrNull<SearchView>(System.Text.Json.JsonDocument.Parse("null").RootElement));
     [Fact] public void Search()
     {

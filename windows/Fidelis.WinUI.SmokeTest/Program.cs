@@ -111,14 +111,27 @@ try
             Activate(Find("playlists-create"));
             Check(Retry(() => Find("playlists-list", 2)?.FindFirstDescendant(cf => cf.ByName("Smoke mix")), TimeSpan.FromSeconds(10)) is not null, "a new playlist appears");
         }
+        if (page == "network")
+        {
+            Activate(Find("network-add", 10));
+            Type(Find("network-url", 10), "http://127.0.0.1:1/dav");
+            Thread.Sleep(300);
+            Activate(Find("network-check", 5));
+            var st = Retry(() => Find("network-status", 2) is { } e && NameOf(e).StartsWith("Not connected", StringComparison.Ordinal) ? e : null, TimeSpan.FromSeconds(20));
+            Check(st is not null, $"checking an unreachable server says so (\"{TextOf("network-status")}\")");
+            Shot("network-add");
+        }
         if (page == "sound")
         {
-            // The graphic EQ on: the page says the output is processed; off again: bit-perfect.
-            Activate(Find("sound-graphic", 15));
+            // A graphic EQ preset: the page says the output is processed; the EQ off again: bit-perfect.
+            // (Switching the EQ on with every band flat processes nothing, and the page rightly still says bit-perfect.)
+            Find("sound-graphic", 15);
+            Activate(Retry(() => window.FindFirstDescendant(cf => cf.ByName("Bass boost").And(cf.ByControlType(ControlType.Button))), TimeSpan.FromSeconds(10)));
             Check(Retry(() => Find("sound-state", 2) is { } st && st.Name.StartsWith("DSP on", StringComparison.Ordinal) ? st : null, TimeSpan.FromSeconds(10)) is not null,
                 $"the equaliser on: not bit-perfect (\"{TextOf("sound-state")}\")");
             Shot("sound-eq-on");
             Activate(Find("sound-graphic", 5));
+            Thread.Sleep(500);
             Check(Retry(() => Find("sound-state", 2) is { } st && st.Name.StartsWith("DSP off", StringComparison.Ordinal) ? st : null, TimeSpan.FromSeconds(10)) is not null,
                 $"the equaliser off: bit-perfect again (\"{TextOf("sound-state")}\")");
         }
