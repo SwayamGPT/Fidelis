@@ -32,6 +32,11 @@ class TorrentServiceTest {
         svc.close()
         val s = TorrentSettings(enabled = true, indexers = listOf(TorrentSettings.Indexer("Local", "http://127.0.0.1:9117/api", "key1")), port = 51413)
         assertEquals(s, TorrentSettings.decode(s.encode()))
+        // Imported Prowlarr indexers share a key: it goes only with the last of them.
+        val two = TorrentSettings(indexers = listOf(TorrentSettings.Indexer("P · A", "http://h/1/api", "shared"), TorrentSettings.Indexer("P · B", "http://h/2/api", "shared"), TorrentSettings.Indexer("J", "http://j/api", "own")))
+        val one = two.copy(indexers = two.indexers.drop(1))
+        assertEquals(emptySet(), one.unusedKeysSince(two))
+        assertEquals(setOf("shared", "own"), TorrentSettings().unusedKeysSince(two))
         assertEquals(TorrentSettings(), TorrentSettings.decode("not json"))
         val d = DownloadSettings(formatOrder = listOf("WAV", "FLAC", "MP3"), allowLossy = true, sharing = true)
         assertEquals(d, DownloadSettings.decode(d.encode()))

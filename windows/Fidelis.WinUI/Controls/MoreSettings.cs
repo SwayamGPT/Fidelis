@@ -227,6 +227,37 @@ public sealed class MoreSettings : StackPanel
         torrent.Children.Add(Horizontal(name, url, key));
         torrent.Children.Add(http);
         torrent.Children.Add(add);
+        ImportFromProwlarr();
+    }
+
+    /** Import from Prowlarr: the user's own Prowlarr's music indexers, added as Torznab indexers in one step. */
+    private void ImportFromProwlarr()
+    {
+        torrent.Children.Add(Row("Import from Prowlarr", "If you run Prowlarr, Fidelis adds its enabled torrent indexers that carry music, all with its API key (Prowlarr → Settings → General). Indexers already here are kept.", null));
+        var url = new TextBox { Header = "Prowlarr address", PlaceholderText = "http://192.168.1.10:9696", Width = 300 };
+        var key = new PasswordBox { Header = "API key", Width = 260 };
+        var http = new CheckBox { Content = "Plain HTTP to a remote Prowlarr: the API key would travel unencrypted. Use HTTPS if it supports it.", Visibility = Visibility.Collapsed };
+        var result = Note("");
+        var go = Button("Import", () => { });
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(go, "settings-prowlarr");
+        bool RemoteHttp() => url.Text.StartsWith("http://", StringComparison.Ordinal) &&
+            !System.Text.RegularExpressions.Regex.IsMatch(url.Text, @"^http://(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)");
+        void Validate()
+        {
+            http.Visibility = RemoteHttp() ? Visibility.Visible : Visibility.Collapsed;
+            go.IsEnabled = (url.Text.StartsWith("http://") || url.Text.StartsWith("https://")) && key.Password.Trim().Length > 0 && (!RemoteHttp() || http.IsChecked == true);
+        }
+        url.TextChanged += (_, _) => Validate(); key.PasswordChanged += (_, _) => Validate(); http.Click += (_, _) => Validate();
+        go.Click += async (_, _) =>
+        {
+            go.IsEnabled = false; result.Text = "Asking Prowlarr for its indexers…";
+            result.Text = await App.Shell.AskAsync("torrent.importProwlarr", new { url = url.Text.Trim(), key = key.Password, insecureHttpConfirmed = http.IsChecked == true }) ?? "";
+            key.Password = ""; Validate();
+        };
+        Validate();
+        torrent.Children.Add(Horizontal(url, key, go));
+        torrent.Children.Add(http);
+        torrent.Children.Add(result);
     }
 
     // ---- advanced ------------------------------------------------------------------------------------------

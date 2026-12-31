@@ -67,6 +67,26 @@ object TorrentController {
     }
 
     private fun key(ref: String) = SecretStore(app).get("torznab.$ref")
+
+    /** A plain-HTTP address that is not on this network (loopback or a private range): its key would cross the internet. */
+    fun remoteHttp(url: String) = com.fidelis.torrent.discovery.TorznabConfig.remotePlainHttp(url)
+
+    /**
+     * Import from Prowlarr: adds the enabled torrent indexers with music of the user's own Prowlarr (one key, kept in
+     * the Keystore). [done] gets what happened in words, on the main thread.
+     */
+    fun importProwlarr(url: String, apiKey: String, insecureHttpConfirmed: Boolean, done: (String) -> Unit) = scope.launch {
+        val cur = _ui.value.settings
+        val ref = java.util.UUID.randomUUID().toString()
+        val msg = try {
+            val r = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                com.fidelis.torrent.discovery.ProwlarrImport(url, apiKey.trim(), insecureHttpConfirmed).read(ref, cur.indexers)
+            }
+            if (r.indexers.isNotEmpty()) { saveIndexerKey(ref, apiKey.trim()); setSettings(cur.copy(indexers = cur.indexers + r.indexers)) }
+            r.summary(r.indexers.size)
+        } catch (e: com.fidelis.torrent.discovery.TorznabException) { "Could not import: ${e.message}" }
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { done(msg) }
+    }
     fun saveIndexerKey(ref: String, k: String) = SecretStore(app).put("torznab.$ref", k)
 
     @Synchronized private fun start() {
@@ -97,6 +117,7 @@ object TorrentController {
     fun setSettings(s: TorrentSettings) = scope.launch {
         val old = _ui.value.settings
         prefs.edit().putString("torrent", s.encode()).apply()
+        s.unusedKeysSince(old).forEach { ref -> runCatching { SecretStore(app).put("torznab.$ref", null) } }
         _ui.update { it.copy(settings = s) }
         if (!_ui.value.available) return@launch
         if (s.enabled != old.enabled || s.port != old.port) {

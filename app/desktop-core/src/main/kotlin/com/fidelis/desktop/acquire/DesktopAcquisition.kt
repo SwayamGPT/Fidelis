@@ -208,6 +208,7 @@ class DesktopAcquisition(private val configDir: File, private val musicDir: () -
     fun setTorrentSettings(s: com.fidelis.torrent.TorrentSettings) = bg.execute {
         val old = _state.value.torrent.settings
         prefs.put("torrent", s.encode())
+        s.unusedKeysSince(old).forEach { ref -> runCatching { CredentialStore(File(configDir, "torznab-$ref.properties")).clear() } }
         update { it.copy(torrent = it.torrent.copy(settings = s)) }
         val restart = s.enabled != old.enabled || s.port != old.port
         if (!restart) { torrent?.apply(s); return@execute }
@@ -221,6 +222,22 @@ class DesktopAcquisition(private val configDir: File, private val musicDir: () -
     /** API keys are kept with DPAPI, one sealed file per indexer. */
     fun saveIndexerKey(ref: String, key: String) = CredentialStore(File(configDir, "torznab-$ref.properties")).save(ref, key)
     private fun indexerKey(ref: String) = CredentialStore(File(configDir, "torznab-$ref.properties")).load()?.second
+
+    /**
+     * Import from Prowlarr: adds the enabled torrent indexers with music of the user's own Prowlarr as Torznab
+     * indexers (one stored key for all). Blocking; returns what happened in words.
+     */
+    fun importProwlarr(url: String, key: String, insecureHttpConfirmed: Boolean): String {
+        val cur = _state.value.torrent.settings
+        val ref = java.util.UUID.randomUUID().toString()
+        val r = try { com.fidelis.torrent.discovery.ProwlarrImport(url, key.trim(), insecureHttpConfirmed).read(ref, cur.indexers) }
+            catch (e: com.fidelis.torrent.discovery.TorznabException) { return "Could not import: ${e.message}" }
+        if (r.indexers.isNotEmpty()) {
+            saveIndexerKey(ref, key.trim())
+            setTorrentSettings(cur.copy(indexers = cur.indexers + r.indexers))
+        }
+        return r.summary(r.indexers.size)
+    }
 
     fun testIndexer(i: com.fidelis.torrent.TorrentSettings.Indexer, done: (String) -> Unit) = bg.execute {
         val r = runCatching {

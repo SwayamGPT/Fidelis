@@ -85,7 +85,7 @@ class UiBridge(private val api: BridgeApi, input: InputStream, private val outpu
 
     /** Calls that may wait on disk or a server: covers, and listing or checking a network source. */
     private fun slow(method: String) = method.startsWith("art.") ||
-        method in setOf("network.browse", "network.check", "network.play", "torrent.testIndexer", "report.inspect", "report.certify",
+        method in setOf("network.browse", "network.check", "network.play", "torrent.testIndexer", "torrent.importProwlarr", "report.inspect", "report.certify",
             "player.lyrics", "cast.discover", "cast.to", "cast.play", "cast.pause", "cast.next", "cast.previous", "cast.stop", "cast.volume")
 
     private fun answer(id: JsonElement?, method: String?, params: JsonObject) {
@@ -325,6 +325,7 @@ class DesktopBridgeApi(private val app: DesktopApp) : BridgeApi {
         "updates.setTestBuilds" -> { app.updates.testBuilds = p.bool("on") }
         "downloads.setSettings" -> settings.setDownloads(p["settings"] ?: error("missing \"settings\""))
         "torrent.setSettings" -> settings.setTorrent(p["settings"] ?: error("missing \"settings\""))
+        "torrent.importProwlarr" -> app.acquire.importProwlarr(p.str("url"), p.str("key"), p["insecureHttpConfirmed"]?.jsonPrimitive?.booleanOrNull ?: false)
         "torrent.saveIndexerKey" -> settings.saveIndexerKey(p.str("key"))
         "torrent.testIndexer" -> settings.testIndexer(p.int("index"))
         "acquire.clearStreamCache" -> settings.clearStreamCache()

@@ -16,7 +16,16 @@ data class TorznabConfig(
     val apiKey: String?,
     /** The user confirmed a plain-HTTP remote endpoint with a key (shown with a warning). */
     val insecureHttpConfirmed: Boolean = false,
-)
+) {
+    companion object {
+        private val LOCAL = Regex("""^http://(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|\[::1]|\[f[cd])""", RegexOption.IGNORE_CASE)
+        /**
+         * What the settings form asks about before saving: a plain-HTTP address that is not on this network, so a key
+         * would cross the internet unencrypted. (The client checks the resolved addresses again when it connects.)
+         */
+        fun remotePlainHttp(url: String): Boolean = url.trim().startsWith("http://", ignoreCase = true) && !LOCAL.containsMatchIn(url.trim())
+    }
+}
 
 class TorznabException(message: String, val kind: Kind, val magnet: String? = null) : Exception(message) {
     enum class Kind { CONFIG, NETWORK, AUTH, UNSUPPORTED, BAD_RESPONSE }

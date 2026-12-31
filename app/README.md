@@ -199,6 +199,11 @@ Both Spotify screens show these values with copy buttons and turn errors such as
 - **Add:** paste a magnet, open a `.torrent`, or search:
   - **the Internet Archive** (built in, on by default, can be switched off): audio on archive.org through its documented public API: live recordings (`etree`, much of it FLAC), netlabels, Creative Commons, public domain and more. A result shows its licence when the item states one (many do not, and they are not hidden); each item's official `.torrent` is used, and the Add sheet ticks the best format by your order (FLAC first);
   - your own **Torznab** indexers (Jackett, Prowlarr…; keys sealed with DPAPI or the Android Keystore; plain HTTP to a remote indexer needs confirmation).
+    **Import from Prowlarr** (Settings → BitTorrent): give the address of a Prowlarr you run and its API key
+    (Prowlarr → Settings → General); Fidelis adds its enabled torrent indexers that carry music, all with that key,
+    and keeps the ones already added. Links Prowlarr answers with a magnet are added by that magnet. From the phone,
+    use your computer's address on the same Wi-Fi (`http://192.168.x.x:9696`, plain HTTP is fine at home), or reach
+    it over a VPN such as Tailscale rather than exposing Prowlarr to the internet. Fidelis holds no indexer of its own.
   Results are music only: video, programs and archives are never shown or selectable. There are no built-in scrapers for torrent sites.
 - **Each picked track** is its own download with the same verify → tag → import journal; the album folder's artwork becomes the cover.
 - **Ownership:** the torrent payload is never modified; seeding always reads it, never your library copy. Removing a torrent is allowed once its tracks are imported and seeding has stopped; deleting the download is a separate choice.

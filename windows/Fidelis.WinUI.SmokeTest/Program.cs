@@ -171,6 +171,10 @@ try
     Activate(settings);
     foreach (var (id, what) in new[] { ("settings-crossfade", "crossfade"), ("settings-bittorrent", "BitTorrent"), ("settings-mode", "light or dark"), ("settings-accent", "accent colour") })
         Check(Find(id, 15) is not null, $"Settings has {what}");
+    // BitTorrent on (the one-time notice, then the installed engine starts): the Prowlarr import is offered.
+    Activate(Find("settings-bittorrent", 10));
+    Activate(Retry(() => window.FindFirstDescendant(cf => cf.ByName("I understand, turn it on").And(cf.ByControlType(ControlType.Button))), TimeSpan.FromSeconds(10)));
+    Check(Find("settings-prowlarr", 20) is not null, "with BitTorrent on, Settings offers Import from Prowlarr");
     Check(Find("settings-look") is not null, "the Settings page opened");
     Shot("settings-native");
     var fidelis = Find("settings-look")?.FindFirstDescendant(cf => cf.ByName("Fidelis themes"));

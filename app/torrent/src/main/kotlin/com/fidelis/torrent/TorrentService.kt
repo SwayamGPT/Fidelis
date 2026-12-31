@@ -45,6 +45,13 @@ data class TorrentSettings(
 
     fun encode(): String = json.encodeToString(serializer(), this)
 
+    /**
+     * Stored API keys that no indexer uses any more after a change from [old] to this: safe to delete. Imported
+     * Prowlarr indexers share one key, so removing one of them keeps it.
+     */
+    fun unusedKeysSince(old: TorrentSettings): Set<String> =
+        old.indexers.mapNotNull { it.keyRef }.toSet() - indexers.mapNotNull { it.keyRef }.toSet()
+
     companion object {
         private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
         fun decode(s: String?): TorrentSettings = s?.let { runCatching { json.decodeFromString(serializer(), it) }.getOrNull() } ?: TorrentSettings()

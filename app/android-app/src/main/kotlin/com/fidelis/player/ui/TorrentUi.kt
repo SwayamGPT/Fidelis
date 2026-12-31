@@ -144,7 +144,7 @@ fun TorrentPreferences() {
     OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
     OutlinedTextField(url, { url = it }, label = { Text("Torznab URL (https)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
     OutlinedTextField(key, { key = it }, label = { Text("API key") }, singleLine = true, modifier = Modifier.fillMaxWidth(), visualTransformation = PasswordVisualTransformation())
-    val remoteHttp = url.startsWith("http://") && !Regex("^http://(localhost|127\\\\.|10\\\\.|192\\\\.168\\\\.)").containsMatchIn(url)
+    val remoteHttp = TorrentController.remoteHttp(url)
     var confirm by remember { mutableStateOf(false) }
     if (remoteHttp && key.isNotBlank()) Row2("Plain HTTP to a remote indexer", "The key would travel unencrypted.") { Switch(confirm, { confirm = it }) }
     OutlinedButton(enabled = name.isNotBlank() && (url.startsWith("https://") || url.startsWith("http://")) && (!remoteHttp || key.isBlank() || confirm), onClick = {
@@ -153,6 +153,26 @@ fun TorrentPreferences() {
         set { it.copy(indexers = it.indexers + TorrentSettings.Indexer(name.trim(), url.trim(), ref, confirm)) }
         name = ""; url = ""; key = ""; confirm = false
     }) { Text("Add indexer") }
+    ProwlarrImportForm()
+}
+
+/** Import from Prowlarr: the user's own Prowlarr's music indexers, added as Torznab indexers in one step. */
+@Composable
+private fun ProwlarrImportForm() {
+    var url by remember { mutableStateOf("") }; var key by remember { mutableStateOf("") }
+    var confirm by remember { mutableStateOf(false) }; var result by remember { mutableStateOf<String?>(null) }; var busy by remember { mutableStateOf(false) }
+    Text("Import from Prowlarr", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 12.dp))
+    Text("If you run Prowlarr, Fidelis adds its enabled torrent indexers that carry music, all with its API key (Prowlarr → Settings → General). On the same Wi-Fi use your computer's address, e.g. http://192.168.1.10:9696.",
+        style = MaterialTheme.typography.bodySmall, color = Fx.c.textSecondary)
+    OutlinedTextField(url, { url = it.trim() }, label = { Text("Prowlarr address") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+    OutlinedTextField(key, { key = it }, label = { Text("API key") }, singleLine = true, modifier = Modifier.fillMaxWidth(), visualTransformation = PasswordVisualTransformation())
+    val remoteHttp = TorrentController.remoteHttp(url)
+    if (remoteHttp) Row2("Plain HTTP to a remote Prowlarr", "The API key would travel unencrypted. Use HTTPS if it supports it.") { Switch(confirm, { confirm = it }) }
+    OutlinedButton(enabled = !busy && (url.startsWith("https://") || url.startsWith("http://")) && key.isNotBlank() && (!remoteHttp || confirm), onClick = {
+        busy = true; result = "Asking Prowlarr for its indexers…"
+        TorrentController.importProwlarr(url, key, confirm) { r -> result = r; busy = false; key = "" }
+    }) { Text("Import") }
+    result?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Fx.c.textSecondary) }
 }
 
 /** Downloads → BitTorrent: input, search, the Add sheet, torrents and their seeding. */
