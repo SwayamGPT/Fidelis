@@ -42,8 +42,8 @@ jobs:
           name: android-screenshots
           path: app/android-app/src/test/snapshots/images/
           if-no-files-found: error
-      - name: Print the streaming and DJ images
+      - name: Print the streaming, DJ and widget images
         run: |
-          for f in android-app/src/test/snapshots/images/*StreamingDjShotsTest*.png; do
+          for f in android-app/src/test/snapshots/images/*StreamingDjShotsTest*.png android-app/src/test/snapshots/images/*WidgetShotsTest*.png; do
             echo "IMG $(basename "$f") $(base64 -w0 "$f")"
           done
