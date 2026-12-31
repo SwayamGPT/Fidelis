@@ -126,7 +126,7 @@ class PlayerWidget : AppWidgetProvider() {
                 v.setImageViewBitmap(R.id.widget_art, cover)
                 v.setImageViewBitmap(R.id.widget_bg, bg)
             } else {
-                v.setImageViewResource(R.id.widget_art, R.mipmap.ic_launcher)
+                v.setImageViewResource(R.id.widget_art, R.drawable.widget_art_placeholder)
                 v.setImageViewResource(R.id.widget_bg, R.drawable.widget_bg)
             }
             v.setImageViewResource(R.id.widget_toggle, if (s.playing) R.drawable.ic_ctl_pause else R.drawable.ic_ctl_play)

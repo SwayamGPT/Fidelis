@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The widget's cover when the song has none: a music note on a rounded tile. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="88dp" android:height="88dp" android:viewportWidth="88" android:viewportHeight="88">
+    <path android:fillColor="#33FFFFFF" android:pathData="M10,0h68a10,10 0 0 1 10,10v68a10,10 0 0 1 -10,10h-68a10,10 0 0 1 -10,-10v-68a10,10 0 0 1 10,-10z" />
+    <path android:fillColor="#CCFFFFFF" android:pathData="M36,26 L60,21 L60,56 A7,7 0 1 1 55,49.5 L55,31 L41,34 L41,61 A7,7 0 1 1 36,54.5 Z" />
+</vector>
