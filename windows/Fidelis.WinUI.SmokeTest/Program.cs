@@ -98,6 +98,8 @@ try
         }
         if (page == "now")
         {
+            Check(Find("now-sleep", 10) is not null, "Now Playing has the sleep timer");
+            Check(Retry(() => window.FindFirstDescendant(cf => cf.ByName("LYRICS")), TimeSpan.FromSeconds(15)) is not null, "Now Playing has the lyrics card");
             var fav = Find("now-favourite", 15);
             Activate(fav);
             var on = Retry(() => Find("now-favourite", 2) is { } f && f.Name.StartsWith("♥", StringComparison.Ordinal) ? f : null, TimeSpan.FromSeconds(10));

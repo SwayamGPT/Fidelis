@@ -18,9 +18,17 @@ public sealed partial class NowPlayingPage : Page
         QueueList.ItemsSource = queue;
     }
 
-    protected override void OnNavigatedTo(NavigationEventArgs e) { App.Shell.PropertyChanged += OnShell; Show(); }
+    protected override void OnNavigatedTo(NavigationEventArgs e) { App.Shell.PropertyChanged += OnShell; BuildSleepMenu(); Show(); ShowReadout(); }
     protected override void OnNavigatedFrom(NavigationEventArgs e) => App.Shell.PropertyChanged -= OnShell;
-    private void OnShell(object? s, PropertyChangedEventArgs e) { if (e.PropertyName == nameof(Services.Shell.Player)) Show(); }
+    private void OnShell(object? s, PropertyChangedEventArgs e)
+    {
+        switch (e.PropertyName)
+        {
+            case nameof(Services.Shell.Player): Show(); break;
+            case nameof(Services.Shell.NowPlaying): ShowReadout(); break;
+            case nameof(Services.Shell.Position): ShowLyricsPosition(); break;
+        }
+    }
 
     private string? shownTrack;
 
@@ -46,7 +54,8 @@ public sealed partial class NowPlayingPage : Page
         var p = App.Shell.Player;
         var t = p?.Current;
         TrackTitle.Text = t?.Title ?? "Nothing playing";
-        TrackArtist.Text = t is null ? "Pick something in the Library." : t.ArtistAlbum;
+        TrackArtist.Text = t is null ? "Pick an album from your library, or find one on Soulseek." : t.ArtistAlbum;
+        BrowseLibrary.Visibility = t is null ? Visibility.Visible : Visibility.Collapsed;
         TrackFormat.Text = t is null ? "" : $"{t.Codec} {t.Format}" + (t.Streamed ? " · streamed" : "");
         if (t?.Key != shownTrack)
         {
@@ -55,9 +64,12 @@ public sealed partial class NowPlayingPage : Page
             if (t is not null && !t.Streamed) { Services.Covers.Into(Cover, Services.Covers.Track(t.Key), 560); _ = ShowFavouriteAsync(t.Key); }
             // Favourites and playlists hold library tracks (not streams).
             TrackActions.Visibility = t is not null && !t.Streamed ? Visibility.Visible : Visibility.Collapsed;
+            _ = LoadLyricsAsync(t);
+            renderers = null; castNote = null; ShowCast();
         }
         Badge.Text = p?.Badge ?? "No output";
-        Device.Text = p?.DeviceName ?? "";
+        SleepButton.Content = p?.SleepAt is { } at ? $"Sleep in {Math.Max(0, (at - DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()) / 60_000) + 1} min"
+            : p?.SleepAtTrackEnd == true ? "Sleep after this track" : "Sleep timer";
         ErrorBar.Message = p?.Error ?? "";
         ErrorBar.IsOpen = !string.IsNullOrEmpty(p?.Error);
         RetryButton.Visibility = p?.State is PlayState.RETRY_REQUIRED or PlayState.SOURCE_UNAVAILABLE ? Visibility.Visible : Visibility.Collapsed;
@@ -101,5 +113,256 @@ public sealed partial class NowPlayingPage : Page
         shownKeys = []; // the engine's queue is the truth: redraw from the next state
     }
 
+    private void OnBrowse(object sender, RoutedEventArgs e) => App.Window.Go("library");
     private void OnRetry(object sender, RoutedEventArgs e) => App.Shell.Run("player.retryStream");
+
+    private static Microsoft.UI.Xaml.Media.Brush Res(string k) => Services.Rows.Res(k);
+    private static Style Caption => Services.Rows.Style("CaptionTextBlockStyle");
+    private static Visibility Vis(bool b) => b ? Visibility.Visible : Visibility.Collapsed;
+
+    // ---- the readout ------------------------------------------------------------------------------------------
+
+    private bool pathOpen;
+
+    private void OnReadoutTapped(object sender, Microsoft.UI.Xaml.Input.TappedRoutedEventArgs e) { pathOpen = !pathOpen; ShowReadout(); }
+
+    private static Border Pill(string text, string brush)
+    {
+        var b = new Border { CornerRadius = new CornerRadius(12), Padding = new Thickness(10, 3, 10, 3), BorderThickness = new Thickness(1), BorderBrush = Res(brush) };
+        b.Child = new TextBlock { Text = text, Foreground = Res(brush), Style = Caption };
+        return b;
+    }
+
+    private void ShowReadout()
+    {
+        var n = App.Shell.NowPlaying;
+        var technical = App.Window.Settings.ShowTechnical;
+        SourceText.Text = n?.Source ?? "—";
+        Device.Text = n?.Device ?? App.Shell.Player?.DeviceName ?? "No device";
+        OutputFormat.Text = n?.OutputFormat ?? "";
+        OutputFormat.Visibility = Vis(n?.OutputFormat is not null);
+        var colour = n?.Verdict switch { "verified" => "SystemFillColorSuccessBrush", "problem" => "SystemFillColorCriticalBrush", "ok" => "SystemFillColorCautionBrush", _ => "TextFillColorSecondaryBrush" };
+        Badge.Foreground = Res(colour); BadgePill.BorderBrush = Res(colour);
+        while (Pills.Children.Count > 1) Pills.Children.RemoveAt(1);
+        if (n is not null)
+        {
+            if (n.Md5Verified) Pills.Children.Add(Pill("MD5 ✓", "SystemFillColorSuccessBrush"));
+            if (n.DspActive) Pills.Children.Add(Pill("DSP", "SystemFillColorCautionBrush"));
+            if (technical && n.Underruns > 0) Pills.Children.Add(Pill($"underruns {n.Underruns}", "SystemFillColorCautionBrush"));
+        }
+        Notes.Children.Clear();
+        if (n is not null)
+        {
+            if (!technical && n.Summary is { } sum) Notes.Children.Add(new TextBlock { Text = sum, Style = Caption, Foreground = Res("TextFillColorSecondaryBrush"), TextWrapping = TextWrapping.Wrap });
+            if (technical) foreach (var t in n.Notes)
+                Notes.Children.Add(new TextBlock { Text = "• " + t, Style = Caption, TextWrapping = TextWrapping.Wrap, Foreground = Res(n.NotesAreProblems ? "SystemFillColorCriticalBrush" : "TextFillColorSecondaryBrush") });
+        }
+        PathHint.Visibility = Vis(technical && !pathOpen);
+        PathPanel.Visibility = Vis(technical && pathOpen);
+        PathPanel.Children.Clear();
+        if (technical && pathOpen && n is not null)
+        {
+            if (n.PipelineSummary is { } ps)
+            {
+                PathPanel.Children.Add(new TextBlock { Text = "PIPELINE", Style = Caption, Foreground = Res("TextFillColorTertiaryBrush"), Margin = new Thickness(0, 8, 0, 0) });
+                PathPanel.Children.Add(new TextBlock { Text = ps, TextWrapping = TextWrapping.Wrap, Foreground = Res(colour) });
+                foreach (var c in n.Checks)
+                    PathPanel.Children.Add(new TextBlock { Text = $"{c.Mark} {c.Text}", Style = Caption, TextWrapping = TextWrapping.Wrap,
+                        Foreground = Res(c.State switch { "verified" => "SystemFillColorSuccessBrush", "failed" => "SystemFillColorCriticalBrush", _ => "TextFillColorSecondaryBrush" }) });
+                foreach (var np in n.NotProven) PathPanel.Children.Add(new TextBlock { Text = "Not proven: " + np, Style = Caption, TextWrapping = TextWrapping.Wrap, Foreground = Res("TextFillColorTertiaryBrush") });
+            }
+            PathPanel.Children.Add(new TextBlock { Text = "SIGNAL PATH", Style = Caption, Foreground = Res("TextFillColorTertiaryBrush"), Margin = new Thickness(0, 8, 0, 0) });
+            foreach (var st in n.SignalPath)
+            {
+                var g = new Grid { ColumnSpacing = 8 };
+                g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(110) });
+                g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                g.Children.Add(new TextBlock { Text = st.Name, Style = Caption, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                    Foreground = Res(st.Ok switch { true => "SystemFillColorSuccessBrush", false => "SystemFillColorCriticalBrush", _ => "TextFillColorSecondaryBrush" }) });
+                var d = new TextBlock { Text = st.Detail, Style = Caption, TextWrapping = TextWrapping.Wrap };
+                Grid.SetColumn(d, 1); g.Children.Add(d);
+                PathPanel.Children.Add(g);
+            }
+        }
+        ShowStream(n?.Stream);
+        ShowCast();
+    }
+
+    // ---- a streamed track ----------------------------------------------------------------------------------
+
+    private bool streamInfo;
+
+    private void ShowStream(StreamView? s)
+    {
+        StreamCard.Visibility = Vis(s is not null);
+        StreamCard.Children.Clear();
+        if (s is null) return;
+        StreamCard.Children.Add(new TextBlock { Text = "STREAM", Style = Caption, Foreground = Res("TextFillColorTertiaryBrush") });
+        StreamCard.Children.Add(new TextBlock { Text = s.Label, TextWrapping = TextWrapping.Wrap,
+            Foreground = Res(s.State switch { "error" => "SystemFillColorCriticalBrush", "warning" => "SystemFillColorCautionBrush", _ => "TextFillColorPrimaryBrush" }) });
+        if (s.Buffered is { } b) StreamCard.Children.Add(new TextBlock { Text = b, Style = Caption, Foreground = Res("TextFillColorTertiaryBrush") });
+        if (s.Note is { } note) StreamCard.Children.Add(new TextBlock { Text = note, Style = Caption, Foreground = Res("TextFillColorTertiaryBrush"), TextWrapping = TextWrapping.Wrap });
+        if (streamInfo) foreach (var i in s.Info) StreamCard.Children.Add(new TextBlock { Text = i, Style = Caption, Foreground = Res("TextFillColorTertiaryBrush") });
+        var row = Services.Rows.Horizontal(Services.Rows.Button(streamInfo ? "Hide stream info" : "Stream info", () => { streamInfo = !streamInfo; ShowStream(App.Shell.NowPlaying?.Stream); }));
+        if (s.CanRetry) row.Children.Add(Services.Rows.Button("Retry", () => App.Shell.Run("player.retryStream")));
+        if (s.CanSave) row.Children.Add(Services.Rows.Button("Save to library", () => App.Shell.Run("stream.save")));
+        StreamCard.Children.Add(row);
+    }
+
+    // ---- sleep timer ---------------------------------------------------------------------------------------
+
+    private void BuildSleepMenu()
+    {
+        SleepMenu.Items.Clear();
+        void Item(string text, object args) { var i = new MenuFlyoutItem { Text = text }; i.Click += (_, _) => App.Shell.Run("player.sleep", args); SleepMenu.Items.Add(i); }
+        foreach (var m in new[] { 15, 30, 45, 60, 90 }) Item($"{m} minutes", new { minutes = m });
+        Item("End of this track", new { endOfTrack = true });
+        SleepMenu.Items.Add(new MenuFlyoutSeparator());
+        Item("Cancel timer", new { });
+    }
+
+    // ---- lyrics --------------------------------------------------------------------------------------------
+
+    private Lyrics? lyrics;
+    private string? lyricsFor;
+    private int shownLine = -2;
+
+    private async Task LoadLyricsAsync(Track? t)
+    {
+        lyrics = null; lyricsFor = t?.Key; shownLine = -2;
+        ShowLyricsCard("");
+        if (t is null || t.Streamed) { LyricsCard.Children.Clear(); return; }
+        ShowLyricsCard("Looking for lyrics…");
+        var json = await App.Shell.AskQuietAsync("player.lyrics", new { key = t.Key });
+        if (lyricsFor != t.Key) return;
+        lyrics = string.IsNullOrEmpty(json) || json == "null" ? null : BridgeJson.Read<Lyrics>(System.Text.Json.JsonDocument.Parse(json).RootElement);
+        var online = await App.Shell.AskBoolAsync("lyrics.online") == true;
+        ShowLyricsCard(lyrics is null ? (online ? "No lyrics found for this track." : "No lyrics in the file or next to it.") : null, offerOnline: lyrics is null && !online);
+    }
+
+    private void ShowLyricsCard(string? message, bool offerOnline = false)
+    {
+        LyricsCard.Children.Clear();
+        if (lyricsFor is null) return;
+        LyricsCard.Children.Add(new TextBlock { Text = "LYRICS", Style = Caption, Foreground = Res("TextFillColorTertiaryBrush"), Margin = new Thickness(0, 8, 0, 0) });
+        if (lyrics is null)
+        {
+            if (message is not null) LyricsCard.Children.Add(new TextBlock { Text = message, Style = Caption, Foreground = Res("TextFillColorSecondaryBrush") });
+            if (offerOnline) LyricsCard.Children.Add(Services.Rows.Button("Find lyrics online (LRCLIB)", async () =>
+            {
+                await App.Shell.AskAsync("lyrics.setOnline", new { on = true });
+                await LoadLyricsAsync(App.Shell.Player?.Current);
+            }));
+            return;
+        }
+        var preview = new StackPanel { Spacing = 2 };
+        LyricsCard.Children.Add(preview);
+        LyricsCard.Children.Add(Services.Rows.Horizontal(Services.Rows.Button("Full screen", OpenLyrics),
+            new TextBlock { Text = $"{(lyrics.Synced ? "Synced" : "Unsynced")} · {lyrics.Source}", Style = Caption, Foreground = Res("TextFillColorTertiaryBrush"), VerticalAlignment = VerticalAlignment.Center }));
+        shownLine = -2;
+        ShowLyricsPosition();
+    }
+
+    /// <summary>The card shows the line playing and the next two; the full view highlights and centres it.</summary>
+    private void ShowLyricsPosition()
+    {
+        if (lyrics is null || App.Shell.Position is not { } pos) return;
+        var line = lyrics.Synced ? lyrics.LineAt(pos.PositionMs) : 0;
+        if (line == shownLine) return;
+        shownLine = line;
+        if (LyricsCard.Children.Count > 1 && LyricsCard.Children[1] is StackPanel preview)
+        {
+            preview.Children.Clear();
+            var start = Math.Max(0, line);
+            for (var i = start; i < Math.Min(lyrics.Lines.Count, start + (lyrics.Synced ? 3 : 6)); i++)
+                preview.Children.Add(new TextBlock { Text = lyrics.Lines[i].Text, TextWrapping = TextWrapping.Wrap,
+                    Style = Services.Rows.Style(i == line ? "BodyStrongTextBlockStyle" : "BodyTextBlockStyle"),
+                    Foreground = Res(i == line ? "AccentTextFillColorPrimaryBrush" : "TextFillColorSecondaryBrush") });
+        }
+        if (LyricsFull.Visibility == Visibility.Visible) HighlightFull(line);
+    }
+
+    private void OpenLyrics()
+    {
+        if (lyrics is null) return;
+        var t = App.Shell.Player?.Current;
+        LyricsTitle.Text = t?.Title ?? ""; LyricsArtist.Text = t?.Artist ?? "";
+        LyricsLines.Children.Clear();
+        foreach (var l in lyrics.Lines)
+        {
+            var tb = new TextBlock { Text = l.Text.Length == 0 ? "♪" : l.Text, FontSize = 30, TextWrapping = TextWrapping.Wrap, Foreground = Res("TextFillColorTertiaryBrush") };
+            if (l.StartMs is { } ms) tb.Tapped += (_, _) => App.Shell.Run("player.seek", new { ms });
+            LyricsLines.Children.Add(tb);
+        }
+        LyricsFull.Visibility = Visibility.Visible;
+        HighlightFull(shownLine);
+    }
+
+    private void HighlightFull(int line)
+    {
+        for (var i = 0; i < LyricsLines.Children.Count; i++)
+            if (LyricsLines.Children[i] is TextBlock tb) tb.Foreground = Res(i == line ? "TextFillColorPrimaryBrush" : "TextFillColorTertiaryBrush");
+        if (line >= 0 && line < LyricsLines.Children.Count && LyricsLines.Children[line] is FrameworkElement el)
+        {
+            var y = el.TransformToVisual(LyricsLines).TransformPoint(new Windows.Foundation.Point(0, 0)).Y;
+            LyricsScroll.ChangeView(null, Math.Max(0, y - LyricsScroll.ViewportHeight / 2.5), null, App.Window.Settings.ReduceMotion);
+        }
+    }
+
+    private void OnLyricsClose(object sender, RoutedEventArgs e) => LyricsFull.Visibility = Visibility.Collapsed;
+
+    // ---- casting -------------------------------------------------------------------------------------------
+
+    private List<CastRenderer>? renderers;
+    private string? castNote;
+    private bool castSearching;
+
+    private void ShowCast()
+    {
+        CastPanel.Children.Clear();
+        var t = App.Shell.Player?.Current;
+        var c = App.Shell.NowPlaying?.Cast;
+        if (c is not null)
+        {
+            CastPanel.Children.Add(new TextBlock { Text = $"Casting to {c.Renderer}: {c.Status}", TextWrapping = TextWrapping.Wrap, Foreground = Res(c.Delivered ? "SystemFillColorSuccessBrush" : "SystemFillColorCautionBrush") });
+            CastPanel.Children.Add(new TextBlock { Text = c.Line, Style = Caption, Foreground = Res("TextFillColorSecondaryBrush") });
+            CastPanel.Children.Add(new TextBlock { Text = c.Note, Style = Caption, Foreground = Res("TextFillColorTertiaryBrush"), TextWrapping = TextWrapping.Wrap });
+            if (c.Queue is { } q) CastPanel.Children.Add(new TextBlock { Text = q, Style = Caption, Foreground = Res("TextFillColorSecondaryBrush") });
+            var next = Services.Rows.Button("Next", () => App.Shell.Run("cast.next")); next.IsEnabled = c.HasNext;
+            CastPanel.Children.Add(Services.Rows.Horizontal(Services.Rows.Button("Previous", () => App.Shell.Run("cast.previous")),
+                Services.Rows.Button(c.Playing ? "Pause" : "Play", () => App.Shell.Run(c.Playing ? "cast.pause" : "cast.play")), next,
+                Services.Rows.Button("Stop casting", () => App.Shell.Run("cast.stop"))));
+            if (c.Volume is { } v)
+            {
+                var s = new Slider { Minimum = 0, Maximum = 100, Value = v, Width = 260, Header = "Streamer volume" };
+                s.PointerCaptureLost += (_, _) => App.Shell.Run("cast.volume", new { volume = (int)s.Value });
+                CastPanel.Children.Add(s);
+            }
+            return;
+        }
+        if (t is null) return;
+        CastPanel.Children.Add(Services.Rows.Button(castSearching ? "Looking for streamers…" : "Cast to a streamer", async () =>
+        {
+            castSearching = true; castNote = null; ShowCast();
+            var json = await App.Shell.AskQuietAsync("cast.discover");
+            renderers = string.IsNullOrEmpty(json) ? [] : BridgeJson.Read<List<CastRenderer>>(System.Text.Json.JsonDocument.Parse(json).RootElement);
+            castSearching = false; ShowCast();
+        }));
+        if (renderers is { } list)
+        {
+            if (list.Count == 0) CastPanel.Children.Add(new TextBlock { Text = "No DLNA/UPnP renderers found on this network.", Style = Caption, Foreground = Res("TextFillColorSecondaryBrush") });
+            for (var i = 0; i < list.Count; i++)
+            {
+                var index = i;
+                CastPanel.Children.Add(Services.Rows.Button(list[i].Name + (list[i].Model is { } m ? $" · {m}" : ""), async () =>
+                {
+                    var r = await App.Shell.AskAsync("cast.to", new { index });
+                    castNote = string.IsNullOrEmpty(r) || r == "null" ? null : r;
+                    if (castNote is null) renderers = null;
+                    ShowCast();
+                }));
+            }
+        }
+        if (castNote is { } note) CastPanel.Children.Add(new TextBlock { Text = note, Style = Caption, Foreground = Res("SystemFillColorCautionBrush"), TextWrapping = TextWrapping.Wrap });
+    }
 }

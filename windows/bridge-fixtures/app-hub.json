@@ -1,0 +1,42 @@
+{
+    "albums": [],
+    "source": "Hub",
+    "hub": "Hub: connected",
+    "loading": false,
+    "devices": [],
+    "engineError": null,
+    "message": null,
+    "session": "NONE",
+    "downloads": [
+        {
+            "id": "h1",
+            "state": "AwaitingSelection",
+            "artist": "Band",
+            "title": "Song",
+            "album": null,
+            "error": null,
+            "attempts": 1,
+            "candidates": [
+                {
+                    "id": "c1",
+                    "user": "peer",
+                    "filename": "Music\\Song.flac",
+                    "sizeBytes": 30000000,
+                    "score": 0.71,
+                    "format": "FLAC",
+                    "durationMs": 200000,
+                    "reasons": []
+                }
+            ],
+            "createdAt": 1,
+            "updatedAt": 2,
+            "bytes": 0,
+            "sizeBytes": null,
+            "source": null,
+            "quality": null,
+            "provider": null,
+            "format": null
+        }
+    ],
+    "downloadError": null
+}

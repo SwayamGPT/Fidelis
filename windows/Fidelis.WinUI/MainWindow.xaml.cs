@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Fidelis.Core;
 using Fidelis.WinUI.Pages;
 using Fidelis.WinUI.Services;
@@ -24,6 +25,8 @@ public sealed partial class MainWindow : Window
         SetTitleBar(TitleBar);
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "fidelis.ico"));
         RestorePlacement();
+        // Closing the update banner is "Later".
+        UpdateBar.CloseButtonClick += (_, _) => shell?.Run("updates.dismiss");
         Closed += async (_, _) => { SavePlacement(); if (shell is not null) await shell.StopAsync(); };
         Seek.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, _) => seeking = true), true);
         Seek.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler((_, _) => CommitSeek()), true);
@@ -42,6 +45,7 @@ public sealed partial class MainWindow : Window
                 case nameof(Shell.Player): ShowPlayer(); FollowAlbumAccent(); break;
                 case nameof(Shell.Position): ShowPosition(); break;
                 case nameof(Shell.Notice): ShowNotice(); break;
+                case nameof(Shell.Updates): ShowUpdateBar(); break;
                 case nameof(Shell.App) or nameof(Shell.SpotifyPlayback): ShowSpotify(); break;
                 case nameof(Shell.Acquire): ShowAcquireMessage(); break;
             }
@@ -195,6 +199,25 @@ public sealed partial class MainWindow : Window
         shell.Inform(m);
         shell.Run("acquire.dismissMessage");
     }
+
+    private void ShowUpdateBar()
+    {
+        static string Version(JsonElement r) => r.TryGetProperty("version", out var v) ? v.GetString() ?? "" : "";
+        var (text, install) = shell?.Updates switch
+        {
+            UpdateAvailable a => ($"Fidelis {Version(a.Release)} is available", true),
+            UpdateDownloading d => ($"Downloading Fidelis {Version(d.Release)}… {d.Percent}%", false),
+            UpdateFailed f => (f.Message, false),
+            _ => ((string?)null, false),
+        };
+        UpdateBar.IsOpen = text is not null;
+        UpdateBar.Message = text ?? "";
+        UpdateBar.Severity = shell?.Updates is UpdateFailed ? InfoBarSeverity.Warning : InfoBarSeverity.Informational;
+        UpdateInstall.Visibility = install ? Visibility.Visible : Visibility.Collapsed;
+        UpdateBar.IsClosable = shell?.Updates is UpdateAvailable or UpdateFailed;
+    }
+
+    private void OnUpdateInstall(object sender, RoutedEventArgs e) => shell?.Run("updates.install");
 
     private void ShowNotice()
     {

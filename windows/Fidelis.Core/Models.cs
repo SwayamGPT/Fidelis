@@ -60,7 +60,8 @@ public sealed record AppState
     public required string? EngineError { get; init; }
     public required string? Message { get; init; }
     public required Session Session { get; init; }
-    public required JsonElement? Downloads { get; init; }
+    /// <summary>The hub's requests, or null without a hub.</summary>
+    public required IReadOnlyList<Download>? Downloads { get; init; }
     public required string? DownloadError { get; init; }
 }
 
@@ -603,6 +604,105 @@ public sealed record TorrentResultView
     public required int? Seeders { get; init; }
     public required bool AudioCategory { get; init; }
     public required bool Archive { get; init; }
+}
+
+/// <summary>Now Playing's readout (nowPlaying topic), worked out in the core with the old screen's words.</summary>
+public sealed record NowPlayingView
+{
+    public required string Source { get; init; }
+    public required string Device { get; init; }
+    public required string? OutputFormat { get; init; }
+    public required string Badge { get; init; }
+    /// <summary>"verified", "ok", "problem" or "unknown".</summary>
+    public required string Verdict { get; init; }
+    public required string? Summary { get; init; }
+    public required bool Md5Verified { get; init; }
+    public required bool DspActive { get; init; }
+    public required long Underruns { get; init; }
+    public required IReadOnlyList<string> Notes { get; init; }
+    public required bool NotesAreProblems { get; init; }
+    public required string? PipelineSummary { get; init; }
+    public required IReadOnlyList<CheckView> Checks { get; init; }
+    public required IReadOnlyList<string> NotProven { get; init; }
+    public required IReadOnlyList<StageView> SignalPath { get; init; }
+    public required StreamView? Stream { get; init; }
+    public required CastView? Cast { get; init; }
+}
+
+public sealed record CheckView
+{
+    public required string Mark { get; init; }
+    public required string Text { get; init; }
+    /// <summary>"verified", "failed" or "other".</summary>
+    public required string State { get; init; }
+}
+
+public sealed record StageView
+{
+    public required string Name { get; init; }
+    public required string Detail { get; init; }
+    public required bool? Ok { get; init; }
+}
+
+public sealed record StreamView
+{
+    public required string Label { get; init; }
+    /// <summary>"error", "warning" or "ok".</summary>
+    public required string State { get; init; }
+    public required string? Buffered { get; init; }
+    public required string? Note { get; init; }
+    public required IReadOnlyList<string> Info { get; init; }
+    public required bool CanRetry { get; init; }
+    public required bool CanSave { get; init; }
+}
+
+public sealed record CastView
+{
+    public required string Renderer { get; init; }
+    public required string Status { get; init; }
+    public required bool Delivered { get; init; }
+    public required string Line { get; init; }
+    public required string Note { get; init; }
+    public required string? Queue { get; init; }
+    public required bool Playing { get; init; }
+    public required bool HasNext { get; init; }
+    public required int? Volume { get; init; }
+}
+
+public sealed record CastRenderer
+{
+    public required string Name { get; init; }
+    public required string? Model { get; init; }
+}
+
+/// <summary>Lyrics (player.lyrics): synced lines have a start time; words may be timed too.</summary>
+public sealed record Lyrics
+{
+    public required IReadOnlyList<LyricLine> Lines { get; init; }
+    public required string Source { get; init; }
+    [JsonIgnore] public bool Synced => Lines.Any(l => l.StartMs is not null);
+
+    /// <summary>The line playing at <paramref name="positionMs"/> (the last one started), or -1 before the first.</summary>
+    public int LineAt(long positionMs)
+    {
+        if (!Synced) return -1;
+        var ans = -1;
+        for (var i = 0; i < Lines.Count; i++) { if (Lines[i].StartMs is { } t && t <= positionMs) ans = i; else if (Lines[i].StartMs is not null) break; }
+        return ans;
+    }
+}
+
+public sealed record LyricLine
+{
+    public required long? StartMs { get; init; }
+    public required string Text { get; init; }
+    public required IReadOnlyList<LyricWord> Words { get; init; }
+}
+
+public sealed record LyricWord
+{
+    public required long StartMs { get; init; }
+    public required string Text { get; init; }
 }
 
 /// <summary>A cover file written by the core (art.track, art.album) and its accent colour (ARGB).</summary>

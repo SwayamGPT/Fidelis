@@ -1,0 +1,60 @@
+{
+    "source": "FLAC 24/96",
+    "device": "USB DAC",
+    "outputFormat": "24-bit in 32 · 96 kHz",
+    "badge": "BIT-PERFECT · WASAPI exclusive",
+    "verdict": "verified",
+    "summary": "Bit-perfect to the device",
+    "md5Verified": true,
+    "dspActive": false,
+    "underruns": 0,
+    "notes": [
+        "Exclusive mode granted"
+    ],
+    "notesAreProblems": false,
+    "pipelineSummary": "Bit-perfect to the device",
+    "checks": [
+        {
+            "mark": "✓",
+            "text": "Decode · verified: MD5 matches",
+            "state": "verified"
+        }
+    ],
+    "notProven": [
+        "What the DAC does after USB"
+    ],
+    "signalPath": [
+        {
+            "name": "Source",
+            "detail": "FLAC 24/96",
+            "ok": true
+        },
+        {
+            "name": "Output",
+            "detail": "WASAPI exclusive",
+            "ok": null
+        }
+    ],
+    "stream": {
+        "label": "Streaming from Soulseek · verified",
+        "state": "ok",
+        "buffered": "12 s buffered ahead",
+        "note": null,
+        "info": [
+            "Cache: 40 MB"
+        ],
+        "canRetry": false,
+        "canSave": true
+    },
+    "cast": {
+        "renderer": "Living room",
+        "status": "Cast · Original FLAC delivered",
+        "delivered": true,
+        "line": "playing · 1:02",
+        "note": "Delivery is verified.",
+        "queue": null,
+        "playing": true,
+        "hasNext": false,
+        "volume": 40
+    }
+}

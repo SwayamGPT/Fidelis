@@ -30,6 +30,7 @@
 
             <TextBlock x:Name="Empty" Text="Nothing downloaded yet. Find an album in Search." Foreground="{ThemeResource TextFillColorSecondaryBrush}" Visibility="Collapsed" />
             <StackPanel x:Name="List" Spacing="4" AutomationProperties.AutomationId="downloads-list" />
+            <StackPanel x:Name="HubPanel" Spacing="8" Visibility="Collapsed" Margin="0,16,0,0" />
         </StackPanel>
     </ScrollViewer>
 </Page>

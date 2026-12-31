@@ -49,6 +49,7 @@ public sealed partial class LibraryPage : Page
 
     private void OnPlayAlbum(object sender, RoutedEventArgs e) { if (open is not null) App.Shell.Run("library.playAlbum", new { album = open.Key, start = 0 }); }
     private void OnShuffleAlbum(object sender, RoutedEventArgs e) { if (open is not null) App.Shell.Run("library.shuffle", new { album = open.Key }); }
+    private void OnHub(object sender, RoutedEventArgs e) => App.Shell.Run("library.useHub");
     private void OnShuffleAll(object sender, RoutedEventArgs e) => App.Shell.Run("library.shuffle", new { album = (string?)null });
     private void OnPlayNext(object sender, RoutedEventArgs e) { if (open is not null) App.Shell.Run("library.playNext", new { keys = open.Tracks.Select(t => t.Key) }); }
     private void OnAddToQueue(object sender, RoutedEventArgs e) { if (open is not null) App.Shell.Run("library.addToQueue", new { keys = open.Tracks.Select(t => t.Key) }); }

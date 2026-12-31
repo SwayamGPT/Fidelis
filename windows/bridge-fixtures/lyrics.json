@@ -1,0 +1,20 @@
+{
+    "lines": [
+        {
+            "startMs": 1000,
+            "text": "Hello",
+            "words": [
+                {
+                    "startMs": 1000,
+                    "text": "Hello"
+                }
+            ]
+        },
+        {
+            "startMs": null,
+            "text": "Unsynced",
+            "words": []
+        }
+    ],
+    "source": "LRCLIB"
+}

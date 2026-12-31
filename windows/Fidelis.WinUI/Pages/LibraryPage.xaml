@@ -22,6 +22,7 @@
             <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                 <TextBox x:Name="Filter" PlaceholderText="Filter albums and artists" Width="240" TextChanged="OnFilter" />
                 <Button Content="Shuffle all" Click="OnShuffleAll" />
+                <Button Content="Hub library" Click="OnHub" ToolTipService.ToolTip="The library of the Fidelis hub on your network" />
                 <Button Content="Open folder…" Click="OnOpenFolder" Style="{StaticResource AccentButtonStyle}" AutomationProperties.AutomationId="library-open" />
             </StackPanel>
         </Grid>

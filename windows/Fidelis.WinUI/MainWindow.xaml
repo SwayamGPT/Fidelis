@@ -55,8 +55,15 @@
                 </NavigationViewItem>
             </NavigationView.MenuItems>
             <Grid>
-                <Frame x:Name="Pages" />
-                <InfoBar x:Name="NoticeBar" IsOpen="False" Severity="Warning" VerticalAlignment="Top" Margin="16,8"
+                <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
+                <!-- "Fidelis X is available": Install and restart / Later; download progress; errors. -->
+                <InfoBar x:Name="UpdateBar" IsOpen="False" Severity="Informational" IsClosable="False" Margin="16,8,16,0" AutomationProperties.AutomationId="update-bar">
+                    <InfoBar.ActionButton>
+                        <Button x:Name="UpdateInstall" Content="Install and restart" Click="OnUpdateInstall" />
+                    </InfoBar.ActionButton>
+                </InfoBar>
+                <Frame x:Name="Pages" Grid.Row="1" />
+                <InfoBar x:Name="NoticeBar" Grid.Row="1" IsOpen="False" Severity="Warning" VerticalAlignment="Top" Margin="16,8"
                          AutomationProperties.AutomationId="notice" />
             </Grid>
         </NavigationView>

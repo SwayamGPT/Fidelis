@@ -67,6 +67,15 @@ public class ContractTests
         Assert.Equal(24, BridgeJson.Read<AcquireState>(Fixture("acquire")).Settings.MinBits);
         Assert.Equal("ref-1", BridgeJson.Read<TorrentView>(Fixture("torrent")).Settings.Indexers[0].KeyRef);
     }
+    [Fact] public void NowPlaying()
+    {
+        var n = BridgeJson.Read<NowPlayingView>(Fixture("nowPlaying"));
+        Assert.Equal("verified", n.Verdict); Assert.Null(n.SignalPath[1].Ok); Assert.True(n.Stream!.CanSave); Assert.Equal(40, n.Cast!.Volume);
+        var l = BridgeJson.Read<Lyrics>(Fixture("lyrics"));
+        Assert.True(l.Synced); Assert.Equal(-1, l.LineAt(500)); Assert.Equal(0, l.LineAt(1500)); Assert.Null(l.Lines[1].StartMs);
+        Assert.Null(Assert.Single(BridgeJson.Read<List<CastRenderer>>(Fixture("cast-renderers"))).Model);
+    }
+    [Fact] public void HubRequests() => Assert.Equal(0.71, Assert.Single(Assert.Single(BridgeJson.Read<AppState>(Fixture("app-hub")).Downloads!).Candidates).Score);
     [Fact] public void NoSearchIsNull() => Assert.Null(BridgeJson.ReadOrNull<SearchView>(System.Text.Json.JsonDocument.Parse("null").RootElement));
     [Fact] public void Search()
     {

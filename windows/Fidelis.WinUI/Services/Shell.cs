@@ -23,6 +23,7 @@ public sealed partial class Shell : ObservableObject
     [ObservableProperty] private AcquireState? acquire;
     [ObservableProperty] private SearchView? search;
     [ObservableProperty] private TorrentView? torrent;
+    [ObservableProperty] private NowPlayingView? nowPlaying;
     [ObservableProperty] private SpotifyState? spotify;
     [ObservableProperty] private SpotifyPlayback? spotifyPlayback;
     [ObservableProperty] private SoundView? sound;
@@ -55,6 +56,7 @@ public sealed partial class Shell : ObservableObject
         await c.SubscribeAsync<DjState>(Topics.Dj, s => On(() => Dj = s));
         await c.SubscribeAsync<DjModelState>(Topics.DjModel, s => On(() => DjModel = s));
         await c.SubscribeAsync<AcquireState>(Topics.Acquire, s => On(() => Acquire = s));
+        await c.SubscribeNullableAsync<NowPlayingView>(Topics.NowPlaying, s => On(() => NowPlaying = s));
         await c.SubscribeAsync<TorrentView>(Topics.Torrent, s => On(() => Torrent = s));
         await c.SubscribeNullableAsync<SearchView>(Topics.Search, s => On(() => Search = s));
         await c.SubscribeAsync<SpotifyState>(Topics.Spotify, s => On(() => Spotify = s));

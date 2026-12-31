@@ -14,9 +14,59 @@ public sealed partial class DownloadsPage : Page
 {
     public DownloadsPage() { InitializeComponent(); }
 
-    protected override void OnNavigatedTo(NavigationEventArgs e) { App.Shell.PropertyChanged += OnShell; Show(); }
+    protected override void OnNavigatedTo(NavigationEventArgs e) { App.Shell.PropertyChanged += OnShell; Show(); ShowHub(); }
     protected override void OnNavigatedFrom(NavigationEventArgs e) => App.Shell.PropertyChanged -= OnShell;
-    private void OnShell(object? s, PropertyChangedEventArgs e) { if (e.PropertyName == nameof(Shell.Acquire)) Show(); }
+    private void OnShell(object? s, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(Shell.Acquire)) Show();
+        if (e.PropertyName == nameof(Shell.App)) ShowHub();
+    }
+
+    // ---- the hub's requests (optional: shown only with a hub connected) ------------------------------------
+
+    private TextBox? hubArtist, hubTitle, hubAlbum, hubMbid;
+
+    private void ShowHub()
+    {
+        var a = App.Shell.App;
+        HubPanel.Visibility = a?.Downloads is null ? Visibility.Collapsed : Visibility.Visible;
+        if (a?.Downloads is not { } list) return;
+        if (hubArtist is null)
+        {
+            hubArtist = new TextBox { Header = "Artist", Width = 180 }; hubTitle = new TextBox { Header = "Title", Width = 180 };
+            hubAlbum = new TextBox { Header = "Album (optional)", Width = 180 }; hubMbid = new TextBox { Header = "MusicBrainz recording ID (optional)", Width = 260 };
+        }
+        HubPanel.Children.Clear();
+        HubPanel.Children.Add(new TextBlock { Text = "HUB REQUESTS (OPTIONAL)", Style = Caption, Foreground = Res("TextFillColorTertiaryBrush") });
+        var request = Rows.Button("Request", () =>
+        {
+            App.Shell.Run("hub.request", new { artist = hubArtist!.Text.Trim(), title = hubTitle!.Text.Trim(), album = hubAlbum!.Text.Trim(), mbid = hubMbid!.Text.Trim() });
+            hubTitle.Text = ""; hubMbid.Text = "";
+        }, accent: true);
+        request.VerticalAlignment = VerticalAlignment.Bottom;
+        foreach (var t in new[] { hubArtist, hubTitle, hubAlbum, hubMbid }) if (t.Parent is Panel p) p.Children.Remove(t);
+        HubPanel.Children.Add(Rows.Horizontal(hubArtist, hubTitle!, hubAlbum!, hubMbid!, request));
+        HubPanel.Children.Add(Rows.Note("Identity comes from MusicBrainz. Files are verified (frame CRCs, MD5, duration) before they enter the library. Only acquire music you have the right to."));
+        if (a.DownloadError is { } err) HubPanel.Children.Add(Rows.Note(err, "SystemFillColorCriticalBrush"));
+        if (list.Count == 0) HubPanel.Children.Add(Rows.Note("No requests yet."));
+        foreach (var d in list.OrderByDescending(d => d.UpdatedAt))
+        {
+            var head = Rows.Row($"{d.Artist} — {d.Title}" + (d.Album is { } al ? $" ({al})" : ""), null,
+                d.Finished ? new TextBlock { Text = d.State } : Rows.Horizontal(new TextBlock { Text = d.State, VerticalAlignment = VerticalAlignment.Center }, Rows.Button("Cancel", () => App.Shell.Run("hub.cancel", new { id = d.Id }))));
+            HubPanel.Children.Add(head);
+            if (d.Error is { } e) HubPanel.Children.Add(Rows.Note(e + (d.Attempts > 1 ? $" · attempt {d.Attempts}" : ""), "SystemFillColorCriticalBrush"));
+            if (d.State != "AwaitingSelection") continue;
+            HubPanel.Children.Add(Rows.Note("Not sure which file is right: choose one, or cancel."));
+            foreach (var c in d.Candidates)
+            {
+                var name = c.Filename.Split('\\', '/').Last();
+                var detail = string.Join(" · ", new[] { c.User, c.Format, c.DurationMs is { } ms ? Fmt.Time(ms) : null, Fmt.Mb(c.SizeBytes) }.Where(x => x is not null))
+                    + (c.Reasons.Count > 0 ? " · " + string.Join(", ", c.Reasons) : "");
+                HubPanel.Children.Add(Rows.Row($"{c.Score.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)}  {name}", detail,
+                    Rows.Button("Use this", () => App.Shell.Run("hub.select", new { id = d.Id, candidate = c.Id }))));
+            }
+        }
+    }
 
     private static Brush Res(string key) => (Brush)Application.Current.Resources[key];
     private static Style Caption => (Style)Application.Current.Resources["CaptionTextBlockStyle"];

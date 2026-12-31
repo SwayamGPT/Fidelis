@@ -85,7 +85,8 @@ class UiBridge(private val api: BridgeApi, input: InputStream, private val outpu
 
     /** Calls that may wait on disk or a server: covers, and listing or checking a network source. */
     private fun slow(method: String) = method.startsWith("art.") ||
-        method in setOf("network.browse", "network.check", "network.play", "torrent.testIndexer", "report.inspect", "report.certify")
+        method in setOf("network.browse", "network.check", "network.play", "torrent.testIndexer", "report.inspect", "report.certify",
+            "player.lyrics", "cast.discover", "cast.to", "cast.play", "cast.pause", "cast.next", "cast.previous", "cast.stop", "cast.volume")
 
     private fun answer(id: JsonElement?, method: String?, params: JsonObject) {
         val r = runCatching { api.call(method ?: error("no method"), params) }
@@ -132,6 +133,14 @@ class DesktopBridgeApi(private val app: DesktopApp) : BridgeApi {
         "acquire" to { app.acquire.state.map { it.copy(search = null) } },
         "search" to { app.acquire.state.map { SearchView.of(it.search) } },
         "torrent" to { app.acquire.state.map { TorrentViews.of(it) } },
+        // Now Playing's readout; also every second (a stream's buffer and casting move on their own).
+        "nowPlaying" to {
+            val p = app.player
+            if (p == null) flow { emit(null) }
+            else kotlinx.coroutines.flow.combine(p.ui, p.castState, flow { while (true) { emit(Unit); kotlinx.coroutines.delay(1000) } }) { u, c, _ ->
+                NowPlayingViews.of(u, app.acquire.streaming, c)
+            }
+        },
         "dj" to { app.dj.ui },
         "djModel" to { app.djModel.ui },
         "spotify" to { app.spotify.ui },
@@ -165,6 +174,7 @@ class DesktopBridgeApi(private val app: DesktopApp) : BridgeApi {
 
     private val network by lazy { NetworkBridge(app.sources, app::playLocal) }
     private val settings by lazy { SettingsBridge(app) }
+    @Volatile private var renderers: List<com.fidelis.cast.Renderer> = emptyList()
     private val playlists = PlaylistsBridge(app.collections, { app.state.value.albums }, app::playLocal, app::shuffleLocal)
     private val art = ArtFiles(java.io.File(com.fidelis.desktop.spotify.userConfigDir(), "art"), app.acquire.art)
 
@@ -286,6 +296,24 @@ class DesktopBridgeApi(private val app: DesktopApp) : BridgeApi {
         "playlists.export" -> playlists.export(p["id"]?.jsonPrimitive?.longOrNull, p.strOrNull("kind"), p.str("path"))
         "favourite.get" -> playlists.isFavourite(p.str("key"))
         "favourite.toggle" -> playlists.toggleFavourite(p.str("key"))
+        // the hub's requests (optional: only with a hub connected)
+        "hub.request" -> app.requestDownload(p.str("artist"), p.str("title"), p.strOrNull("album"), p.strOrNull("mbid"))
+        "hub.select" -> app.selectCandidate(p.str("id"), p.str("candidate"))
+        "hub.cancel" -> app.cancelDownload(p.str("id"))
+        // lyrics, casting, streams
+        "lyrics.online" -> player().lyricsOnline
+        "lyrics.setOnline" -> { player().lyricsOnline = p.bool("on") }
+        "cast.discover" -> player().cast.discover().also { renderers = it }.map { mapOf("name" to it.name, "model" to it.model) }
+        "cast.to" -> { val r = renderers.getOrNull(p.int("index")) ?: error("look for streamers again")
+            val t = player().ui.value.current ?: error("nothing is playing")
+            (player().castTo(r, t, player().ui.value.positionMs) as? com.fidelis.cast.CastFormat.Refused)?.let { "Refused: ${it.why}" } }
+        "cast.play" -> player().cast.play()
+        "cast.pause" -> player().cast.pause()
+        "cast.next" -> player().cast.next()
+        "cast.previous" -> player().cast.previous()
+        "cast.stop" -> player().cast.stop()
+        "cast.volume" -> player().cast.setVolume(p.int("volume"))
+        "stream.save" -> app.acquire.saveStreamed(player().ui.value.current?.streamed ?: error("nothing streamed is playing"))
         // settings
         "settings.get" -> settings.get()
         "settings.playback" -> settings.playback(p)
