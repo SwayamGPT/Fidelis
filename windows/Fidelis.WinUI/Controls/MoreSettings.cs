@@ -176,8 +176,13 @@ public sealed class MoreSettings : StackPanel
         }
         if (tv.Error is { } err) torrent.Children.Add(Note(err, "SystemFillColorCriticalBrush"));
         if (!s.Enabled) return;
-        torrent.Children.Add(Row("Search the Internet Archive", "Music on archive.org: live recordings, netlabels, Creative Commons, public domain and more. A licence is shown when the item states one.",
-            Switch(s.ArchiveEnabled, v => SetTorrent(s with { ArchiveEnabled = v }))));
+        torrent.Children.Add(Note("Built-in music sources run inside Fidelis. No separate indexer service, URL or API key is needed."));
+        var builtInIds = s.BuiltInIndexerIds ?? (s.ArchiveEnabled ? ["archive.org"] : []);
+        torrent.Children.Add(Row("Internet Archive", "Public audio collections, live recordings and independent releases. Check the uploader's licence before downloading or sharing.",
+            Switch(builtInIds.Contains("archive.org"), v => SetTorrent(s with {
+                ArchiveEnabled = v,
+                BuiltInIndexerIds = v ? [.. builtInIds.Where(x => x != "archive.org"), "archive.org"] : [.. builtInIds.Where(x => x != "archive.org")]
+            }))));
         torrent.Children.Add(Row("Seed new torrents", "Seeding reads the original download, never your library copy. Each torrent has its own switch.",
             Switch(s.SeedByDefault, v => SetTorrent(s with { SeedByDefault = v }))));
         torrent.Children.Add(Row("Download limit", null, Choice(s.DownloadLimitKBps, [0, 512, 1024, 4096, 16384], n => n == 0 ? "Unlimited" : $"{n} KB/s", n => SetTorrent(s with { DownloadLimitKBps = n }))));
