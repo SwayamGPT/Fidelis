@@ -1,12 +1,13 @@
 name: Windows app (WinUI 3)
 
 # The new Windows front end (windows/Fidelis.WinUI) over the Kotlin core (app/desktop-core):
-# contract and client tests, the app build, and a UI smoke test of the built app with the real core on the
-# engine's simulated device. Screenshots are uploaded and printed for review.
+# contract and client tests, then the installer built as a release builds it, installed on the runner, and a UI smoke
+# test of the installed app (its own Java runtime, the real core, the engine's simulated device). Screenshots are
+# uploaded and printed for review.
 on:
   push:
     branches: ["**"]
-    paths: ["windows/Fidelis.*/**", "windows/bridge-fixtures/**", "app/desktop-core/**", "app/design/**", ".github/workflows/winui.yml"]
+    paths: ["windows/**", "native/model-host/**", "app/**", ".github/workflows/winui.yml"]
   workflow_dispatch:
 
 permissions:
@@ -15,7 +16,7 @@ permissions:
 jobs:
   winui:
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     defaults:
       run:
         shell: pwsh
@@ -33,35 +34,55 @@ jobs:
         run: rustup toolchain install stable --profile minimal
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: windows/fidelis-audio
+          workspaces: |
+            windows/fidelis-audio
+            windows/fidelis-torrent
 
       - name: Contract and client tests (C#)
         run: dotnet test windows/Fidelis.Core.Tests -c Release
 
-      - name: The audio engine (fidelis_audio.dll)
-        working-directory: windows/fidelis-audio
-        run: cargo build --release
+      - name: The audio engine and BitTorrent (fidelis_audio.dll, fidelis_torrent.dll)
+        run: |
+          Push-Location windows/fidelis-audio; cargo build --release; if ($LASTEXITCODE -ne 0) { throw "audio" }; Pop-Location
+          Push-Location windows/fidelis-torrent; cargo build --release; if ($LASTEXITCODE -ne 0) { throw "torrent" }; Pop-Location
+
+      - name: DJ model host (llama.cpp)
+        shell: bash
+        run: |
+          cmake -S native/model-host -B native/model-host/build -DCMAKE_BUILD_TYPE=Release -DGGML_OPENMP=OFF
+          cmake --build native/model-host/build --config Release --target fidelis-model-host -j 4
 
       - name: The core (fidelis-core)
         working-directory: app
-        run: ./gradlew --no-daemon :desktop-core:installDist
+        run: ./gradlew --no-daemon :desktop-core:installDist "-PappVersionName=0.0.0-ci"
 
-      - name: The WinUI app
-        run: dotnet publish windows/Fidelis.WinUI -c Release -r win-x64 -p:Platform=x64 -o out/app
-
-      - name: The core next to the app (core\bin, core\lib, core\native)
+      - name: The installer (the same script as a release)
         run: |
-          Copy-Item -Recurse app/desktop-core/build/install/fidelis-core out/app/core
-          New-Item -ItemType Directory -Force out/app/core/native | Out-Null
-          Copy-Item windows/fidelis-audio/target/release/fidelis_audio.dll out/app/core/native/
-          Get-ChildItem out/app -File -Name | Where-Object { $_ -match '^(Fidelis|resources|Microsoft\.(UI|WindowsAppRuntime)).*' }
+          dotnet tool install --global wix --version 5.0.2
+          $native = "$env:RUNNER_TEMP\native"; New-Item -ItemType Directory -Force $native | Out-Null
+          Copy-Item windows/fidelis-audio/target/release/fidelis_audio.dll, windows/fidelis-torrent/target/release/fidelis_torrent.dll, native/model-host/build/Release/fidelis-model-host.exe $native
+          Copy-Item native/model-host/build/_deps/llama-src/LICENSE "$native\THIRD-PARTY-NOTICES-llama.txt"
+          python scripts/cargo-licence-audit.py --check --notices "$native\THIRD-PARTY-NOTICES-rust.txt"
+          if ($LASTEXITCODE -ne 0) { throw "licence notices incomplete" }
+          ./windows/installer/build.ps1 -Version 0.0.0 -CoreInstall app/desktop-core/build/install/fidelis-core -Native $native `
+            -Stage "$env:RUNNER_TEMP\stage" -Out "$env:GITHUB_WORKSPACE\out\fidelis-player-windows-ci.msi"
+
+      - name: Install it (silently, per user) and check what was installed
+        run: |
+          $p = Start-Process msiexec -ArgumentList '/i', "$env:GITHUB_WORKSPACE\out\fidelis-player-windows-ci.msi", '/qn', '/l*v', "$env:RUNNER_TEMP\install.log" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content "$env:RUNNER_TEMP\install.log" -Tail 80; throw "install failed ($($p.ExitCode))" }
+          $dir = "$env:LOCALAPPDATA\Programs\Fidelis"
+          foreach ($f in 'Fidelis.exe', 'core\bin\fidelis-core.bat', 'core\runtime\bin\java.exe', 'core\native\fidelis_audio.dll', 'core\native\fidelis_torrent.dll', 'core\native\fidelis-model-host.exe') {
+            if (-not (Test-Path "$dir\$f")) { throw "not installed: $f" }
+          }
+          "FIDELIS_EXE=$dir\Fidelis.exe" >> $env:GITHUB_ENV
+          "{0:N0} MB installed" -f ((Get-ChildItem -Recurse $dir | Measure-Object Length -Sum).Sum / 1MB)
 
       - name: A short test album (generated WAV files)
         run: python windows/Fidelis.WinUI.SmokeTest/make_album.py "$env:RUNNER_TEMP\music"
 
       - name: UI smoke test (with a stand-in Soulseek network)
         env:
-          FIDELIS_CORE: ${{ github.workspace }}\out\app\core\bin\fidelis-core.bat
           FIDELIS_CORE_ARGS: --folder|${{ runner.temp }}\music|--no-hub
           FIDELIS_AUDIO_BACKEND: "null"
         run: |
@@ -77,7 +98,7 @@ jobs:
           $art = (Get-Content "$share\art.base").Trim()
           $env:FIDELIS_MUSICBRAINZ_BASE = "$art/ws/2"; $env:FIDELIS_COVERART_BASE = "$art/caa"
           Get-Content "$env:RUNNER_TEMP\demo.log"
-          dotnet run --project windows/Fidelis.WinUI.SmokeTest -c Release -- "$env:GITHUB_WORKSPACE\out\app\Fidelis.exe" "$env:GITHUB_WORKSPACE\out\shots"
+          dotnet run --project windows/Fidelis.WinUI.SmokeTest -c Release -- "$env:FIDELIS_EXE" "$env:GITHUB_WORKSPACE\out\shots"
 
       - name: The engine log
         if: always()

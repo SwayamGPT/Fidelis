@@ -46,7 +46,12 @@ public sealed partial class Shell : ObservableObject
 
     private async Task ConnectAsync(CoreClient c)
     {
-        c.Unasked += (topic, state) => { if (topic == "openUrl" && state.GetString() is { } url) On(() => _ = Windows.System.Launcher.LaunchUriAsync(new Uri(url))); };
+        c.Unasked += (topic, state) =>
+        {
+            if (topic == "openUrl" && state.GetString() is { } url) On(() => _ = Windows.System.Launcher.LaunchUriAsync(new Uri(url)));
+            // Installing an update: Windows Installer replaces the app, so the window closes and the core is not restarted.
+            if (topic == "quit") { host.ExpectExit(); On(() => App.Window.Close()); }
+        };
         c.BadState += (topic, ex) => On(() => Notice = $"Could not read the engine's {topic} state: {ex.Message}");
         await c.SubscribeAsync<AppState>(Topics.App, s => On(() => App = s));
         await c.SubscribeAsync<List<Album>>(Topics.Library, s => On(() => Library = s));

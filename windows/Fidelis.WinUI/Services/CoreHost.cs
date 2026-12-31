@@ -43,6 +43,9 @@ public sealed class CoreHost : IAsyncDisposable
         // Tests and diagnostics: extra core options, e.g. FIDELIS_CORE_ARGS="--folder C:\Music".
         foreach (var a in (Environment.GetEnvironmentVariable("FIDELIS_CORE_ARGS") ?? "").Split('|', StringSplitOptions.RemoveEmptyEntries)) psi.ArgumentList.Add(a);
         psi.Environment["JAVA_OPTS"] = "-Dfile.encoding=UTF-8 -Dstdout.encoding=UTF-8";
+        // The installed core brings its own Java runtime (core\runtime, made by jlink): users need no Java.
+        var runtime = Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(Path.GetFullPath(launcher)))!, "runtime");
+        if (File.Exists(Path.Combine(runtime, "bin", "java.exe"))) psi.Environment["JAVA_HOME"] = runtime;
         var p = new Process { StartInfo = psi, EnableRaisingEvents = true };
         var log = new StreamWriter(LogPath(), append: true) { AutoFlush = true };
         log.WriteLine($"--- {DateTime.Now:u} starting {launcher}");
@@ -63,6 +66,9 @@ public sealed class CoreHost : IAsyncDisposable
         if (restarts++ == 0) { Start(); return; }
         Failed?.Invoke($"The Fidelis engine stopped (exit code {p.ExitCode}). Details: {LogPath()}");
     }
+
+    /// <summary>The core is quitting on purpose (installing an update): it is not restarted.</summary>
+    public void ExpectExit() => disposing = true;
 
     public async ValueTask DisposeAsync()
     {

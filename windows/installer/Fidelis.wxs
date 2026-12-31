@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Fidelis for Windows: the WinUI 3 app (Fidelis.exe), the Kotlin core with its own Java runtime (core\), and the
+  native parts (core\native: the WASAPI engine, BitTorrent, the DJ model host) with their notices.
+  Per-user, like the installer it replaces, with the same upgrade code: a newer version upgrades in place.
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="Fidelis" Manufacturer="Fidelis" Version="$(Version)" UpgradeCode="6f1f3f2e-4f6b-4d55-9a37-2b8b0f6c1d2a"
+           Scope="perUser" Compressed="yes" Language="1033">
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Fidelis is already installed." Schedule="afterInstallInitialize" />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <Icon Id="FidelisIcon" SourceFile="$(Icon)" />
+    <Property Id="ARPPRODUCTICON" Value="FidelisIcon" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/SwayamGPT/Fidelis" />
+    <Property Id="ARPNOMODIFY" Value="1" />
+
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="ProgramsFolder" Name="Programs">
+        <Directory Id="INSTALLFOLDER" Name="Fidelis" />
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder" />
+    <StandardDirectory Id="DesktopFolder" />
+
+    <!-- Everything the build staged: the app, core\bin, core\lib, core\runtime, core\native. -->
+    <ComponentGroup Id="AppFiles" Directory="INSTALLFOLDER">
+      <Files Include="$(SourceDir)\**" />
+    </ComponentGroup>
+
+    <Component Id="StartMenuShortcut" Directory="ProgramMenuFolder">
+      <Shortcut Id="StartMenuFidelis" Name="Fidelis" Description="Bit-perfect player" Target="[INSTALLFOLDER]Fidelis.exe"
+                WorkingDirectory="INSTALLFOLDER" Icon="FidelisIcon" />
+      <RegistryValue Root="HKCU" Key="Software\Fidelis\Installer" Name="startMenu" Type="integer" Value="1" KeyPath="yes" />
+    </Component>
+    <Component Id="DesktopShortcut" Directory="DesktopFolder">
+      <Shortcut Id="DesktopFidelis" Name="Fidelis" Description="Bit-perfect player" Target="[INSTALLFOLDER]Fidelis.exe"
+                WorkingDirectory="INSTALLFOLDER" Icon="FidelisIcon" />
+      <RegistryValue Root="HKCU" Key="Software\Fidelis\Installer" Name="desktop" Type="integer" Value="1" KeyPath="yes" />
+    </Component>
+    <Component Id="InstallFolderCleanup" Directory="INSTALLFOLDER">
+      <RemoveFolder Id="RemoveInstallFolder" On="uninstall" />
+      <RegistryValue Root="HKCU" Key="Software\Fidelis\Installer" Name="folder" Type="string" Value="[INSTALLFOLDER]" KeyPath="yes" />
+    </Component>
+
+    <Feature Id="Main" Title="Fidelis">
+      <ComponentGroupRef Id="AppFiles" />
+      <ComponentRef Id="StartMenuShortcut" />
+      <ComponentRef Id="DesktopShortcut" />
+      <ComponentRef Id="InstallFolderCleanup" />
+    </Feature>
+  </Package>
+</Wix>

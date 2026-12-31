@@ -120,7 +120,11 @@ class UiBridge(private val api: BridgeApi, input: InputStream, private val outpu
 /** The real method table and topics, over the Windows player's [DesktopApp]. */
 class DesktopBridgeApi(private val app: DesktopApp) : BridgeApi {
     private var notify: (String, JsonElement) -> Unit = { _, _ -> }
-    override fun attach(notify: (String, JsonElement) -> Unit) { this.notify = notify }
+    override fun attach(notify: (String, JsonElement) -> Unit) {
+        this.notify = notify
+        // Installing an update: the front end closes (and does not restart the core) so the installer can replace both.
+        app.beforeQuit = { notify("quit", JsonPrimitive("update")); Thread.sleep(300) }
+    }
 
     /** Every topic the UI can follow. */
     override val topics: Map<String, () -> Flow<Any?>> = mapOf(

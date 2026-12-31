@@ -270,7 +270,9 @@ class DesktopApp(private val options: Options) : AutoCloseable {
     }
 
     /** Updates from GitHub Releases (verified MSI, installed by Windows Installer). */
-    val updates = DesktopUpdater(onQuit = { close(); kotlin.system.exitProcess(0) }).also { it.checkOnStart() }
+    /** Told before Fidelis quits for an update (the Windows front end closes too, so the installer can replace it). */
+    @Volatile var beforeQuit: (() -> Unit)? = null
+    val updates = DesktopUpdater(onQuit = { runCatching { beforeQuit?.invoke() }; close(); kotlin.system.exitProcess(0) }).also { it.checkOnStart() }
 
     /** Playlists, Favourites and listening history (Windows). */
     /** The DJ (off by default); background analysis only while playback is stable. */
