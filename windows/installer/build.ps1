@@ -49,6 +49,6 @@ if ($LASTEXITCODE -ne 0) { throw "jlink failed" }
 
 # 4. The MSI.
 & wix build "$here\Fidelis.wxs" -arch x64 -d "Version=$numeric" -d "SourceDir=$Stage" -d "Icon=$repo\windows\Fidelis.WinUI\Assets\fidelis.ico" `
-    -sice ICE38 -sice ICE64 -sice ICE91 -o $Out
+    -o $Out
 if ($LASTEXITCODE -ne 0) { throw "wix build failed" }
 Get-Item $Out | Format-List Name, Length
