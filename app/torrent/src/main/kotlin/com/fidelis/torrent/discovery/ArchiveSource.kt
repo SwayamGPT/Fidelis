@@ -58,6 +58,7 @@ class ArchiveSource(
         }
         if (r.code !in 200..299) throw TorznabException("the Internet Archive answered HTTP ${r.code}", TorznabException.Kind.NETWORK)
         for (item in parse(r.body.toString(Charsets.UTF_8))) {
+            if (!hasAllowedRights(item)) continue
             if (!item.lossless && !(allowLossy() && item.lossy)) continue
             emit(DiscoveryResult(
                 title = listOfNotNull(item.creator, item.title, item.date?.take(10)).joinToString(" – "),
@@ -154,6 +155,12 @@ class ArchiveSource(
                 ItemFile(name, size, md5, length?.takeIf { it > 0 }, strings(o["title"]).firstOrNull()?.take(300), track)
             }.sortedWith(compareBy({ it.track ?: Int.MAX_VALUE }, { it.name }))
         }
+
+        /** Rights gate for built-in discovery: never offer items with unknown or unsupported rights. */
+        fun hasAllowedRights(item: Item): Boolean =
+            item.licence == "Public domain" ||
+                item.licence?.startsWith("CC ") == true ||
+                item.licence == "Live recording shared with the band's permission"
 
         /** What the user is told about an item's licence. */
         fun licence(url: String?, collections: List<String>): String? = when {
