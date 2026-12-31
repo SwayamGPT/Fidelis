@@ -30,12 +30,13 @@
         </Border>
 
         <!-- Searching -->
-        <StackPanel x:Name="SearchRow" Grid.Row="1" Orientation="Horizontal" Spacing="12">
-            <TextBox x:Name="Query" PlaceholderText="Artist, album or track" Width="480" KeyDown="OnQueryKey" TextChanged="OnQueryText"
+        <Grid x:Name="SearchRow" Grid.Row="1" ColumnSpacing="12" MaxWidth="900" HorizontalAlignment="Left">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*" MinWidth="200" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+            <TextBox x:Name="Query" PlaceholderText="Artist, album or track" KeyDown="OnQueryKey" TextChanged="OnQueryText" MinWidth="200"
                      AutomationProperties.AutomationId="search-query" AutomationProperties.Name="Search Soulseek" />
-            <Button x:Name="Go" Content="Search" AutomationProperties.AutomationId="search-go" Style="{StaticResource AccentButtonStyle}" Click="OnSearch" IsEnabled="False" />
-            <ToggleButton x:Name="LosslessOnly" Content="Lossless only" IsChecked="True" Click="OnLossless" />
-        </StackPanel>
+            <Button x:Name="Go" Grid.Column="1" Content="Search" Style="{StaticResource AccentButtonStyle}" Click="OnSearch" IsEnabled="False" AutomationProperties.AutomationId="search-go" />
+            <ToggleButton x:Name="LosslessOnly" Grid.Column="2" Content="Lossless only" IsChecked="True" Click="OnLossless" />
+        </Grid>
         <ProgressBar x:Name="Busy" Grid.Row="2" IsIndeterminate="True" Visibility="Collapsed" />
         <StackPanel Grid.Row="3" Spacing="4">
             <TextBlock x:Name="Counts" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
