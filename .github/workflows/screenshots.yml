@@ -5,7 +5,7 @@ name: Screenshots
 on:
   push:
     branches: ["**"]
-    paths: ["app/android-app/src/main/kotlin/com/fidelis/player/ui/**", "app/android-app/src/screenshotTest/**", ".github/workflows/screenshots.yml"]
+    paths: ["app/android-app/src/main/kotlin/com/fidelis/player/ui/**", "app/android-app/src/main/kotlin/com/fidelis/player/service/NowPlayingArt.kt", "app/android-app/src/main/res/**", "app/android-app/src/screenshotTest/**", ".github/workflows/screenshots.yml"]
   workflow_dispatch:
 
 permissions:
