@@ -69,7 +69,23 @@ public sealed partial class Shell : ObservableObject
         await c.SubscribeAsync<SoundView>(Topics.Sound, s => On(() => Sound = s));
     }
 
-    private void On(Action a) { if (ui.HasThreadAccess) a(); else ui.TryEnqueue(() => a()); }
+    /// <summary>
+    /// Runs a state update on the UI thread. A failure in a page's handler is written to the crash log and shown,
+    /// never left to escape a dispatcher callback (Windows ends the process there without telling .NET).
+    /// </summary>
+    private void On(Action a)
+    {
+        void Safe()
+        {
+            try { a(); }
+            catch (Exception e)
+            {
+                App.LogCrash(e);
+                try { Notice = $"Something on this page failed ({e.GetType().Name}: {e.Message}); details are in {App.CrashLogPath()}."; } catch (Exception) { }
+            }
+        }
+        if (ui.HasThreadAccess) Safe(); else ui.TryEnqueue(Safe);
+    }
 
     /// <summary>Runs a core command; a refusal is shown, never thrown at the UI.</summary>
     public async void Run(string method, object? parameters = null)

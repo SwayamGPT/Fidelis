@@ -1,0 +1,29 @@
+{
+    "type": "Available",
+    "release": {
+        "version": {
+            "major": 0,
+            "minor": 0,
+            "patch": 14,
+            "suffix": null
+        },
+        "tag": "v0.0.14",
+        "prerelease": false,
+        "notes": "Notes",
+        "page": "https://github.com/x/releases/tag/v0.0.14",
+        "assets": [
+            {
+                "name": "fidelis-player-windows-0.0.14.msi",
+                "url": "https://example.invalid/a.msi",
+                "size": 150000000,
+                "sha256": "ab12"
+            }
+        ]
+    },
+    "asset": {
+        "name": "fidelis-player-windows-0.0.14.msi",
+        "url": "https://example.invalid/a.msi",
+        "size": 150000000,
+        "sha256": "ab12"
+    }
+}

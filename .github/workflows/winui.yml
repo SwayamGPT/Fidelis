@@ -100,6 +100,13 @@ jobs:
           Get-Content "$env:RUNNER_TEMP\demo.log"
           dotnet run --project windows/Fidelis.WinUI.SmokeTest -c Release -- "$env:FIDELIS_EXE" "$env:GITHUB_WORKSPACE\out\shots"
 
+      - name: Windows' record of an app crash (Application Error, .NET Runtime, Windows Error Reporting)
+        if: failure()
+        run: |
+          Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = (Get-Date).AddHours(-1) } -ErrorAction SilentlyContinue |
+            Where-Object { $_.ProviderName -in 'Application Error', '.NET Runtime', 'Windows Error Reporting', 'Application Hang' -and $_.Message -match 'Fidelis' } |
+            Select-Object -First 6 | ForEach-Object { "=== $($_.TimeCreated) $($_.ProviderName)"; $_.Message }
+
       - name: The engine log
         if: always()
         run: Get-Content "$env:LOCALAPPDATA\Fidelis\core.log" -Tail 60 -ErrorAction SilentlyContinue

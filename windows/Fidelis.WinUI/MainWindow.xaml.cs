@@ -202,11 +202,10 @@ public sealed partial class MainWindow : Window
 
     private void ShowUpdateBar()
     {
-        static string Version(JsonElement r) => r.TryGetProperty("version", out var v) ? v.GetString() ?? "" : "";
         var (text, install) = shell?.Updates switch
         {
-            UpdateAvailable a => ($"Fidelis {Version(a.Release)} is available", true),
-            UpdateDownloading d => ($"Downloading Fidelis {Version(d.Release)}… {d.Percent}%", false),
+            UpdateAvailable a => ($"Fidelis {a.Release.Version} is available", true),
+            UpdateDownloading d => ($"Downloading Fidelis {d.Release.Version}… {d.Percent}%", false),
             UpdateFailed f => (f.Message, false),
             _ => ((string?)null, false),
         };

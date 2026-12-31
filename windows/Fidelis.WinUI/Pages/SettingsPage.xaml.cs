@@ -115,7 +115,7 @@ public sealed partial class SettingsPage : Page
         {
             UpdateChecking => "Checking…",
             UpdateUpToDate u => $"Up to date ({u.Version})",
-            UpdateAvailable a => "An update is available" + (a.Release.TryGetProperty("version", out var v) ? $": {v.GetString()}" : ""),
+            UpdateAvailable a => $"An update is available: {a.Release.Version}",
             UpdateDownloading d => $"Downloading {d.Percent} %",
             UpdateFailed f => f.Message,
             _ => "",

@@ -12,11 +12,20 @@ public partial class App : Application
     {
         // Any crash is written down (CI prints it; a user can send it): %LOCALAPPDATA%\Fidelis\winui-crash.log.
         AppDomain.CurrentDomain.UnhandledException += (_, e) => CrashLog(e.ExceptionObject as Exception);
-        UnhandledException += (_, e) => CrashLog(e.Exception);
+        // A failing button or page handler is written down and shown; the app keeps playing.
+        UnhandledException += (_, e) =>
+        {
+            CrashLog(e.Exception);
+            e.Handled = true;
+            try { if (Shell is { } s) s.Notice = $"Something failed ({e.Exception.GetType().Name}: {e.Exception.Message}); details are in {CrashLogPath()}."; } catch (Exception) { }
+        };
         InitializeComponent();
     }
 
     public static string CrashLogPath() => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Fidelis", "winui-crash.log");
+
+    /// <summary>Writes [e] to the crash log (also for failures the app recovers from).</summary>
+    public static void LogCrash(Exception e) => CrashLog(e);
 
     private static void CrashLog(Exception? e)
     {

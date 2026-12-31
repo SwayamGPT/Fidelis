@@ -101,6 +101,8 @@ public class ContractTests
         Assert.IsType<UpdateIdle>(BridgeJson.Read<UpdateState>(Fixture("updates-idle")));
         Assert.Equal("0.0.13", Assert.IsType<UpdateUpToDate>(BridgeJson.Read<UpdateState>(Fixture("updates-uptodate"))).Version);
         Assert.Equal("offline", Assert.IsType<UpdateFailed>(BridgeJson.Read<UpdateState>(Fixture("updates-failed"))).Message);
+        var a = Assert.IsType<UpdateAvailable>(BridgeJson.Read<UpdateState>(Fixture("updates-available")));
+        Assert.Equal("0.0.14", a.Release.Version.ToString()); Assert.Equal(150_000_000, a.Asset.Size);
     }
 
     [Fact] public void Theme()

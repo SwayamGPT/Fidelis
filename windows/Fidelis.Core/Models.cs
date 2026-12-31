@@ -724,8 +724,37 @@ public abstract record UpdateState;
 public sealed record UpdateIdle : UpdateState;
 public sealed record UpdateChecking : UpdateState;
 public sealed record UpdateUpToDate : UpdateState { public required string Version { get; init; } }
-public sealed record UpdateAvailable : UpdateState { public required JsonElement Release { get; init; } public required JsonElement Asset { get; init; } }
-public sealed record UpdateDownloading : UpdateState { public required JsonElement Release { get; init; } public required int Percent { get; init; } }
+public sealed record UpdateAvailable : UpdateState { public required UpdateRelease Release { get; init; } public required UpdateAsset Asset { get; init; } }
+public sealed record UpdateDownloading : UpdateState { public required UpdateRelease Release { get; init; } public required int Percent { get; init; } }
+
+/// <summary>A GitHub release the updater found (update module, Release).</summary>
+public sealed record UpdateRelease
+{
+    public required UpdateVersion Version { get; init; }
+    public required string Tag { get; init; }
+    public required bool Prerelease { get; init; }
+    public required string Notes { get; init; }
+    public required string Page { get; init; }
+    public required IReadOnlyList<UpdateAsset> Assets { get; init; }
+}
+
+/// <summary>A version as the updater compares it: 0.0.14, 0.0.14-rc1.</summary>
+public sealed record UpdateVersion
+{
+    public required int Major { get; init; }
+    public required int Minor { get; init; }
+    public required int Patch { get; init; }
+    public required string? Suffix { get; init; }
+    public override string ToString() => $"{Major}.{Minor}.{Patch}" + (Suffix is { } s ? "-" + s : "");
+}
+
+public sealed record UpdateAsset
+{
+    public required string Name { get; init; }
+    public required string Url { get; init; }
+    public required long Size { get; init; }
+    public required string? Sha256 { get; init; }
+}
 public sealed record UpdateFailed : UpdateState { public required string Message { get; init; } }
 
 /// <summary>A Fidelis theme style offered on Windows (design module, ThemeStyle).</summary>

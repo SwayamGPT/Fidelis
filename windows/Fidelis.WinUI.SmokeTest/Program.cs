@@ -74,6 +74,9 @@ try
     // The engine started and loaded the test folder.
     var summary = Retry(() => Find("library-summary") is { } e && e.Name.Contains("album") ? e : null, TimeSpan.FromSeconds(90));
     Check(summary is not null, $"the library loaded ({TextOf("library-summary")})");
+    // This build is older than the published releases: the update banner says so (and the app keeps running).
+    var banner = Retry(() => window.FindAllDescendants(cf => cf.ByControlType(ControlType.Text)).FirstOrDefault(t => NameOf(t).StartsWith("Fidelis ", StringComparison.Ordinal) && NameOf(t).EndsWith(" is available", StringComparison.Ordinal)), TimeSpan.FromSeconds(30));
+    Check(banner is not null, $"the update banner offers the newer release (\"{(banner is null ? "" : NameOf(banner))}\")");
     Check(!(TextOf("notice").Contains("engine")), $"no engine failure notice (\"{TextOf("notice")}\")");
     Shot("library");
 
