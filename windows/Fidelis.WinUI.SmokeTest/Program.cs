@@ -63,7 +63,13 @@ try
         Activate(download);
         Thread.Sleep(1000);
     }
-    void Shot(string name) { Thread.Sleep(700); Capture.Element(window).ToFile(Path.Combine(shots, name + ".png")); Console.WriteLine("SHOT " + name); }
+    void Shot(string name)
+    {
+        Thread.Sleep(700);
+        try { Capture.Element(window).ToFile(Path.Combine(shots, name + ".png")); Console.WriteLine("SHOT " + name); }
+        catch (Exception e) when (e is System.Runtime.InteropServices.COMException or FlaUI.Core.Exceptions.PropertyNotSupportedException)
+        { failures.Add($"no screenshot {name}: the window is gone ({e.Message})"); throw; }
+    }
 
     // The engine started and loaded the test folder.
     var summary = Retry(() => Find("library-summary") is { } e && e.Name.Contains("album") ? e : null, TimeSpan.FromSeconds(90));
@@ -170,11 +176,18 @@ try
 catch (Exception e) { failures.Add("crashed: " + e.Message); Console.WriteLine(e); }
 finally
 {
-    if (app.HasExited) { failures.Add($"the app exited by itself (code {app.ExitCode})"); }
-    else { try { app.Close(); Thread.Sleep(2000); if (!app.HasExited) app.Kill(); } catch (InvalidOperationException) { } }
+    // The app's own crash log first: whatever else fails here, this is what explains it.
     var crash = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Fidelis", "winui-crash.log");
     if (File.Exists(crash)) { Console.WriteLine("--- winui-crash.log"); Console.WriteLine(File.ReadAllText(crash)); }
+    try
+    {
+        if (app.HasExited) failures.Add("the app exited by itself" + (TryExitCode() is { } c ? $" (code {c})" : ""));
+        else { app.Close(); Thread.Sleep(2000); if (!app.HasExited) app.Kill(); }
+    }
+    catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { failures.Add("the app process could not be followed: " + e.Message); }
+    foreach (var p in Process.GetProcessesByName("Fidelis")) { Console.WriteLine($"a Fidelis process is still running ({p.Id}): stopping it"); try { p.Kill(); } catch (Exception) { } }
 }
+int? TryExitCode() { try { return app.ExitCode; } catch (InvalidOperationException) { return null; } }
 
 Console.WriteLine(failures.Count == 0 ? "SMOKE TEST PASSED" : $"SMOKE TEST FAILED: {string.Join("; ", failures)}");
 return failures.Count == 0 ? 0 : 1;
