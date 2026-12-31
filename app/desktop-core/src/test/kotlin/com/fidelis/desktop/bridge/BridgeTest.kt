@@ -164,6 +164,7 @@ class BridgeTest {
             "updates-available" to DesktopUpdate.Available(com.fidelis.update.Release(com.fidelis.update.Version.parse("0.0.14")!!, "v0.0.14", false, "Notes", "https://github.com/x/releases/tag/v0.0.14",
                 listOf(com.fidelis.update.Asset("fidelis-player-windows-0.0.14.msi", "https://example.invalid/a.msi", 150_000_000, "ab12"))),
                 com.fidelis.update.Asset("fidelis-player-windows-0.0.14.msi", "https://example.invalid/a.msi", 150_000_000, "ab12")),
+            "art" to ArtFiles.Art("C:\\Users\\me\\AppData\\Roaming\\Fidelis\\art\\ab.png", 0xFF336699.toInt()),
             "updates-idle" to DesktopUpdate.Idle,
             "updates-uptodate" to DesktopUpdate.UpToDate("0.0.13"),
             "updates-failed" to DesktopUpdate.Failed("offline"),

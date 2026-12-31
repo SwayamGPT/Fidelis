@@ -13,7 +13,7 @@ import java.util.concurrent.ConcurrentHashMap
  *
  * What cannot cross a process is left out: functions (file openers, callbacks), byte sources, stream handles
  * and threads. A [com.fidelis.desktop.library.DesktopTrack] becomes its plain fields plus `streamed`.
- * A nested class (a case of a sealed state such as `DesktopUpdate.Available`) carries `"type"`: its simple name.
+ * A case of a sealed state (such as `DesktopUpdate.Available`) carries `"type"`: its simple name.
  * The format is pinned by the fixtures the bridge tests write; the C# side reads them strictly.
  */
 object JsonOut {
@@ -62,7 +62,9 @@ object JsonOut {
     private fun fields(v: Any, depth: Int): Map<String, JsonElement> {
         val c = v.javaClass
         val out = LinkedHashMap<String, JsonElement>()
-        if (c.enclosingClass != null && !c.isAnonymousClass) out["type"] = JsonPrimitive(c.simpleName)
+        // Only a case of a sealed type needs its name (DesktopUpdate.Available); other nested classes (an indexer in the
+        // torrent settings, a cover) are plain data and carry none.
+        if (c.enclosingClass != null && !c.isAnonymousClass && sealedCase(c)) out["type"] = JsonPrimitive(c.simpleName)
         for (f in fieldsOf.getOrPut(c) { declared(c) }) {
             val x = runCatching { f.get(v) }.getOrNull()
             if (x != null && skip(x.javaClass)) continue
@@ -78,5 +80,14 @@ object JsonOut {
                 // A streamed queue item is reported as `streamed`, never itself.
                 f.type != com.fidelis.playback.QueueItem::class.java
         } }.onEach { it.isAccessible = true }
+    }
+
+    /**
+     * A case of a sealed state: nested inside the type it extends (`DesktopUpdate.Available : DesktopUpdate`). The
+     * front end tells the cases apart by "type". Plain Java reflection (the core ships no kotlin-reflect).
+     */
+    private fun sealedCase(c: Class<*>): Boolean {
+        val outer = c.enclosingClass ?: return false
+        return c.superclass == outer || outer in c.interfaces
     }
 }

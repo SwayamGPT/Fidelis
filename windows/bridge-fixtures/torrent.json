@@ -4,7 +4,6 @@
         "enabled": true,
         "indexers": [
             {
-                "type": "Indexer",
                 "name": "Jackett",
                 "url": "http://127.0.0.1:9117/api",
                 "keyRef": "ref-1",

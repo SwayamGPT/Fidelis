@@ -76,6 +76,7 @@ public class ContractTests
         Assert.Null(Assert.Single(BridgeJson.Read<List<CastRenderer>>(Fixture("cast-renderers"))).Model);
     }
     [Fact] public void HubRequests() => Assert.Equal(0.71, Assert.Single(Assert.Single(BridgeJson.Read<AppState>(Fixture("app-hub")).Downloads!).Candidates).Score);
+    [Fact] public void Art() => Assert.EndsWith("ab.png", BridgeJson.Read<ArtFile>(Fixture("art")).Path);
     [Fact] public void NoSearchIsNull() => Assert.Null(BridgeJson.ReadOrNull<SearchView>(System.Text.Json.JsonDocument.Parse("null").RootElement));
     [Fact] public void Search()
     {
