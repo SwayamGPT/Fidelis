@@ -511,6 +511,8 @@ public sealed record TorrentSettings
     public required int ReserveGb { get; init; }
     public required bool NoticeAccepted { get; init; }
     public required bool ArchiveEnabled { get; init; }
+    /// <summary>First-party music discovery providers enabled by the user.</summary>
+    public IReadOnlyList<string>? BuiltInIndexerIds { get; init; }
 }
 
 public sealed record Indexer
