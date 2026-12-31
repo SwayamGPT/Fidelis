@@ -29,6 +29,12 @@ class SafeHttp(
 ) {
     class Refused(message: String) : IOException(message)
 
+    /**
+     * The server redirected to a `magnet:` link (Prowlarr does this for indexers that only have magnets). Not followed:
+     * the caller decides; the URI is checked by [com.fidelis.torrent.discovery.Magnet.parse] before use.
+     */
+    class MagnetRedirect(val uri: String) : IOException("redirected to a magnet link")
+
     val dns = object : Dns {
         override fun lookup(hostname: String): List<InetAddress> {
             val all = resolver(hostname)
@@ -70,6 +76,7 @@ class SafeHttp(
                 if (r.isRedirect) {
                     if (hop == 5) throw Refused("more than 5 redirects")
                     val loc = r.header("Location") ?: throw Refused("redirect without a location")
+                    if (loc.trim().startsWith("magnet:?", ignoreCase = true)) throw MagnetRedirect(loc.trim())
                     u = target.resolve(loc) ?: loc.toHttpUrlOrNull() ?: throw Refused("redirect to a non-HTTP scheme")
                     return@repeat
                 }

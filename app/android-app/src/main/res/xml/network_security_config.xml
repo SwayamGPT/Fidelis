@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Plain HTTP is allowed so the phone can reach your own Torznab indexer (Prowlarr, Jackett) on your home network,
+  which usually serves http://192.168.x.x:9696. Android cannot limit cleartext to private addresses, so Fidelis'
+  own rules do it: SafeHttp/AddressPolicy reach a private or loopback address only for the host you configured,
+  and a remote indexer over plain HTTP with an API key needs your confirmation. Everything else Fidelis talks to
+  uses HTTPS (checked by NetworkSecurityConfigTest). The platform trust store is used as is; no user CAs.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

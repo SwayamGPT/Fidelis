@@ -40,6 +40,25 @@ class TorrentServiceTest {
     }
 
     @Test
+    fun a_result_whose_download_is_a_magnet_is_added_by_its_magnet() {
+        val fake = FakeTorrentEngine(payload)
+        val svc = TorrentService(lib.db, dir.resolve("state"), payload, TorrentSettings(enabled = true), openEngine = { fake })
+        val magnet = "magnet:?xt=urn:btih:${"aa".repeat(20)}"
+        val source = object : com.fidelis.torrent.discovery.DiscoverySource, com.fidelis.torrent.discovery.TorrentFetcher {
+            override val id = "test"; override val displayName = "Prowlarr · Test"
+            override suspend fun capabilities() = throw UnsupportedOperationException()
+            override fun search(query: com.fidelis.torrent.discovery.MusicQuery) = kotlinx.coroutines.flow.emptyFlow<com.fidelis.torrent.discovery.DiscoveryResult>()
+            override fun fetchTorrent(url: String): ByteArray = error("not a .torrent")
+            override fun fetch(url: String) = com.fidelis.torrent.discovery.Fetched.Magnet(magnet)
+        }
+        val r = com.fidelis.torrent.discovery.DiscoveryResult("Album", null, "http://127.0.0.1:9696/1/download?link=x", 1000, 5, 5, setOf(3040), null,
+            com.fidelis.torrent.discovery.Relevance.AUDIO, com.fidelis.torrent.discovery.Provenance("Prowlarr · Test", "g", null))
+        val sheet = svc.addResult(r, source)
+        assertTrue(sheet.files.isNotEmpty(), "the magnet's files come from its metadata")
+        svc.close()
+    }
+
+    @Test
     fun the_albums_artwork_is_fetched_through_an_owned_handle() {
         val fake = FakeTorrentEngine(payload)
         val svc = TorrentService(lib.db, dir.resolve("state"), payload, TorrentSettings(enabled = true), openEngine = { fake })

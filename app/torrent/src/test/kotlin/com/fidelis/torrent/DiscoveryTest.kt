@@ -144,6 +144,42 @@ class DiscoveryTest {
     }
 
     @Test
+    fun a_download_that_redirects_to_a_magnet_is_used_and_other_schemes_are_refused() {
+        val hash = "0123456789abcdef0123456789abcdef01234567"
+        val magnet = "magnet:?xt=urn:btih:$hash&dn=Album"
+        val url = indexer { ex ->
+            when (ex.requestURI.path) {
+                "/dl/magnet" -> ex.reply(302, "", mapOf("Location" to magnet))
+                "/dl/file" -> ex.reply(302, "", mapOf("Location" to "file:///etc/passwd"))
+                "/dl/script" -> ex.reply(302, "", mapOf("Location" to "javascript:alert(1)"))
+                "/dl/bad" -> ex.reply(302, "", mapOf("Location" to "magnet:?dn=no-hash"))
+                else -> ex.reply(404, "")
+            }
+        }
+        val src = TorznabSource(TorznabConfig("Prowlarr · L", url, null))
+        assertEquals(com.fidelis.torrent.discovery.Fetched.Magnet(magnet), src.fetch("$url/dl/magnet"))
+        assertFailsWith<TorznabException> { src.fetch("$url/dl/file") }
+        assertFailsWith<TorznabException> { src.fetch("$url/dl/script") }
+        assertEquals(TorznabException.Kind.BAD_RESPONSE, assertFailsWith<TorznabException> { src.fetch("$url/dl/bad") }.kind)
+    }
+
+    @Test
+    fun search_keeps_an_audio_result_whose_link_is_a_magnet_and_drops_an_unknown_one() {
+        val hash = "0123456789abcdef0123456789abcdef01234567"
+        lateinit var base: String
+        base = indexer { ex ->
+            val q = ex.requestURI.query ?: ""
+            when {
+                "t=caps" in q -> ex.reply(200, caps)
+                "t=music" in q || "t=search" in q -> ex.reply(200, rss(item("Band - Album [FLAC]", 3040, "$base/dl/1") + item("Something", null, "$base/dl/2")))
+                else -> ex.reply(302, "", mapOf("Location" to "magnet:?xt=urn:btih:$hash"))
+            }
+        }
+        val found = runBlocking { TorznabSource(TorznabConfig("Prowlarr · L", base, null)).search(MusicQuery(null, null, "band album")).toList() }
+        assertEquals(listOf("Band - Album [FLAC]"), found.map { it.title })
+    }
+
+    @Test
     fun an_expired_link_is_reported() {
         val url = indexer { ex -> ex.reply(404, "") }
         val e = assertFailsWith<TorznabException> { TorznabSource(TorznabConfig("L", url, null)).fetchTorrent("$url/dl/1") }

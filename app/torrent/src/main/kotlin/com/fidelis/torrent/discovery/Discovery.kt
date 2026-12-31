@@ -38,7 +38,17 @@ data class DiscoveryResult(
 )
 
 /** A source whose results are fetched as `.torrent` files through its own safe client. */
-interface TorrentFetcher { fun fetchTorrent(url: String): ByteArray }
+interface TorrentFetcher {
+    fun fetchTorrent(url: String): ByteArray
+
+    /** A result's download: the `.torrent` file, or the magnet link the server answered with instead. */
+    fun fetch(url: String): Fetched = Fetched.Torrent(fetchTorrent(url))
+}
+
+sealed interface Fetched {
+    class Torrent(val bytes: ByteArray) : Fetched
+    data class Magnet(val uri: String) : Fetched
+}
 
 data class Provenance(val source: String, val resultId: String?, val infoHash: String?)
 

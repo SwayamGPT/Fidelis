@@ -18,7 +18,7 @@ data class TorznabConfig(
     val insecureHttpConfirmed: Boolean = false,
 )
 
-class TorznabException(message: String, val kind: Kind) : Exception(message) {
+class TorznabException(message: String, val kind: Kind, val magnet: String? = null) : Exception(message) {
     enum class Kind { CONFIG, NETWORK, AUTH, UNSUPPORTED, BAD_RESPONSE }
 }
 
@@ -89,7 +89,8 @@ class TorznabSource(
             var files = item.files
             var decision = RelevanceFilter.decide(cat, files)
             if (decision == RelevanceFilter.Decision.NEEDS_FILES && fetchFiles && item.torrentUrl != null) {
-                files = runCatching { TorrentFiles.list(fetchTorrent(item.torrentUrl)) }.getOrNull()
+                // A link that answers with a magnet gives no file list before its metadata arrives: not provably music.
+                files = runCatching { (fetch(item.torrentUrl) as? Fetched.Torrent)?.let { TorrentFiles.list(it.bytes) } }.getOrNull()
                 decision = if (files == null) RelevanceFilter.Decision.DROP else RelevanceFilter.decide(cat, files)
             }
             if (decision != RelevanceFilter.Decision.KEEP) continue
@@ -99,10 +100,19 @@ class TorznabSource(
         }
     }.flowOn(Dispatchers.IO)
 
+    /** A result's download: Prowlarr may answer the link with a redirect to a magnet; that is returned, checked. */
+    override fun fetch(url: String): Fetched = try { Fetched.Torrent(fetchTorrent(url)) } catch (e: TorznabException) {
+        val m = e.magnet ?: throw e
+        if (Magnet.parse(m) == null) throw TorznabException("the indexer answered with an unusable magnet link", TorznabException.Kind.BAD_RESPONSE)
+        Fetched.Magnet(m)
+    }
+
     /** Downloads a result's `.torrent` (2 MB cap) through the same safe client. */
     override fun fetchTorrent(url: String): ByteArray {
         val u = runCatching { url.toHttpUrl() }.getOrElse { throw TorznabException("not an http(s) link", TorznabException.Kind.BAD_RESPONSE) }
-        val r = try { http.get(u, TORRENT_LIMIT) } catch (e: java.io.IOException) { throw TorznabException(SafeHttp.redact(e.message ?: "network error"), TorznabException.Kind.NETWORK) }
+        val r = try { http.get(u, TORRENT_LIMIT) }
+            catch (e: SafeHttp.MagnetRedirect) { throw TorznabException("the indexer answered with a magnet link", TorznabException.Kind.UNSUPPORTED, magnet = e.uri) }
+            catch (e: java.io.IOException) { throw TorznabException(SafeHttp.redact(e.message ?: "network error"), TorznabException.Kind.NETWORK) }
         if (r.code == 404 || r.code == 410) throw TorznabException("the link has expired", TorznabException.Kind.NETWORK)
         if (r.code !in 200..299) throw TorznabException("HTTP ${r.code}", TorznabException.Kind.NETWORK)
         return r.body

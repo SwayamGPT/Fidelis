@@ -141,7 +141,10 @@ class TorrentService(
 
     /** A discovery result chosen by the user: its `.torrent` is fetched safely, or its magnet used. */
     fun addResult(r: DiscoveryResult, source: com.fidelis.torrent.discovery.DiscoverySource?): AddSheet = when {
-        r.torrentUrl != null && source is com.fidelis.torrent.discovery.TorrentFetcher -> addTorrentFile(source.fetchTorrent(r.torrentUrl), r.title)
+        r.torrentUrl != null && source is com.fidelis.torrent.discovery.TorrentFetcher -> when (val f = source.fetch(r.torrentUrl)) {
+            is com.fidelis.torrent.discovery.Fetched.Torrent -> addTorrentFile(f.bytes, r.title)
+            is com.fidelis.torrent.discovery.Fetched.Magnet -> addMagnet(f.uri)
+        }
         r.magnet != null -> addMagnet(r.magnet)
         else -> throw IllegalArgumentException("this result has no link")
     }
