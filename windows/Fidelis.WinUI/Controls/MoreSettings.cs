@@ -177,11 +177,11 @@ public sealed class MoreSettings : StackPanel
         if (tv.Error is { } err) torrent.Children.Add(Note(err, "SystemFillColorCriticalBrush"));
         if (!s.Enabled) return;
         torrent.Children.Add(Note("Built-in music sources run inside Fidelis. No separate indexer service, URL or API key is needed."));
-        var builtInIds = s.BuiltInIndexerIds ?? (s.ArchiveEnabled ? ["archive.org"] : []);
+        IReadOnlyList<string> builtInIds = s.BuiltInIndexerIds ?? (s.ArchiveEnabled ? new[] { "archive.org" } : Array.Empty<string>());
         torrent.Children.Add(Row("Internet Archive", "Public audio collections, live recordings and independent releases. Check the uploader's licence before downloading or sharing.",
             Switch(builtInIds.Contains("archive.org"), v => SetTorrent(s with {
                 ArchiveEnabled = v,
-                BuiltInIndexerIds = v ? [.. builtInIds.Where(x => x != "archive.org"), "archive.org"] : [.. builtInIds.Where(x => x != "archive.org")]
+                BuiltInIndexerIds = v ? builtInIds.Append("archive.org").Distinct().ToArray() : builtInIds.Where(x => x != "archive.org").ToArray()
             }))));
         torrent.Children.Add(Row("Seed new torrents", "Seeding reads the original download, never your library copy. Each torrent has its own switch.",
             Switch(s.SeedByDefault, v => SetTorrent(s with { SeedByDefault = v }))));
