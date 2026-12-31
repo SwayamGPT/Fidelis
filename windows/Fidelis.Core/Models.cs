@@ -478,6 +478,66 @@ public sealed record CheckResult
     public required string? Fingerprint { get; init; }
 }
 
+/// <summary>BitTorrent (torrent topic).</summary>
+public sealed record TorrentView
+{
+    public required bool Enabled { get; init; }
+    public required bool CanSearch { get; init; }
+    public required bool HasIndexers { get; init; }
+    public required bool Running { get; init; }
+    public required string? Error { get; init; }
+    public required string? Busy { get; init; }
+    public required bool Searching { get; init; }
+    public required SheetView? Sheet { get; init; }
+    public required IReadOnlyList<TorrentRow> Groups { get; init; }
+    public required IReadOnlyList<TorrentResultView> Results { get; init; }
+}
+
+public sealed record SheetView
+{
+    public required string GroupId { get; init; }
+    public required string? Title { get; init; }
+    public required IReadOnlyList<SheetFile> Files { get; init; }
+    public required int Hidden { get; init; }
+    public required IReadOnlyList<int> Preselected { get; init; }
+    public required bool SeedByDefault { get; init; }
+}
+
+public sealed record SheetFile
+{
+    public required int Index { get; init; }
+    public required string Path { get; init; }
+    public required long Length { get; init; }
+    public required bool Audio { get; init; }
+}
+
+public sealed record TorrentRow
+{
+    public required string GroupId { get; init; }
+    public required string Title { get; init; }
+    public required double Progress { get; init; }
+    public required long? DownBps { get; init; }
+    public required long? UpBps { get; init; }
+    public required int? Peers { get; init; }
+    public required bool Seeding { get; init; }
+    public required bool Paused { get; init; }
+    public required bool Queued { get; init; }
+    public required bool Complete { get; init; }
+    public required int Files { get; init; }
+}
+
+public sealed record TorrentResultView
+{
+    public required int Index { get; init; }
+    public required string Title { get; init; }
+    public required string Indexer { get; init; }
+    public required string? Licence { get; init; }
+    public required long? Size { get; init; }
+    public required int? Seeders { get; init; }
+    public required bool AudioCategory { get; init; }
+    public required bool Archive { get; init; }
+}
+
 /// <summary>A cover file written by the core (art.track, art.album) and its accent colour (ARGB).</summary>
 public sealed record ArtFile
 {

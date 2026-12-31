@@ -23,6 +23,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.int
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -129,6 +130,7 @@ class DesktopBridgeApi(private val app: DesktopApp) : BridgeApi {
         // The search has its own topic (results change many times a second while it runs).
         "acquire" to { app.acquire.state.map { it.copy(search = null) } },
         "search" to { app.acquire.state.map { SearchView.of(it.search) } },
+        "torrent" to { app.acquire.state.map { TorrentViews.of(it) } },
         "dj" to { app.dj.ui },
         "djModel" to { app.djModel.ui },
         "spotify" to { app.spotify.ui },
@@ -172,6 +174,8 @@ class DesktopBridgeApi(private val app: DesktopApp) : BridgeApi {
         return keys.map { all[it] ?: error("no track $it") }
     }
     private fun album(key: String) = app.state.value.albums.firstOrNull { it.key == key } ?: error("no album $key")
+    private fun torrentResult(i: Int) = app.acquire.state.value.torrent.results.getOrNull(i) ?: error("that result is gone")
+    private fun sheet() = app.acquire.state.value.torrent.sheet ?: error("no torrent is being added")
     private fun hit(key: String) = app.acquire.state.value.search?.albums?.firstOrNull { it.key == key } ?: error("that search result is gone")
 
     /** The method table. Each returns what the UI needs back (often nothing: the change arrives as an event). */
@@ -280,6 +284,18 @@ class DesktopBridgeApi(private val app: DesktopApp) : BridgeApi {
         "playlists.export" -> playlists.export(p["id"]?.jsonPrimitive?.longOrNull, p.strOrNull("kind"), p.str("path"))
         "favourite.get" -> playlists.isFavourite(p.str("key"))
         "favourite.toggle" -> playlists.toggleFavourite(p.str("key"))
+        // BitTorrent (experimental)
+        "torrent.addMagnet" -> p.str("magnet").also { require(it.trim().startsWith("magnet:?")) { "not a magnet link" } }.let { app.acquire.addMagnet(it) }
+        "torrent.openFile" -> app.acquire.openTorrentFile(java.io.File(p.str("path")))
+        "torrent.search" -> app.acquire.searchTorrents(p.str("query"))
+        "torrent.addResult" -> app.acquire.addResult(torrentResult(p.int("index")))
+        "torrent.playArchive" -> app.acquire.playArchive(torrentResult(p.int("index"))) { items -> player().playStreams(items) }
+        "torrent.pick" -> app.acquire.pickTorrentFiles(sheet(), p["indices"]?.jsonArray?.map { it.jsonPrimitive.int }?.toSet() ?: error("missing \"indices\""), p.bool("seed"))
+        "torrent.cancelSheet" -> app.acquire.cancelSheet()
+        "torrent.playFile" -> sheet().let { s -> val f = s.files.firstOrNull { it.index == p.int("index") } ?: error("no such file")
+            player().playStreams(listOf(app.acquire.streamTorrentFile(s, f) ?: error("this torrent cannot be streamed yet"))) }
+        "torrent.setSeeding" -> app.acquire.setSeeding(p.str("groupId"), p.bool("on"))
+        "torrent.remove" -> app.acquire.removeTorrent(p.str("groupId"), p.bool("delete"))
         // network sources (Subsonic, WebDAV, SMB)
         "network.list" -> network.list()
         "network.browse" -> network.browse(p.str("id"), p.strOrNull("path") ?: "")

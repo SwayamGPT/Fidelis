@@ -1,0 +1,59 @@
+{
+    "enabled": true,
+    "canSearch": true,
+    "hasIndexers": false,
+    "running": true,
+    "error": null,
+    "busy": "Fetching the file list from peers",
+    "searching": false,
+    "sheet": {
+        "groupId": "g1",
+        "title": "Album",
+        "files": [
+            {
+                "index": 0,
+                "path": "Album/01.flac",
+                "length": 30000000,
+                "audio": true
+            },
+            {
+                "index": 1,
+                "path": "Album/cover.jpg",
+                "length": 200000,
+                "audio": false
+            }
+        ],
+        "hidden": 2,
+        "preselected": [
+            0
+        ],
+        "seedByDefault": true
+    },
+    "groups": [
+        {
+            "groupId": "g0",
+            "title": "Other album",
+            "progress": 0.5,
+            "downBps": 120000,
+            "upBps": null,
+            "peers": 4,
+            "seeding": false,
+            "paused": false,
+            "queued": false,
+            "complete": false,
+            "files": 10
+        }
+    ],
+    "results": [
+        {
+            "index": 0,
+            "title": "Band - Album [FLAC]",
+            "indexer": "Internet Archive",
+            "licence": "CC BY",
+            "size": 300000000,
+            "seeders": null,
+            "audioCategory": true,
+            "archive": true
+        }
+    ]
+}

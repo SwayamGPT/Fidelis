@@ -54,6 +54,11 @@ public class ContractTests
         Assert.True(e[0].Dir); Assert.True(e[1].Playable); Assert.Equal(30_000_000, e[1].Size);
         Assert.Equal("AB:CD", BridgeJson.Read<CheckResult>(Fixture("network-check")).Fingerprint);
     }
+    [Fact] public void Torrent()
+    {
+        var t = BridgeJson.Read<TorrentView>(Fixture("torrent"));
+        Assert.Equal([0], t.Sheet!.Preselected); Assert.False(t.Sheet.Files[1].Audio); Assert.Equal(0.5, t.Groups[0].Progress); Assert.True(t.Results[0].Archive);
+    }
     [Fact] public void NoSearchIsNull() => Assert.Null(BridgeJson.ReadOrNull<SearchView>(System.Text.Json.JsonDocument.Parse("null").RootElement));
     [Fact] public void Search()
     {

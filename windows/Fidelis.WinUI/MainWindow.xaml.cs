@@ -73,6 +73,9 @@ public sealed partial class MainWindow : Window
         Navigate(tag);
     }
 
+    /// <summary>Goes to a page as if its navigation item were clicked (selects it too).</summary>
+    public void Go(string tag) => Select(tag);
+
     public void Navigate(string? tag)
     {
         switch (tag)
@@ -87,6 +90,7 @@ public sealed partial class MainWindow : Window
             case "playlists": Pages.Navigate(typeof(PlaylistsPage)); break;
             case "sound": Pages.Navigate(typeof(SoundPage)); break;
             case "network": Pages.Navigate(typeof(NetworkPage)); break;
+            case "torrents": Pages.Navigate(typeof(TorrentsPage)); break;
             case null: break;
             default:
                 var item = Nav.MenuItems.OfType<NavigationViewItem>().FirstOrDefault(i => (string)i.Tag == tag);

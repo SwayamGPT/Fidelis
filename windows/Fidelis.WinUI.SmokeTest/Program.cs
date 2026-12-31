@@ -111,6 +111,7 @@ try
             Activate(Find("playlists-create"));
             Check(Retry(() => Find("playlists-list", 2)?.FindFirstDescendant(cf => cf.ByName("Smoke mix")), TimeSpan.FromSeconds(10)) is not null, "a new playlist appears");
         }
+        if (page == "torrents") Check(Find("torrents-settings", 10) is not null, "Torrents says BitTorrent is off and offers Settings");
         if (page == "network")
         {
             Activate(Find("network-add", 10));

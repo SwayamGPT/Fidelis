@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="Fidelis.WinUI.Pages.TorrentsPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <ScrollViewer>
+        <StackPanel Padding="32,24" Spacing="12" MaxWidth="900" HorizontalAlignment="Left">
+            <StackPanel>
+                <TextBlock Text="Torrents" Style="{StaticResource TitleTextBlockStyle}" />
+                <TextBlock Text="Experimental · every file is verified before it reaches your library" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+            </StackPanel>
+
+            <StackPanel x:Name="OffPanel" Spacing="8" Visibility="Collapsed">
+                <TextBlock Text="BitTorrent is off. Turn it on in Settings → BitTorrent (experimental)." Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                <Button Content="Open Settings" Click="OnOpenSettings" AutomationProperties.AutomationId="torrents-settings" />
+            </StackPanel>
+
+            <StackPanel x:Name="OnPanel" Spacing="12" Visibility="Collapsed">
+                <TextBlock Text="Downloading and seeding shows your IP address to every peer in the swarm." Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <TextBox x:Name="Magnet" PlaceholderText="Paste a magnet link" Width="460" TextChanged="OnMagnetText" AutomationProperties.Name="Magnet link" />
+                    <Button x:Name="AddMagnet" Content="Add" IsEnabled="False" Click="OnAddMagnet" />
+                    <Button Content="Open .torrent…" Click="OnOpenFile" />
+                </StackPanel>
+                <StackPanel x:Name="SearchRow" Orientation="Horizontal" Spacing="8">
+                    <TextBox x:Name="Query" Width="460" TextChanged="OnQueryText" KeyDown="OnQueryKey" AutomationProperties.Name="Search torrents" />
+                    <Button x:Name="Go" Content="Search" IsEnabled="False" Click="OnSearch" />
+                </StackPanel>
+                <TextBlock x:Name="Busy" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Visibility="Collapsed" />
+                <TextBlock x:Name="Error" TextWrapping="Wrap" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource SystemFillColorCriticalBrush}" Visibility="Collapsed" />
+
+                <!-- Adding a torrent: pick the files -->
+                <Border x:Name="Sheet" Padding="16" CornerRadius="8" Visibility="Collapsed"
+                        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                    <StackPanel Spacing="6">
+                        <TextBlock x:Name="SheetTitle" Style="{StaticResource SubtitleTextBlockStyle}" TextWrapping="Wrap" />
+                        <TextBlock x:Name="SheetNote" TextWrapping="Wrap" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        <StackPanel x:Name="SheetFiles" />
+                        <ToggleSwitch x:Name="Seed" Header="Seed this torrent" />
+                        <TextBlock x:Name="SheetSpace" TextWrapping="Wrap" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Button x:Name="Pick" Style="{StaticResource AccentButtonStyle}" Click="OnPick" />
+                            <Button Content="Cancel" Click="OnCancelSheet" />
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+
+                <TextBlock x:Name="ResultsHeader" Text="RESULTS · music only" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorTertiaryBrush}" Visibility="Collapsed" />
+                <StackPanel x:Name="Results" Spacing="4" />
+                <TextBlock Text="TORRENTS" Margin="0,8,0,0" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                <TextBlock x:Name="NoGroups" Text="Nothing yet." Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <StackPanel x:Name="Groups" Spacing="8" />
+            </StackPanel>
+        </StackPanel>
+    </ScrollViewer>
+</Page>
