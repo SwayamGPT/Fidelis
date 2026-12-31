@@ -24,7 +24,7 @@ This is the production Gradle build. Phase 0 spikes stay in `android/`, `windows
 | `hub-client` | Kotlin/JVM (Android-safe) | The phone's side of the hub:<br>• Pairing from a `fidelis-pair:` link, with a certificate-pinned `HttpsURLConnection` and fallback across LAN and Tailscale addresses.<br>• Cursor-based sync into an atomically replaced mirror. A 410 response falls back to the snapshot.<br>• `HubStreamSource`: Range-backed random access for the decoder.<br>• `OfflineStore`: resumable downloads, promoted only after size, SHA-256 and FLAC MD5 checks; pinned copies are kept, unpinned ones are evicted least recently used first.<br>• `PlaybackResolver`: device copy, then hub stream (if the network policy allows), then a user-confirmed Spotify suggestion, then unavailable. |
 | `hub-control` | Kotlin/JVM | Client of the hub's local control pipe (named pipe on Windows, Unix socket elsewhere): status, library snapshot, file resolution, playback status reports. |
 | `hub-server` | Kotlin/JVM (Windows service) | The hub: Ktor HTTPS API (pairing, scoped tokens, Range audio, sync feed, downloads, SSE), SQLite sole writer, backups, ACL'd control pipe. See [hub-server/README.md](hub-server/README.md). |
-| `desktop-app` | Compose Desktop (Windows) | The Windows player. `PlaybackEngine` over `WasapiSink`, a JNA binding to the Rust WASAPI exclusive-mode engine (`windows/fidelis-audio`, ABI 4: pause without underruns, exact per-generation position, raw mode and what Windows granted about its own processing). `WasapiNegotiator` tries the source's own format, then lossless wider containers; it never resamples, so a device that refuses them all is an explicit error. Library from the hub over the control pipe (files opened directly) or from a folder. Reports what it plays to the hub. |
+| `desktop-core` | Kotlin/JVM (Windows, no window) | The Windows player's engine side: `PlaybackEngine` over `WasapiSink`, a JNA binding to the Rust WASAPI exclusive-mode engine (`windows/fidelis-audio`), the library, Soulseek and BitTorrent, streaming, the DJ and its model, Spotify, the updater. `CoreMain` runs it headless for the Windows app (`windows/Fidelis.WinUI`, WinUI 3), which starts it and drives it over its standard input and output (`bridge/UiBridge`: calls, topics, one JSON message per line; every message has a fixture in `windows/bridge-fixtures` that the C# contract tests read). |
 | `android-app` | Android | The player (replaces Poweramp). Bit-perfect USB output via `setPreferredMixerAttributes` with `MIXER_BEHAVIOR_BIT_PERFECT`, foreground media service, media session, focus (pauses, never ducks), Fidelis' own library index over the FLACs MediaStore lists, Soulseek search and downloads on the phone itself. UI: album-art led, opening on Now Playing (accent from the cover, hi-fi readout with the bit-perfect verdict); bottom bar Now Playing / Library / Search / Downloads on phones, side rail on wide screens; 8 themes in light and dark (Settings → Appearance). |
 
 ## Audio honesty
@@ -48,11 +48,17 @@ On Windows the badge says `BIT-PERFECT · WASAPI exclusive` when the engine repo
 
 ### Windows player
 ```powershell
-# Development run (after `cargo build --release` in windows/fidelis-audio):
-./gradlew :desktop-app:run --args="--folder D:\Music"        # or no args: use the hub library
-# Options: --folder <dir>, --device <id> (from the device menu; "null" = simulated), --no-hub, --play
+# Development run (after `cargo build --release` in windows/fidelis-audio and windows/fidelis-torrent):
+./gradlew :desktop-core:installDist
+dotnet build ..\windows\Fidelis.WinUI -c Debug -p:Platform=x64
+$env:FIDELIS_CORE = "$PWD\desktop-core\build\install\fidelis-core\bin\fidelis-core.bat"
+$env:FIDELIS_CORE_ARGS = "--folder|D:\Music"                 # core options, separated by |
+..\windows\Fidelis.WinUI\bin\x64\Debug\net8.0-windows10.0.19041.0\win-x64\Fidelis.exe
+# Core options: --folder <dir>, --device <id> ("null" = simulated), --no-hub, --play
 ```
-Releases attach `fidelis-player-windows-<version>.msi` (per-user install, engine DLL bundled).
+Releases attach `fidelis-player-windows-<version>.msi` (per-user, built by `windows/installer/build.ps1`): the
+WinUI app, the core with its own Java runtime, the engine, BitTorrent and model-host binaries, and every notice.
+It keeps the old installer's upgrade code, so it upgrades an installed Fidelis in place.
 
 ## Direct USB (experimental, phones without bit-perfect mode)
 
@@ -213,7 +219,7 @@ Both apps have their own Soulseek client: no PC, no slskd, no hub.
   - Sharing is on only on Wi-Fi (2 upload slots) and pauses below 20% battery unless charging.
   - On mobile data the app asks before downloading, showing the size; "Wait for Wi-Fi" queues it.
   - Downloads continue with the screen off (a foreground service with a progress notification).
-- **Windows:** the music folder is shared with 2 upload slots. `FIDELIS_SLSK_SERVER=host:port` points the player at another server; `./gradlew :desktop-app:demoSoulseek` starts a stand-in network for UI tests.
+- **Windows:** the music folder is shared with 2 upload slots. `FIDELIS_SLSK_SERVER=host:port` points the player at another server; `./gradlew :desktop-core:demoSoulseek` starts a stand-in network for UI tests.
 - **Honesty:** a passed MD5 check proves a file is intact, genuine FLAC. It does not prove the uploader didn't make it from an MP3. Only acquire music you have the right to.
 
 ## Testing on your phone without Android Studio
@@ -400,7 +406,8 @@ playback service or the engine, never restarts anything, and never interrupts US
 | **Brutalist**: monospace, square, thick outlines | **Minimal**: clean, tight |
 | **Vibrant**: rich gradients, made for artwork | **Neon**: navy, cyan and magenta, glow on active items only |
 
-\* Real Mica and Acrylic need window effects Compose Desktop cannot use; Fluent recreates the look.
+\* On Windows the app's default look is Windows 11's own (Mica, Fluent controls); the Fidelis styles are a
+Settings option and colour the WinUI controls from the same design tokens.
 
 - **Light and dark:** every theme has both. *Follow system* uses the phone's dark mode, or the
   Windows *apps* setting (read from the registry; if unreadable, dark).
@@ -429,8 +436,7 @@ playback service or the engine, never restarts anything, and never interrupts US
   so the signal stays bit-perfect.
 
 **Checks:** `:design:test` validates all 32 platform/style/mode combinations with hostile
-accents; `DesktopThemeTest` renders the 16 Windows combinations to
-`desktop-app/build/theme-shots/` and checks them. An Android screenshot test exists (Paparazzi,
+accents; the Windows UI smoke test takes screenshots in both looks on every push. An Android screenshot test exists (Paparazzi,
 opt-in with `-Pscreenshots`), but Paparazzi 1.3 cannot render with this toolchain (AGP 8.13,
 compileSdk 36), so CI does not run it; the Android palettes are covered by the contrast tests.
 
@@ -459,7 +465,7 @@ compileSdk 36), so CI does not run it; the Android palettes are covered by the c
 
 `docs/assets/fidelis-icon.png` (source artwork). Android: adaptive launcher icon
 (`mipmap-anydpi-v26`, foreground + background colour + monochrome layer for themed icons) and the
-notification icon `ic_stat_fidelis`. Windows: `desktop-app/icons/fidelis.ico` (16–256 px) for the
+notification icon `ic_stat_fidelis`. Windows: `windows/Fidelis.WinUI/Assets/fidelis.ico` (16–256 px) for the
 installer, Start menu, shortcut and exe; `fidelis-icon.png` for the window, taskbar and the rail.
 
 ## Equaliser, queue, notification, widget, lock screen

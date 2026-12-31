@@ -148,13 +148,13 @@ class DesignBoundaryTest {
         // Translucent styles (Glass, Vibrant) define surfaces as e.g. white at 6 %: copy(alpha = 0.85)
         // would turn that into a near-white panel. Multiply instead (surface.alpha * x), or use fxCard.
         val bad = Regex("""Fx\.c\.(surface|surfaceRaised|surfaceOverlay)\.copy\(alpha = (?![^)]*\.alpha \*)""")
-        val hits = listOf(File("../android-app/src/main/kotlin"), File("../desktop-app/src/main/kotlin")).flatMap { d ->
+        val hits = listOf(File("../android-app/src/main/kotlin")).flatMap { d ->
             d.walk().filter { it.extension == "kt" }.flatMap { f -> f.readLines().mapIndexedNotNull { i, l -> if (bad.containsMatchIn(l)) "${f.name}:${i + 1}" else null } }.toList()
         }
         assertTrue(hits.joinToString(), hits.isEmpty())
     }
 
-    private fun screenSources() = listOf(File("../android-app/src/main/kotlin"), File("../desktop-app/src/main/kotlin")).flatMap { d ->
+    private fun screenSources() = listOf(File("../android-app/src/main/kotlin")).flatMap { d ->
         d.walk().filter { it.extension == "kt" && !it.path.contains("/theme/") }.toList()
     }
 
@@ -180,7 +180,6 @@ class DesignBoundaryTest {
     @Test fun themeRenderersDoNotTouchPlayback() {
         val renderers = listOf(
             File("../android-app/src/main/kotlin/com/fidelis/player/ui/theme"),
-            File("../desktop-app/src/main/kotlin/com/fidelis/desktop/ui/theme"),
         ).flatMap { d -> d.walk().filter { it.extension == "kt" }.toList() }
         val banned = listOf("com.fidelis.playback", "com.fidelis.audio", "PlayerService", "PlaybackEngine", "DesktopPlayer")
         val bad = renderers.flatMap { f -> f.readLines().filter { l -> banned.any { l.contains(it) } }.map { "${f.path}: $it" } }

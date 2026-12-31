@@ -9,7 +9,6 @@ appears in the sources.
 | org.jetbrains.kotlin (stdlib, plugins) | Apache-2.0 | all |
 | org.jetbrains.kotlinx:kotlinx-coroutines-* | Apache-2.0 | all |
 | org.jetbrains.kotlinx:kotlinx-serialization-json | Apache-2.0 | all |
-| org.jetbrains.compose (Compose Multiplatform) | Apache-2.0 | desktop |
 | androidx.activity, androidx.compose, androidx.core, androidx.lifecycle | Apache-2.0 | Android |
 | com.android.application (AGP) | Apache-2.0 | build |
 | app.cash.sqldelight:* | Apache-2.0 | library |
@@ -17,7 +16,7 @@ appears in the sources.
 | io.ktor:* | Apache-2.0 | hub server, tests |
 | com.squareup.okhttp3:okhttp (+ okio) | Apache-2.0 | netsource |
 | com.hierynomus:smbj (+ asn-one Apache-2.0, mbassador MIT, bcprov MIT, slf4j-api MIT) | Apache-2.0 | netsource |
-| net.java.dev.jna:jna, jna-platform | Apache-2.0 (dual with LGPL-2.1; used under Apache-2.0) | desktop |
+| net.java.dev.jna:jna, jna-platform | Apache-2.0 (dual with LGPL-2.1; used under Apache-2.0) | Windows core |
 | com.google.code.gson:gson | Apache-2.0 | spotify |
 | org.slf4j:slf4j-simple | MIT | hub server |
 | junit:junit | EPL-1.0 | tests only |
@@ -26,6 +25,8 @@ appears in the sources.
 | CommunityToolkit.Mvvm | MIT | Windows app |
 | xunit, xunit.runner.visualstudio, Microsoft.NET.Test.Sdk | Apache-2.0 / MIT | Windows app tests only (not shipped) |
 | FlaUI.UIA3 | MIT | Windows app UI smoke test on CI only (not shipped) |
+| OpenJDK runtime (Eclipse Temurin 17, jlink image) | GPL-2.0 with the Classpath Exception | Windows: the core's bundled Java runtime (core\runtime, its notices in core\runtime\legal) |
+| WiX Toolset v5 | MS-RL | builds the Windows installer only (not shipped) |
 | androidx.test:runner | Apache-2.0 | Android instrumented tests only (not in the app) |
 | androidx.test.ext:junit | Apache-2.0 | Android instrumented tests only (not in the app) |
 | org.jflac:jflac-codec | LGPL-2.1 | **test spike only** (windows/jna-spike, a cross-check; never shipped) |

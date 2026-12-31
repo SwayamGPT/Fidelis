@@ -29,8 +29,9 @@ Fidelis is **not open source**. Read [LICENSE](LICENSE) before contributing. In 
    - `cd app && ./gradlew test :android-app:lintDebug` (JVM tests, Android lint);
    - the native tests: `cmake -S app/android-app/src/main/cpp/test -B build && cmake --build build && ctest --test-dir build`;
    - `cd windows/fidelis-audio && cargo test` if you touched the Windows engine;
-   - for UI changes: `./gradlew :design:test :desktop-app:test` (theme contrast and the Windows
-     screenshot matrix in `desktop-app/build/theme-shots/`).
+   - for UI changes: `./gradlew :design:test` (theme contrast); for the Windows app,
+     `dotnet test windows/Fidelis.Core.Tests` (bridge contract) and the Windows workflow's smoke test, which
+     installs the MSI and drives every page (its screenshots are printed in the log).
 3. Open a pull request. Say what you tested, and on which hardware for audio changes. Never
    report a hardware result you did not observe.
 

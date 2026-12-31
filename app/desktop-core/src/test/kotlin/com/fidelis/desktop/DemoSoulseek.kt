@@ -20,7 +20,8 @@ import kotlin.math.sin
 /**
  * A stand-in Soulseek network for trying the desktop UI without the real one: a fake server on
  * [port] and a peer sharing one album (24/96 FLACs and a cover.jpg). Run with
- * `./gradlew :desktop-app:demoSoulseek`, then start the app with FIDELIS_SLSK_SERVER=127.0.0.1:<port>.
+ * `./gradlew :desktop-core:demoSoulseek`, then start the app with FIDELIS_SLSK_SERVER=127.0.0.1:<port> (the Windows UI
+ * smoke test does exactly this).
  */
 fun main(args: Array<String>) {
     val dir = File(args.getOrNull(0) ?: "build/demo-share").apply { mkdirs() }

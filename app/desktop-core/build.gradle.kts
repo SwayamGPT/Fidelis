@@ -1,6 +1,6 @@
 // The Windows player's engine side, without any window: player, library, acquisition, DJ, Spotify, updater.
-// The WinUI 3 front end (windows/Fidelis.WinUI) drives it over a named pipe (bridge/UiBridge); until that
-// ships, the Compose UI in :desktop-app uses these classes directly.
+// The WinUI 3 front end (windows/Fidelis.WinUI) starts it and drives it over its standard input and output
+// (bridge/UiBridge, one JSON message per line).
 plugins {
     id("org.jetbrains.kotlin.jvm")
     id("org.jetbrains.kotlin.plugin.serialization")

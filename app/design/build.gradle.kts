@@ -21,7 +21,6 @@ dependencies {
 
 tasks.test {
     useJUnit()
-    // The boundary and UI-guard tests read the apps' sources: re-run when they change.
+    // The boundary and UI-guard tests read the phone app's sources: re-run when they change.
     inputs.dir("../android-app/src/main/kotlin").withPropertyName("androidSources").optional()
-    inputs.dir("../desktop-app/src/main/kotlin").withPropertyName("desktopSources").optional()
 }

@@ -203,7 +203,7 @@ jobs:
           retention-days: 14
 
   desktop-windows:
-    name: Windows player (WASAPI engine DLL, tests, MSI)
+    name: Windows player (WASAPI engine DLL, tests, WinUI app MSI)
     needs: version
     runs-on: windows-latest
     timeout-minutes: 60
@@ -241,7 +241,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v6
 
       - name: Desktop tests against the real DLL (simulated device)
-        run: ./gradlew --no-daemon :desktop-core:test :desktop-app:test
+        run: ./gradlew --no-daemon :desktop-core:test
 
       - name: NTFS physical reservation really ran (C4, not skipped)
         shell: bash
@@ -265,21 +265,30 @@ jobs:
           cmake -S ../native/model-host -B ../native/model-host/build -DCMAKE_BUILD_TYPE=Release -DGGML_OPENMP=OFF
           cmake --build ../native/model-host/build --config Release --target fidelis-model-host -j 4
 
-      - name: Package the MSI (DLL bundled)
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Windows app contract tests (C#)
+        run: dotnet test ../windows/Fidelis.Core.Tests -c Release
+
+      - name: Package the MSI (the WinUI app, the core with its own Java runtime, the native parts)
         env:
           VERSION: ${{ needs.version.outputs.name }}
         run: |
-          New-Item -ItemType Directory -Force desktop-app/native/windows | Out-Null
-          Copy-Item ../native/model-host/build/Release/fidelis-model-host.exe desktop-app/native/windows/
-          Copy-Item ../native/model-host/build/_deps/llama-src/LICENSE desktop-app/native/windows/THIRD-PARTY-NOTICES-llama.txt
-          Copy-Item ../windows/fidelis-audio/target/release/fidelis_audio.dll desktop-app/native/windows/
-          Copy-Item ../windows/fidelis-torrent/target/release/fidelis_torrent.dll desktop-app/native/windows/
-          python ../scripts/cargo-licence-audit.py --check --notices desktop-app/native/windows/THIRD-PARTY-NOTICES-rust.txt
+          # The core carries the version and the Spotify Client ID (fidelis-build.properties).
+          ./gradlew --no-daemon :desktop-core:installDist "-PappVersionName=$env:VERSION" "-PspotifyClientId=$env:SPOTIFY_CLIENT_ID"
+          $native = "$env:RUNNER_TEMP\native"; New-Item -ItemType Directory -Force $native | Out-Null
+          Copy-Item ../native/model-host/build/Release/fidelis-model-host.exe $native
+          Copy-Item ../native/model-host/build/_deps/llama-src/LICENSE "$native\THIRD-PARTY-NOTICES-llama.txt"
+          Copy-Item ../windows/fidelis-audio/target/release/fidelis_audio.dll $native
+          Copy-Item ../windows/fidelis-torrent/target/release/fidelis_torrent.dll $native
+          python ../scripts/cargo-licence-audit.py --check --notices "$native\THIRD-PARTY-NOTICES-rust.txt"
           if ($LASTEXITCODE -ne 0) { throw "licence notices incomplete" }
-          # The MSI's own version must be numeric (the build takes the part before "-").
-          ./gradlew --no-daemon :desktop-app:packageMsi "-PappVersionName=$env:VERSION" "-PspotifyClientId=$env:SPOTIFY_CLIENT_ID"
+          dotnet tool install --global wix --version 5.0.2
           New-Item -ItemType Directory -Force dist | Out-Null
-          Copy-Item (Get-ChildItem desktop-app/build/compose/binaries/main/msi/*.msi | Select-Object -First 1).FullName "dist/fidelis-player-windows-$env:VERSION.msi"
+          ../windows/installer/build.ps1 -Version $env:VERSION -CoreInstall desktop-core/build/install/fidelis-core -Native $native `
+            -Stage "$env:RUNNER_TEMP\stage" -Out "$PWD\dist\fidelis-player-windows-$env:VERSION.msi"
           Get-ChildItem dist
 
       - name: Upload MSI
@@ -296,7 +305,6 @@ jobs:
           name: desktop-reports-${{ needs.version.outputs.name }}
           path: |
             app/desktop-core/build/reports/tests/
-            app/desktop-app/build/reports/tests/
           retention-days: 14
           if-no-files-found: ignore
 

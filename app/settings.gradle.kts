@@ -42,4 +42,3 @@ include(":hub-server")    // Windows hub service: Ktor HTTPS API, pairing, sync,
 include(":android-app")
 // Windows player (Phase 5): Compose Desktop over the Rust WASAPI exclusive-mode engine.
 include(":desktop-core")  // the Windows player without a window (driven by the WinUI front end)
-include(":desktop-app")

@@ -25,7 +25,7 @@ A local-first music platform for Android 14+ and Windows.
 ## Topology
 ```
 ┌ Windows background service (Session 0, runs with no user logged in) ┐   ┌ Interactive session ┐
-│ Ktor Hub API · auth/pairing · Library indexer · Download worker      │◄─►│ Compose Desktop UI  │
+│ Ktor Hub API · auth/pairing · Library indexer · Download worker      │◄─►│ WinUI 3 app + core  │
 │ SQLite (sole writer) · Music storage · slskd (optional, localhost)   │pipe│ Rust WASAPI engine │
 └──────────────────────────────▲──────────────────────────────────────┘   └─────────────────────┘
                                │ HTTPS over LAN/Tailscale, scoped device tokens, SSE

@@ -44,7 +44,7 @@ $modules = @('java.base', 'java.desktop', 'java.logging', 'java.management', 'ja
 if ($LASTEXITCODE -eq 0 -and $found) { $modules += ($found -split ',') }
 $modules = ($modules | Where-Object { $_ } | Sort-Object -Unique) -join ','
 Write-Host "jlink modules: $modules"
-& jlink --add-modules $modules --strip-debug --no-header-files --no-man-pages --compress=zip-6 --output "$Stage\core\runtime"
+& jlink --add-modules $modules --strip-debug --no-header-files --no-man-pages --compress=2 --output "$Stage\core\runtime"
 if ($LASTEXITCODE -ne 0) { throw "jlink failed" }
 
 # 4. The MSI.

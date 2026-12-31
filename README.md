@@ -61,7 +61,7 @@ app/                        production Gradle build (see app/README.md)
   hub-client/               phone side of the hub: pinned HTTPS, sync, offline copies, resolver
   hub-control/              control-pipe client (desktop app, CLI)
   spotify/                  Spotify provider: PKCE, Connect control, search, session arbiter (policy-gated)
-  desktop-app/              the Windows player (Compose Desktop, WASAPI exclusive via the Rust engine)
+  desktop-core/             the Windows player's engine side, without a window (player, library, downloads, DJ, Spotify), driven by the WinUI app
   android-app/              the Android player (bit-perfect mixer, Direct USB, AAudio exclusive)
 native/model-host/          C++ host for the DJ's language model (llama.cpp), run as its own process
 tools/                      helpers that make analysis test data and pin the DJ models
@@ -76,9 +76,14 @@ reports/
   phase-0-results.md        results table (filled from returned evidence)
   hardware-matrix.md        phones / DACs / PCs tested
 windows/                    Phase 0 Windows spike (see windows/README.md)
-  fidelis-audio/            Rust WASAPI-exclusive engine + PCM buffer contract, C ABI 4 (fidelis_audio.dll; used by app/desktop-app)
+  fidelis-audio/            Rust WASAPI-exclusive engine + PCM buffer contract, C ABI 4 (fidelis_audio.dll; used by app/desktop-core)
   fidelis-torrent/          Rust BitTorrent engine: pinned, vendored librqbit behind a C ABI; Fidelis-owned storage, path rules, network policy (SPIKE.md)
   jna-spike/                Kotlin/JVM control plane over JNA: FLAC decode, B1-B5 tests, CLI
+  Fidelis.WinUI/            the Windows app (WinUI 3, C#): pages, Mica, Windows media controls; starts the core
+  Fidelis.Core/             the app's typed bridge to the core (JSON lines), with contract tests (Fidelis.Core.Tests)
+  Fidelis.WinUI.SmokeTest/  drives the installed app on CI (FlaUI): plays, downloads from a stand-in Soulseek, every page
+  installer/                the MSI (WiX v5): app, core with its own Java runtime, native parts, notices
+  bridge-fixtures/          the bridge's messages as the Kotlin tests write them, read by the C# contract tests
 acquisition/                Phase 0 slskd spike (see acquisition/README.md)
   slskd-spike/              slskd REST client, two-stage ranking, import journal, C1 test CLI
 spotify/                    Phase 0 Spotify spikes (see spotify/README.md)

@@ -7,7 +7,9 @@ summary. Hardware items are filled from `docs/hardware/`; they never come from C
 |---|---|---|---|
 | 1 | Unit and integration tests pass | App workflow (JVM tests, desktop, hub) | CI |
 | 2 | Android builds on both ABIs (arm64-v8a, armeabi-v7a) | Android + App workflows (NDK libraries in the APK) | CI |
-| 3 | Windows release build | Windows audio engine workflow (MSVC DLL), App (MSI) | CI |
+| 3 | Windows release build | Windows audio engine workflow (MSVC DLL), App (MSI from `windows/installer/build.ps1`) | CI |
+| 3a | Windows app works as installed | Windows app workflow: bridge contract tests; the MSI installed silently on the runner; the smoke test drives the installed app (library, play with a bit-perfect badge, DJ, Soulseek search and a verified download from a stand-in network, favourites and playlists, equaliser on and off, every page and Settings section) | CI |
+| 3b | Windows app on real hardware | Install the release MSI over the previous version; play to a USB DAC (exclusive, bit-perfect badge); media keys and the Windows media flyout; each page opens | person |
 | 4 | No allocation in real-time paths | audio-tests: `rt_alloc` (wrapped malloc/calloc/realloc) | CI |
 | 5 | Sanitizers clean | audio-tests: ASan/UBSan stream test, ThreadSanitizer ring and stream tests | CI |
 | 6 | No unexpected route changes | Lifecycle and policy tests; desktop hot-plug pause test; vanished-output test | CI |
@@ -24,7 +26,7 @@ summary. Hardware items are filled from `docs/hardware/`; they never come from C
 | 18 | Provider contract | `ProviderTest`, `EngineFormatsTest`, `TorrentProviderTest` (attempts, PAYLOAD_LOST, reconciliation matrix), `TorrentImportTest` (payload unchanged while seeding) | CI |
 | 19 | Torrent engine | Torrent workflow: Linux, native Windows and Android builds; spike tests (paths, races, hard links, metadata hook, network policy, C ABI, memory soak); JNA transfer on Linux and Windows; release library refuses the test-only policy | CI |
 | 20 | On-device evidence | `docs/release-evidence/<version>.md` filled from real checks (WAV/AIFF bit-perfect, Soulseek WAV download, `.so` loads, magnet with seeding on/off, kill/reboot/force stop) | person |
-| 15 | Themes readable and isolated from audio | `:design:test` (32 combinations, WCAG contrast); `DesktopThemeTest` (16 Windows screenshots, rapid switching during gapless playback stays bit-exact); Android themes checked on a phone | CI + person |
+| 15 | Themes readable and isolated from audio | `:design:test` (32 combinations, WCAG contrast); Windows app screenshots in both looks (Windows app workflow); Android themes checked on a phone | CI + person |
 
 ## Notes
 - Processing (DSP) runs on the engine thread that also feeds the output; decoding runs ahead on
