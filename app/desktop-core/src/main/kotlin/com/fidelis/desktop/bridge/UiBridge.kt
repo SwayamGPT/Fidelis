@@ -77,10 +77,13 @@ class UiBridge(private val api: BridgeApi, input: InputStream, private val outpu
             val params = msg["params"] as? JsonObject ?: JsonObject(emptyMap())
             // Commands run in order, as sent. Lookups that may wait on disk or the network (covers) answer later, by id,
             // so they never hold up play or pause.
-            if (method != null && method.startsWith("art.")) scope.launch(Dispatchers.IO) { answer(id, method, params) }
+            if (method != null && slow(method)) scope.launch(Dispatchers.IO) { answer(id, method, params) }
             else answer(id, method, params)
         }
     }
+
+    /** Calls that may wait on disk or a server: covers, and listing or checking a network source. */
+    private fun slow(method: String) = method.startsWith("art.") || method in setOf("network.browse", "network.check", "network.play")
 
     private fun answer(id: JsonElement?, method: String?, params: JsonObject) {
         val r = runCatching { api.call(method ?: error("no method"), params) }
@@ -157,6 +160,7 @@ class DesktopBridgeApi(private val app: DesktopApp) : BridgeApi {
 
     private fun player() = app.player ?: error("the audio engine is not available")
 
+    private val network by lazy { NetworkBridge(app.sources, app::playLocal) }
     private val playlists = PlaylistsBridge(app.collections, { app.state.value.albums }, app::playLocal, app::shuffleLocal)
     private val art = ArtFiles(java.io.File(com.fidelis.desktop.spotify.userConfigDir(), "art"), app.acquire.art)
 
@@ -276,6 +280,13 @@ class DesktopBridgeApi(private val app: DesktopApp) : BridgeApi {
         "playlists.export" -> playlists.export(p["id"]?.jsonPrimitive?.longOrNull, p.strOrNull("kind"), p.str("path"))
         "favourite.get" -> playlists.isFavourite(p.str("key"))
         "favourite.toggle" -> playlists.toggleFavourite(p.str("key"))
+        // network sources (Subsonic, WebDAV, SMB)
+        "network.list" -> network.list()
+        "network.browse" -> network.browse(p.str("id"), p.strOrNull("path") ?: "")
+        "network.play" -> network.play(p.str("id"), p.strOrNull("path") ?: "", p.str("file"))
+        "network.check" -> network.check(p.str("kind"), p.str("url"), p.strOrNull("user"), p.strOrNull("password"), p.strOrNull("share"), p.strOrNull("domain"), p.strOrNull("pin"))
+        "network.add" -> network.add(p.str("kind"), p.str("name"), p.str("url"), p.strOrNull("user"), p.strOrNull("password"), p.strOrNull("share"), p.strOrNull("domain"), p.strOrNull("pin"))
+        "network.remove" -> network.remove(p.str("id"))
         // covers, as files (run in the background: see UiBridge)
         "art.track" -> art.track(tracks(listOf(p.str("key"))).single())
         "art.album" -> art.album(p.str("artist"), p.str("album"))

@@ -19,7 +19,9 @@ try
     var window = Retry(() => app.GetMainWindow(automation, TimeSpan.FromSeconds(5)), TimeSpan.FromSeconds(60)) ?? throw new Exception("no main window");
     Check(window.Title == "Fidelis", $"the window is Fidelis (\"{window.Title}\")");
     AutomationElement? Find(string id, int seconds = 20) => Retry(() => window.FindFirstDescendant(cf => cf.ByAutomationId(id)), TimeSpan.FromSeconds(seconds));
-    string TextOf(string id) => Find(id, 5)?.Name ?? "";
+    string TextOf(string id) => Find(id, 5) is { } e ? NameOf(e) : "";
+    // Not every element has a name (UI Automation refuses the property rather than answering empty).
+    static string NameOf(AutomationElement e) => e.Properties.Name.ValueOrDefault ?? "";
     // Activate through UI Automation (no screen position needed); a click only if the element offers neither pattern.
     void Activate(AutomationElement? e)
     {
@@ -128,7 +130,9 @@ try
         if (page == "downloads" && demoSoulseek)
         {
             // The album goes through download, full decode and MD5 check, tagging and import.
-            var done = Retry(() => window.FindAllDescendants(cf => cf.ByControlType(ControlType.Text)).FirstOrDefault(t => t.Name.StartsWith("In your library", StringComparison.Ordinal)), TimeSpan.FromSeconds(120));
+            var done = Retry(() => window.FindAllDescendants(cf => cf.ByControlType(ControlType.Text)).FirstOrDefault(t => NameOf(t).StartsWith("In your library", StringComparison.Ordinal)), TimeSpan.FromSeconds(120));
+            if (done is null) Console.WriteLine("Downloads shows: " + string.Join(" | ", window.FindAllDescendants(cf => cf.ByControlType(ControlType.Text)).Select(NameOf).Where(n => n.Length > 0).Take(40)));
+            Shot("downloads-done");
             Check(done is not null, "the downloaded album was verified and is in the library");
         }
         Shot("page-" + page);
