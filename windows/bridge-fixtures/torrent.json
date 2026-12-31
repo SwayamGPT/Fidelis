@@ -1,5 +1,26 @@
 {
     "enabled": true,
+    "settings": {
+        "enabled": true,
+        "indexers": [
+            {
+                "type": "Indexer",
+                "name": "Jackett",
+                "url": "http://127.0.0.1:9117/api",
+                "keyRef": "ref-1",
+                "insecureHttpConfirmed": false
+            }
+        ],
+        "seedByDefault": true,
+        "downloadLimitKBps": 0,
+        "uploadLimitKBps": 0,
+        "port": 0,
+        "allowLan": false,
+        "mobileData": false,
+        "reserveGb": 2,
+        "noticeAccepted": true,
+        "archiveEnabled": true
+    },
     "canSearch": true,
     "hasIndexers": false,
     "running": true,

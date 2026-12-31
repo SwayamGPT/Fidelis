@@ -84,7 +84,8 @@ class UiBridge(private val api: BridgeApi, input: InputStream, private val outpu
     }
 
     /** Calls that may wait on disk or a server: covers, and listing or checking a network source. */
-    private fun slow(method: String) = method.startsWith("art.") || method in setOf("network.browse", "network.check", "network.play")
+    private fun slow(method: String) = method.startsWith("art.") ||
+        method in setOf("network.browse", "network.check", "network.play", "torrent.testIndexer", "report.inspect", "report.certify")
 
     private fun answer(id: JsonElement?, method: String?, params: JsonObject) {
         val r = runCatching { api.call(method ?: error("no method"), params) }
@@ -163,6 +164,7 @@ class DesktopBridgeApi(private val app: DesktopApp) : BridgeApi {
     private fun player() = app.player ?: error("the audio engine is not available")
 
     private val network by lazy { NetworkBridge(app.sources, app::playLocal) }
+    private val settings by lazy { SettingsBridge(app) }
     private val playlists = PlaylistsBridge(app.collections, { app.state.value.albums }, app::playLocal, app::shuffleLocal)
     private val art = ArtFiles(java.io.File(com.fidelis.desktop.spotify.userConfigDir(), "art"), app.acquire.art)
 
@@ -284,6 +286,18 @@ class DesktopBridgeApi(private val app: DesktopApp) : BridgeApi {
         "playlists.export" -> playlists.export(p["id"]?.jsonPrimitive?.longOrNull, p.strOrNull("kind"), p.str("path"))
         "favourite.get" -> playlists.isFavourite(p.str("key"))
         "favourite.toggle" -> playlists.toggleFavourite(p.str("key"))
+        // settings
+        "settings.get" -> settings.get()
+        "settings.playback" -> settings.playback(p)
+        "updates.setAutoCheck" -> { app.updates.autoCheck = p.bool("on") }
+        "updates.setTestBuilds" -> { app.updates.testBuilds = p.bool("on") }
+        "downloads.setSettings" -> settings.setDownloads(p["settings"] ?: error("missing \"settings\""))
+        "torrent.setSettings" -> settings.setTorrent(p["settings"] ?: error("missing \"settings\""))
+        "torrent.saveIndexerKey" -> settings.saveIndexerKey(p.str("key"))
+        "torrent.testIndexer" -> settings.testIndexer(p.int("index"))
+        "acquire.clearStreamCache" -> settings.clearStreamCache()
+        "report.inspect" -> settings.inspect()
+        "report.certify" -> settings.certify()
         // BitTorrent (experimental)
         "torrent.addMagnet" -> p.str("magnet").also { require(it.trim().startsWith("magnet:?")) { "not a magnet link" } }.let { app.acquire.addMagnet(it) }
         "torrent.openFile" -> app.acquire.openTorrentFile(java.io.File(p.str("path")))

@@ -1,0 +1,29 @@
+{
+    "playback": {
+        "crossfadeMs": 2000,
+        "bufferProfile": "BALANCED",
+        "bufferMs": 0,
+        "adaptiveQuality": false,
+        "sharedFallback": true
+    },
+    "bufferProfiles": [
+        {
+            "name": "LOW_LATENCY",
+            "label": "Low latency"
+        },
+        {
+            "name": "BALANCED",
+            "label": "Balanced"
+        },
+        {
+            "name": "BATTERY",
+            "label": "Battery saver"
+        }
+    ],
+    "autoCheck": true,
+    "testBuilds": false,
+    "currentVersion": "0.0.13",
+    "streamQuota": 5368709120,
+    "streamReservedShare": 0.25,
+    "streamUsedBytes": 123456789
+}

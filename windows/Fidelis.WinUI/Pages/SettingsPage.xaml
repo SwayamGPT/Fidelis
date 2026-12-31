@@ -24,7 +24,10 @@
                 </RadioButtons>
                 <ComboBox x:Name="Styles" Header="Fidelis style" MinWidth="360" SelectionChanged="OnStyle" DisplayMemberPath="Label" />
                 <TextBlock x:Name="StyleBlurb" TextWrapping="Wrap" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <StackPanel x:Name="AppearanceExtras" Spacing="4" />
             </StackPanel>
+
+            <controls:MoreSettings />
 
             <controls:DjSettings />
 

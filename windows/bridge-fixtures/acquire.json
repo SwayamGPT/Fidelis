@@ -49,11 +49,14 @@
             "AIFF"
         ],
         "allowLossy": false,
-        "minBits": null,
+        "minBits": 24,
         "minRate": null,
         "sharing": true,
         "shareFolders": [],
-        "shareFormats": [],
+        "shareFormats": [
+            "FLAC",
+            "WAV"
+        ],
         "shareOnlyVerified": true,
         "uploadsOnMobileData": false,
         "uploadSlots": 2,

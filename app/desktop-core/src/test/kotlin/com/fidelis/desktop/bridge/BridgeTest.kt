@@ -72,6 +72,11 @@ class BridgeTest {
         assertTrue(r.next("bad line").containsKey("error"))
     }
 
+    @Test fun settings_sent_back_as_the_bridge_encoded_them_decode_to_the_same() {
+        val t = com.fidelis.torrent.TorrentSettings(enabled = true, port = 6881, indexers = listOf(com.fidelis.torrent.TorrentSettings.Indexer("J", "https://x/api", "r")))
+        assertEquals(t, SettingsBridge.torrentSettings(JsonOut.encode(t)))
+    }
+
     @Test fun a_slow_cover_lookup_does_not_hold_up_the_commands_after_it() {
         val r = Rig(FakeApi())
         r.send("""{"id":1,"method":"art.slow"}""")
@@ -112,6 +117,7 @@ class BridgeTest {
             "player" to PlayerUi(state = PlayState.PLAYING, queue = q, index = 1, durationMs = 200_002, deviceId = "{0.0.0}.{dac}", deviceName = "USB DAC", badge = "BIT-PERFECT · WASAPI exclusive"),
             "position" to mapOf("positionMs" to 61_000L, "durationMs" to 200_002L, "index" to 1),
             "acquire" to AcquireState(username = "listener", status = "signed in", connected = true, sharedFiles = 120, musicDir = "C:\\Music",
+                settings = com.fidelis.acquisition.DownloadSettings(minBits = 24, shareFormats = setOf("FLAC", "WAV")),
                 diagnostics = "port 2234 reachable",
                 downloads = listOf(com.fidelis.hub.api.DownloadDto("d1", "Downloading", "Band", "Song 1", "Album", null, 1,
                     listOf(com.fidelis.hub.api.CandidateDto("c1", "peer", "01 Song 1.flac", 30_000_000, 82.0, "FLAC", 240_000, listOf("free slot"))),
@@ -135,10 +141,14 @@ class BridgeTest {
             "network-sources" to listOf(SourceView("s1", "webdav", "NAS", "https://nas.local/dav", "me", null, true)),
             "network-entries" to listOf(EntryView("Album", "/Album/", true, null, null, null, false), EntryView("01 Song.flac", "/01 Song.flac", false, 30_000_000, "Band", "Album", true)),
             "network-check" to CheckResult(false, "Not connected: confirm the certificate fingerprint shown, then check again", "AB:CD"),
-            "torrent" to TorrentView(true, true, false, true, null, "Fetching the file list from peers", false,
+            "torrent" to TorrentView(true, com.fidelis.torrent.TorrentSettings(enabled = true, noticeAccepted = true,
+                indexers = listOf(com.fidelis.torrent.TorrentSettings.Indexer("Jackett", "http://127.0.0.1:9117/api", "ref-1"))), true, false, true, null, "Fetching the file list from peers", false,
                 SheetView("g1", "Album", listOf(SheetFile(0, "Album/01.flac", 30_000_000, true), SheetFile(1, "Album/cover.jpg", 200_000, false)), 2, listOf(0), true),
                 listOf(com.fidelis.desktop.acquire.TorrentRow("g0", "Other album", 0.5f, 120_000, null, 4, false, false, false, false, 10)),
                 listOf(ResultView(0, "Band - Album [FLAC]", "Internet Archive", "CC BY", 300_000_000, null, true, true))),
+            "settings" to SettingsView(PlaybackSettingsView(2000, "BALANCED", 0, false, true),
+                com.fidelis.audio.api.pipeline.BufferProfile.entries.map { Choice(it.name, it.label) }, true, false, "0.0.13", 5L shl 30, 0.25, 123_456_789),
+            "settings-no-engine" to SettingsView(null, emptyList(), true, false, "0.0.13", 5L shl 30, 0.25, 0),
             "updates-idle" to DesktopUpdate.Idle,
             "updates-uptodate" to DesktopUpdate.UpToDate("0.0.13"),
             "updates-failed" to DesktopUpdate.Failed("offline"),

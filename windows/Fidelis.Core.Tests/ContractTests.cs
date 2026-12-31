@@ -59,6 +59,14 @@ public class ContractTests
         var t = BridgeJson.Read<TorrentView>(Fixture("torrent"));
         Assert.Equal([0], t.Sheet!.Preselected); Assert.False(t.Sheet.Files[1].Audio); Assert.Equal(0.5, t.Groups[0].Progress); Assert.True(t.Results[0].Archive);
     }
+    [Fact] public void Settings()
+    {
+        var v = BridgeJson.Read<SettingsView>(Fixture("settings"));
+        Assert.Equal(2000, v.Playback!.CrossfadeMs); Assert.Contains(v.BufferProfiles, c => c.Name == "LOW_LATENCY");
+        Assert.Null(BridgeJson.Read<SettingsView>(Fixture("settings-no-engine")).Playback);
+        Assert.Equal(24, BridgeJson.Read<AcquireState>(Fixture("acquire")).Settings.MinBits);
+        Assert.Equal("ref-1", BridgeJson.Read<TorrentView>(Fixture("torrent")).Settings.Indexers[0].KeyRef);
+    }
     [Fact] public void NoSearchIsNull() => Assert.Null(BridgeJson.ReadOrNull<SearchView>(System.Text.Json.JsonDocument.Parse("null").RootElement));
     [Fact] public void Search()
     {

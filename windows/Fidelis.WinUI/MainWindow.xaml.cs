@@ -39,7 +39,7 @@ public sealed partial class MainWindow : Window
         {
             switch (e.PropertyName)
             {
-                case nameof(Shell.Player): ShowPlayer(); break;
+                case nameof(Shell.Player): ShowPlayer(); FollowAlbumAccent(); break;
                 case nameof(Shell.Position): ShowPosition(); break;
                 case nameof(Shell.Notice): ShowNotice(); break;
                 case nameof(Shell.App) or nameof(Shell.SpotifyPlayback): ShowSpotify(); break;
@@ -54,15 +54,40 @@ public sealed partial class MainWindow : Window
 
     // ---- look ----------------------------------------------------------------------------------------------
 
+    /// <summary>The playing cover's accent, when the accent follows the album.</summary>
+    private int? albumAccent;
+    private Microsoft.UI.Xaml.Media.Animation.TransitionCollection? defaultTransitions;
+    private string? accentFor;
+
     public async void ApplyLook()
     {
-        if (Settings.Look == "Fidelis" && shell is not null)
+        var st = Settings;
+        var systemDark = Application.Current.RequestedTheme == ApplicationTheme.Dark;
+        var dark = st.Mode switch { "Light" => false, "Dark" => true, _ => systemDark };
+        var theme = st.Mode switch { "Light" => ElementTheme.Light, "Dark" => ElementTheme.Dark, _ => ElementTheme.Default };
+        int? accent = st.AccentMode switch { "Custom" => st.CustomAccent, "Album" => albumAccent, _ => null };
+        // Reduce motion: pages change without their slide-in transition.
+        defaultTransitions ??= Pages.ContentTransitions ?? new Microsoft.UI.Xaml.Media.Animation.TransitionCollection();
+        Pages.ContentTransitions = st.ReduceMotion ? new Microsoft.UI.Xaml.Media.Animation.TransitionCollection() : defaultTransitions;
+        if (st.Look == "Fidelis" && shell is not null)
         {
-            var dark = Application.Current.RequestedTheme == ApplicationTheme.Dark;
-            var json = await shell.AskAsync("theme.colors", new { style = Settings.FidelisStyle, dark });
-            if (json is not null) { Look.ApplyFidelis(this, Root, BridgeJson.Read<ThemeColors>(System.Text.Json.JsonDocument.Parse(json).RootElement), dark); return; }
+            var json = await shell.AskAsync("theme.colors", new { style = st.FidelisStyle, dark });
+            if (json is not null) { Look.ApplyFidelis(this, Root, BridgeJson.Read<ThemeColors>(System.Text.Json.JsonDocument.Parse(json).RootElement), dark, accent); return; }
         }
-        Look.ApplyNative(this, Root);
+        Look.ApplyNative(this, Root, theme, st.ReduceTransparency, accent);
+    }
+
+    /// <summary>With the accent following the album, a new cover recolours the app.</summary>
+    private async void FollowAlbumAccent()
+    {
+        if (Settings.AccentMode != "Album") return;
+        var t = shell?.Player?.Current;
+        if (t is null || t.Streamed || t.Key == accentFor) return;
+        accentFor = t.Key;
+        var art = await Covers.Track(t.Key);
+        if (accentFor != t.Key) return;
+        albumAccent = art?.Accent;
+        ApplyLook();
     }
 
     // ---- navigation ----------------------------------------------------------------------------------------

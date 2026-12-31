@@ -335,7 +335,8 @@ public sealed record AcquireState
     public required JsonElement? Search { get; init; }
     public required string? Message { get; init; }
     public required string Diagnostics { get; init; }
-    public required JsonElement Settings { get; init; }
+    public required DownloadSettings Settings { get; init; }
+    /// <summary>The torrent state (also on its own topic, typed: TorrentView).</summary>
     public required JsonElement Torrent { get; init; }
 }
 
@@ -478,10 +479,76 @@ public sealed record CheckResult
     public required string? Fingerprint { get; init; }
 }
 
+/// <summary>Settings → Downloads (sent back whole with downloads.setSettings).</summary>
+public sealed record DownloadSettings
+{
+    public required IReadOnlyList<string> FormatOrder { get; init; }
+    public required bool AllowLossy { get; init; }
+    public required int? MinBits { get; init; }
+    public required int? MinRate { get; init; }
+    public required bool Sharing { get; init; }
+    public required IReadOnlyList<string> ShareFolders { get; init; }
+    /// <summary>Empty: every format is shared.</summary>
+    public required IReadOnlyList<string> ShareFormats { get; init; }
+    public required bool ShareOnlyVerified { get; init; }
+    public required bool UploadsOnMobileData { get; init; }
+    public required int UploadSlots { get; init; }
+    public required int UploadLimitKBps { get; init; }
+}
+
+/// <summary>Settings → BitTorrent (sent back whole with torrent.setSettings).</summary>
+public sealed record TorrentSettings
+{
+    public required bool Enabled { get; init; }
+    public required IReadOnlyList<Indexer> Indexers { get; init; }
+    public required bool SeedByDefault { get; init; }
+    public required int DownloadLimitKBps { get; init; }
+    public required int UploadLimitKBps { get; init; }
+    public required int Port { get; init; }
+    public required bool AllowLan { get; init; }
+    public required bool MobileData { get; init; }
+    public required int ReserveGb { get; init; }
+    public required bool NoticeAccepted { get; init; }
+    public required bool ArchiveEnabled { get; init; }
+}
+
+public sealed record Indexer
+{
+    /// <summary>"Indexer": the bridge names nested Kotlin classes (the core ignores it when settings come back).</summary>
+    public string? Type { get; init; }
+    public required string Name { get; init; }
+    public required string Url { get; init; }
+    public required string? KeyRef { get; init; }
+    public required bool InsecureHttpConfirmed { get; init; }
+}
+
+/// <summary>Playback, updates and the stream cache (settings.get).</summary>
+public sealed record SettingsView
+{
+    public required PlaybackSettingsView? Playback { get; init; }
+    public required IReadOnlyList<Choice> BufferProfiles { get; init; }
+    public required bool AutoCheck { get; init; }
+    public required bool TestBuilds { get; init; }
+    public required string CurrentVersion { get; init; }
+    public required long StreamQuota { get; init; }
+    public required double StreamReservedShare { get; init; }
+    public required long StreamUsedBytes { get; init; }
+}
+
+public sealed record PlaybackSettingsView
+{
+    public required int CrossfadeMs { get; init; }
+    public required string BufferProfile { get; init; }
+    public required int BufferMs { get; init; }
+    public required bool AdaptiveQuality { get; init; }
+    public required bool SharedFallback { get; init; }
+}
+
 /// <summary>BitTorrent (torrent topic).</summary>
 public sealed record TorrentView
 {
     public required bool Enabled { get; init; }
+    public required TorrentSettings Settings { get; init; }
     public required bool CanSearch { get; init; }
     public required bool HasIndexers { get; init; }
     public required bool Running { get; init; }

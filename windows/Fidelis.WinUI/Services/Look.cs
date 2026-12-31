@@ -14,15 +14,25 @@ public static class Look
 {
     public static Windows.UI.Color Argb(int v) => Windows.UI.Color.FromArgb((byte)((uint)v >> 24), (byte)(v >> 16), (byte)(v >> 8), (byte)v);
 
-    public static void ApplyNative(Window w, FrameworkElement root)
+    public static void ApplyNative(Window w, FrameworkElement root, ElementTheme theme, bool solid, int? accent)
     {
-        w.SystemBackdrop = new MicaBackdrop();
-        root.RequestedTheme = ElementTheme.Default;
+        w.SystemBackdrop = solid ? null : new MicaBackdrop();
+        root.RequestedTheme = theme;
         foreach (var k in Keys) root.Resources.Remove(k);
+        if (solid) root.Resources["FidelisBackgroundBrush"] = Application.Current.Resources["SolidBackgroundFillColorBaseBrush"];
+        if (accent is { } a) Accent(root, a);
         Refresh(root);
     }
 
-    public static void ApplyFidelis(Window w, FrameworkElement root, ThemeColors c, bool dark)
+    /// <summary>An accent in place of the look's own (the album cover's, or the user's colour).</summary>
+    private static void Accent(FrameworkElement root, int a)
+    {
+        Set(root, "AccentFillColorDefaultBrush", a);
+        Set(root, "AccentFillColorSecondaryBrush", a);
+        Set(root, "AccentTextFillColorPrimaryBrush", a);
+    }
+
+    public static void ApplyFidelis(Window w, FrameworkElement root, ThemeColors c, bool dark, int? accent = null)
     {
         w.SystemBackdrop = null;
         root.RequestedTheme = dark ? ElementTheme.Dark : ElementTheme.Light;
@@ -41,6 +51,7 @@ public static class Look
         Set(root, "NavigationViewTopPaneBackground", c.Surface);
         Set(root, "ControlStrokeColorDefaultBrush", c.Outline);
         Set(root, "DividerStrokeColorDefaultBrush", c.Divider);
+        if (accent is { } a) Accent(root, a);
         Refresh(root);
     }
 

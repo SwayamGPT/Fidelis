@@ -7,6 +7,8 @@ import com.fidelis.torrent.discovery.RelevanceFilter
 /** BitTorrent as the Windows Torrents page shows it (what the old page computed from the state). */
 data class TorrentView(
     val enabled: Boolean,
+    /** The BitTorrent settings (Settings → BitTorrent). */
+    val settings: com.fidelis.torrent.TorrentSettings,
     /** A search box is offered (the Internet Archive or at least one indexer). */
     val canSearch: Boolean,
     val hasIndexers: Boolean,
@@ -33,7 +35,7 @@ object TorrentViews {
             SheetView(s.groupId, s.title, s.selectable.map { SheetFile(it.index, it.path, it.length, RelevanceFilter.ext(it.path) in RelevanceFilter.AUDIO) },
                 s.files.size - s.selectable.size, s.preselected(a.settings.formatPolicy.order, a.settings.allowLossy).sorted(), t.settings.seedByDefault)
         }
-        return TorrentView(t.settings.enabled, t.settings.archiveEnabled || t.settings.indexers.isNotEmpty(), t.settings.indexers.isNotEmpty(),
+        return TorrentView(t.settings.enabled, t.settings, t.settings.archiveEnabled || t.settings.indexers.isNotEmpty(), t.settings.indexers.isNotEmpty(),
             t.running, t.error, t.busy, t.searching, sheet, t.groups,
             t.results.mapIndexed { i, r -> ResultView(i, r.title, r.indexer, r.licence, r.size, r.seeders, r.audioCategory, r.result.provenance.source == "Internet Archive") })
     }
