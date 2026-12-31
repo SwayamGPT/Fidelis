@@ -7,7 +7,8 @@ public static class Topics
     public const string Library = "library";    // IReadOnlyList<Album>
     public const string Player = "player";      // PlayerState (position 0)
     public const string Position = "position";  // Position, 4 times a second
-    public const string Acquire = "acquire";    // AcquireState
+    public const string Acquire = "acquire";    // AcquireState (search always null)
+    public const string Search = "search";      // SearchView? (null: no search)
     public const string Dj = "dj";              // DjState
     public const string DjModel = "djModel";    // DjModelState
     public const string Spotify = "spotify";    // SpotifyState

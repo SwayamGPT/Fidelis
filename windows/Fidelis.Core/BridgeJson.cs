@@ -14,4 +14,7 @@ public static class BridgeJson
     };
 
     public static T Read<T>(JsonElement e) => e.Deserialize<T>(Options) ?? throw new JsonException($"{typeof(T).Name}: null");
+
+    /// <summary>For states that may be absent (no search running): JSON null reads as null.</summary>
+    public static T? ReadOrNull<T>(JsonElement e) where T : class => e.ValueKind == JsonValueKind.Null ? null : Read<T>(e);
 }

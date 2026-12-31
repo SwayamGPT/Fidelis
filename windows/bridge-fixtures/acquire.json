@@ -4,12 +4,44 @@
     "connected": true,
     "loginError": null,
     "sharing": false,
-    "sharedFiles": 0,
-    "musicDir": "",
-    "downloads": [],
+    "sharedFiles": 120,
+    "musicDir": "C:\\Music",
+    "downloads": [
+        {
+            "id": "d1",
+            "state": "Downloading",
+            "artist": "Band",
+            "title": "Song 1",
+            "album": "Album",
+            "error": null,
+            "attempts": 1,
+            "candidates": [
+                {
+                    "id": "c1",
+                    "user": "peer",
+                    "filename": "01 Song 1.flac",
+                    "sizeBytes": 30000000,
+                    "score": 82.0,
+                    "format": "FLAC",
+                    "durationMs": 240000,
+                    "reasons": [
+                        "free slot"
+                    ]
+                }
+            ],
+            "createdAt": 1798000000000,
+            "updatedAt": 1798000001000,
+            "bytes": 12000000,
+            "sizeBytes": 30000000,
+            "source": "peer · 01 Song 1.flac",
+            "quality": "Verified 24-bit / 96 kHz",
+            "provider": "soulseek",
+            "format": "FLAC"
+        }
+    ],
     "search": null,
     "message": null,
-    "diagnostics": "",
+    "diagnostics": "port 2234 reachable",
     "settings": {
         "formatOrder": [
             "FLAC",

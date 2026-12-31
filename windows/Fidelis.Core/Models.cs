@@ -239,12 +239,100 @@ public sealed record AcquireState
     public required bool Sharing { get; init; }
     public required int SharedFiles { get; init; }
     public required string MusicDir { get; init; }
-    public required JsonElement Downloads { get; init; }
+    public required IReadOnlyList<Download> Downloads { get; init; }
+    /// <summary>Always null on the acquire topic: the search has its own topic (SearchView).</summary>
     public required JsonElement? Search { get; init; }
     public required string? Message { get; init; }
     public required string Diagnostics { get; init; }
     public required JsonElement Settings { get; init; }
     public required JsonElement Torrent { get; init; }
+}
+
+/// <summary>A download through Soulseek or BitTorrent, from request to library.</summary>
+public sealed record Download
+{
+    public required string Id { get; init; }
+    /// <summary>Searching, CandidatesFound, AwaitingSelection, Downloading, Verifying, MetadataMatching, Importing, Available, NotFound, Rejected, Failed.</summary>
+    public required string State { get; init; }
+    public required string Artist { get; init; }
+    public required string Title { get; init; }
+    public required string? Album { get; init; }
+    public required string? Error { get; init; }
+    public required int Attempts { get; init; }
+    public required IReadOnlyList<Candidate> Candidates { get; init; }
+    public required long CreatedAt { get; init; }
+    public required long UpdatedAt { get; init; }
+    public required long Bytes { get; init; }
+    public required long? SizeBytes { get; init; }
+    public required string? Source { get; init; }
+    public required string? Quality { get; init; }
+    public required string? Provider { get; init; }
+    public required string? Format { get; init; }
+
+    public static readonly IReadOnlySet<string> Terminal = new HashSet<string> { "Available", "NotFound", "Rejected", "Failed" };
+    [JsonIgnore] public bool Finished => Terminal.Contains(State);
+}
+
+public sealed record Candidate
+{
+    public required string Id { get; init; }
+    public required string User { get; init; }
+    public required string Filename { get; init; }
+    public required long SizeBytes { get; init; }
+    public required double Score { get; init; }
+    public required string? Format { get; init; }
+    public required long? DurationMs { get; init; }
+    public required IReadOnlyList<string> Reasons { get; init; }
+}
+
+/// <summary>A Soulseek search (the search topic): results grouped into albums, best first.</summary>
+public sealed record SearchView
+{
+    public required string Query { get; init; }
+    public required IReadOnlyList<SearchHit> Albums { get; init; }
+    public required bool Searching { get; init; }
+    public required int Responses { get; init; }
+    public required int Files { get; init; }
+    /// <summary>A word Soulseek's server bans from search, if the query had one.</summary>
+    public required string? Blocked { get; init; }
+}
+
+public sealed record SearchHit
+{
+    public required string Key { get; init; }
+    public required string User { get; init; }
+    public required string Folder { get; init; }
+    public required string Artist { get; init; }
+    public required string Album { get; init; }
+    public required string? Year { get; init; }
+    public required string Format { get; init; }
+    public required bool Lossless { get; init; }
+    public required int Score { get; init; }
+    public required long TotalSize { get; init; }
+    public required bool SlotFree { get; init; }
+    public required long QueueLength { get; init; }
+    public required long UploadSpeed { get; init; }
+    public required IReadOnlyList<SearchFile> Tracks { get; init; }
+}
+
+public sealed record SearchFile
+{
+    public required string Path { get; init; }
+    public required string Name { get; init; }
+    public required string Extension { get; init; }
+    public required long Size { get; init; }
+    public required int? BitDepth { get; init; }
+    public required int? SampleRate { get; init; }
+    public required int? DurationSec { get; init; }
+    public required bool Streamable { get; init; }
+    public required bool Downloadable { get; init; }
+}
+
+/// <summary>A cover file written by the core (art.track, art.album) and its accent colour (ARGB).</summary>
+public sealed record ArtFile
+{
+    public required string Path { get; init; }
+    public required int Accent { get; init; }
 }
 
 /// <summary>The updater, one case at a time ("type" names it).</summary>

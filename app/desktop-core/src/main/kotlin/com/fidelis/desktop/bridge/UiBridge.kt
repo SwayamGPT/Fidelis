@@ -7,6 +7,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -74,12 +75,19 @@ class UiBridge(private val api: BridgeApi, input: InputStream, private val outpu
             val id = msg["id"]
             val method = msg["method"]?.jsonPrimitive?.content
             val params = msg["params"] as? JsonObject ?: JsonObject(emptyMap())
-            val r = runCatching { api.call(method ?: error("no method"), params) }
-            send(buildJsonObject {
-                put("id", id ?: JsonNull)
-                r.fold({ put("result", JsonOut.encode(it)) }, { put("error", it.message ?: it.javaClass.simpleName) })
-            })
+            // Commands run in order, as sent. Lookups that may wait on disk or the network (covers) answer later, by id,
+            // so they never hold up play or pause.
+            if (method != null && method.startsWith("art.")) scope.launch(Dispatchers.IO) { answer(id, method, params) }
+            else answer(id, method, params)
         }
+    }
+
+    private fun answer(id: JsonElement?, method: String?, params: JsonObject) {
+        val r = runCatching { api.call(method ?: error("no method"), params) }
+        send(buildJsonObject {
+            put("id", id ?: JsonNull)
+            r.fold({ put("result", JsonOut.encode(it)) }, { put("error", it.message ?: it.javaClass.simpleName) })
+        })
     }
 
     // ---- events ------------------------------------------------------------------------------------------
@@ -115,7 +123,9 @@ class DesktopBridgeApi(private val app: DesktopApp) : BridgeApi {
         // Without the position: it changes many times a second and has its own, throttled topic.
         "player" to { playerFlow { it.copy(positionMs = 0) } },
         "position" to { flow { while (true) { app.player?.ui?.value?.let { emit(mapOf("positionMs" to it.positionMs, "durationMs" to it.durationMs, "index" to it.index)) }; kotlinx.coroutines.delay(250) } } },
-        "acquire" to { app.acquire.state },
+        // The search has its own topic (results change many times a second while it runs).
+        "acquire" to { app.acquire.state.map { it.copy(search = null) } },
+        "search" to { app.acquire.state.map { SearchView.of(it.search) } },
         "dj" to { app.dj.ui },
         "djModel" to { app.djModel.ui },
         "spotify" to { app.spotify.ui },
@@ -135,6 +145,8 @@ class DesktopBridgeApi(private val app: DesktopApp) : BridgeApi {
     private fun JsonObject.keys(k: String) = this[k]?.jsonArray?.map { it.jsonPrimitive.content } ?: error("missing \"$k\"")
 
     private fun player() = app.player ?: error("the audio engine is not available")
+
+    private val art = ArtFiles(java.io.File(com.fidelis.desktop.spotify.userConfigDir(), "art"), app.acquire.art)
 
     /** Library and queue tracks by key, in the order asked. */
     private fun tracks(keys: List<String>): List<DesktopTrack> {
@@ -183,6 +195,10 @@ class DesktopBridgeApi(private val app: DesktopApp) : BridgeApi {
         "acquire.clearSearch" -> app.acquire.clearSearch()
         "acquire.download" -> hit(p.str("hit")).let { h -> app.acquire.download(h, p["paths"]?.jsonArray?.map { it.jsonPrimitive.content }?.let { ps -> h.tracks.filter { it.path in ps } }) }
         "acquire.stream" -> hit(p.str("hit")).let { h -> val f = h.tracks.firstOrNull { it.path == p.str("path") } ?: error("no such file"); player().playStreams(listOf(app.acquire.streamSoulseek(h, f))) }
+        "acquire.streamAlbum" -> hit(p.str("hit")).let { h ->
+            val files = h.tracks.filter { it.extension in FileView.STREAMABLE }.ifEmpty { error("nothing in this album can be streamed") }
+            player().playStreams(files.map { app.acquire.streamSoulseek(h, it) })
+        }
         "acquire.cancel" -> app.acquire.cancel(p.str("id"))
         "acquire.select" -> app.acquire.select(p.str("id"), p.str("candidate"))
         "acquire.dismissMessage" -> app.acquire.dismissMessage()
@@ -225,6 +241,9 @@ class DesktopBridgeApi(private val app: DesktopApp) : BridgeApi {
         "theme.styles" -> com.fidelis.design.ThemeStyle.forPlatform(com.fidelis.design.Platform.WINDOWS).map { mapOf("name" to it.name, "label" to it.label, "blurb" to it.blurb) }
         "theme.colors" -> com.fidelis.design.Tokens.of(com.fidelis.design.ThemeStyle.valueOf(p.str("style")), com.fidelis.design.Platform.WINDOWS, p.bool("dark")).colors
         // the bridge itself
+        // covers, as files (run in the background: see UiBridge)
+        "art.track" -> art.track(tracks(listOf(p.str("key"))).single())
+        "art.album" -> art.album(p.str("artist"), p.str("album"))
         "bridge.topics" -> topics.keys.toList()
         "bridge.ping" -> "pong"
         else -> error("unknown method $method")

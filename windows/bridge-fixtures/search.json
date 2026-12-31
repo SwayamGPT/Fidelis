@@ -1,0 +1,37 @@
+{
+    "query": "band album",
+    "albums": [
+        {
+            "key": "peer|Music\\Band\\Album",
+            "user": "peer",
+            "folder": "Music\\Band\\Album",
+            "artist": "Band",
+            "album": "Album",
+            "year": "2020",
+            "format": "FLAC 24/96",
+            "lossless": true,
+            "score": 82,
+            "totalSize": 30000000,
+            "slotFree": true,
+            "queueLength": 0,
+            "uploadSpeed": 2000000,
+            "tracks": [
+                {
+                    "path": "Music\\Band\\Album\\01 Song 1.flac",
+                    "name": "01 Song 1",
+                    "extension": "flac",
+                    "size": 30000000,
+                    "bitDepth": 24,
+                    "sampleRate": 96000,
+                    "durationSec": 240,
+                    "streamable": true,
+                    "downloadable": true
+                }
+            ]
+        }
+    ],
+    "searching": false,
+    "responses": 3,
+    "files": 14,
+    "blocked": null
+}

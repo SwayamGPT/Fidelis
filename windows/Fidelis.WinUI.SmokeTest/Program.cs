@@ -61,6 +61,7 @@ try
             Activate(start);
             Thread.Sleep(3000);
         }
+        if (page == "search") Check(Find("search-user", 10) is not null, "Search asks to sign in to Soulseek (no account on CI)");
         Shot("page-" + page);
     }
 

@@ -21,9 +21,15 @@ public sealed partial class Shell : ObservableObject
     [ObservableProperty] private DjState? dj;
     [ObservableProperty] private DjModelState? djModel;
     [ObservableProperty] private AcquireState? acquire;
+    [ObservableProperty] private SearchView? search;
     [ObservableProperty] private SpotifyState? spotify;
     /// <summary>Something to tell the user (a failed command, the engine stopping); shown in the info bar.</summary>
     [ObservableProperty] private string? notice;
+    /// <summary>The current notice is news (something done), not a problem.</summary>
+    public bool NoticeIsInfo { get; private set; }
+
+    /// <summary>Shows a notice that reports something done (informational, not a warning).</summary>
+    public void Inform(string text) { NoticeIsInfo = true; Notice = null; Notice = text; NoticeIsInfo = false; }
 
     public Shell(DispatcherQueue ui)
     {
@@ -46,6 +52,7 @@ public sealed partial class Shell : ObservableObject
         await c.SubscribeAsync<DjState>(Topics.Dj, s => On(() => Dj = s));
         await c.SubscribeAsync<DjModelState>(Topics.DjModel, s => On(() => DjModel = s));
         await c.SubscribeAsync<AcquireState>(Topics.Acquire, s => On(() => Acquire = s));
+        await c.SubscribeNullableAsync<SearchView>(Topics.Search, s => On(() => Search = s));
         await c.SubscribeAsync<SpotifyState>(Topics.Spotify, s => On(() => Spotify = s));
     }
 
@@ -67,6 +74,13 @@ public sealed partial class Shell : ObservableObject
     {
         try { return host.Client is { } c ? (await c.CallAsync(method, parameters)).ToString() : null; }
         catch (CoreCallException e) { Notice = e.CoreMessage; return null; }
+    }
+
+    /// <summary>As AskAsync, but a refusal is not shown (lookups that may simply find nothing).</summary>
+    public async Task<string?> AskQuietAsync(string method, object? parameters = null)
+    {
+        try { return host.Client is { } c ? (await c.CallAsync(method, parameters)).ToString() : null; }
+        catch (CoreCallException) { return null; }
     }
 
     public ValueTask StopAsync() => host.DisposeAsync();

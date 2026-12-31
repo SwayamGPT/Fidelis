@@ -72,6 +72,19 @@ public sealed class CoreClient : IAsyncDisposable
         return WriteAsync(new JsonObject { ["subscribe"] = topic }, ct);
     }
 
+    /// <summary>A topic whose state may be null (the search topic when nothing is searched).</summary>
+    public Task SubscribeNullableAsync<T>(string topic, Action<T?> onState, CancellationToken ct = default) where T : class
+    {
+        topics[topic] = e =>
+        {
+            T? value;
+            try { value = BridgeJson.ReadOrNull<T>(e); }
+            catch (Exception ex) { BadState?.Invoke(topic, ex); return; }
+            onState(value);
+        };
+        return WriteAsync(new JsonObject { ["subscribe"] = topic }, ct);
+    }
+
     private async Task WriteAsync(JsonNode msg, CancellationToken ct)
     {
         var bytes = Encoding.UTF8.GetBytes(msg.ToJsonString() + "\n");

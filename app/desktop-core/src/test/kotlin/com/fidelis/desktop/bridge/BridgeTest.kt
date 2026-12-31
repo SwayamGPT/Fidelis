@@ -52,6 +52,7 @@ class BridgeTest {
         override fun call(method: String, p: JsonObject): Any? = when (method) {
             "echo" -> p["text"]?.jsonPrimitive?.content
             "boom" -> error("it broke")
+            "art.slow" -> { Thread.sleep(1500); "cover" }
             else -> error("unknown method $method")
         }
     }
@@ -67,6 +68,15 @@ class BridgeTest {
         assertEquals("unknown method nope", r.next("nope")["error"]!!.jsonPrimitive.content)
         r.send("not json")
         assertTrue(r.next("bad line").containsKey("error"))
+    }
+
+    @Test fun a_slow_cover_lookup_does_not_hold_up_the_commands_after_it() {
+        val r = Rig(FakeApi())
+        r.send("""{"id":1,"method":"art.slow"}""")
+        r.send("""{"id":2,"method":"echo","params":{"text":"play"}}""")
+        assertEquals(JsonPrimitive(2), r.next("echo first")["id"])
+        val late = r.next("the cover, later")
+        assertEquals(JsonPrimitive(1), late["id"]); assertEquals(JsonPrimitive("cover"), late["result"])
     }
 
     @Test fun a_subscription_gets_the_state_now_and_every_change_in_order() {
@@ -99,7 +109,14 @@ class BridgeTest {
             "library" to listOf(DesktopAlbum("album:band|album", "Album", "Band", 2024, q)),
             "player" to PlayerUi(state = PlayState.PLAYING, queue = q, index = 1, durationMs = 200_002, deviceId = "{0.0.0}.{dac}", deviceName = "USB DAC", badge = "BIT-PERFECT · WASAPI exclusive"),
             "position" to mapOf("positionMs" to 61_000L, "durationMs" to 200_002L, "index" to 1),
-            "acquire" to AcquireState(username = "listener", status = "signed in", connected = true),
+            "acquire" to AcquireState(username = "listener", status = "signed in", connected = true, sharedFiles = 120, musicDir = "C:\\Music",
+                diagnostics = "port 2234 reachable",
+                downloads = listOf(com.fidelis.hub.api.DownloadDto("d1", "Downloading", "Band", "Song 1", "Album", null, 1,
+                    listOf(com.fidelis.hub.api.CandidateDto("c1", "peer", "01 Song 1.flac", 30_000_000, 82.0, "FLAC", 240_000, listOf("free slot"))),
+                    1_798_000_000_000, 1_798_000_001_000, 12_000_000, 30_000_000, "peer · 01 Song 1.flac", "Verified 24-bit / 96 kHz", "soulseek", "FLAC"))),
+            "search" to SearchView.of(com.fidelis.desktop.acquire.SearchState("band album", listOf(com.fidelis.acquisition.AlbumHit("peer", "Music\\Band\\Album", "Band", "Album", "2020",
+                listOf(com.fidelis.soulseek.FileInfo("Music\\Band\\Album\\01 Song 1.flac", 30_000_000, mapOf(com.fidelis.soulseek.Attr.BIT_DEPTH to 24, com.fidelis.soulseek.Attr.SAMPLE_RATE to 96000, com.fidelis.soulseek.Attr.DURATION to 240))),
+                null, true, 0, 2_000_000, true, 82)), searching = false, responses = 3, files = 14))!!,
             "dj" to DesktopDjUi(enabled = true, sessionId = "s1", picks = listOf(DjPickUi(0, 0, "Song 1", "Band", listOf("New to you", "Smooth tempo (96 → 98 BPM)"))),
                 past = listOf(com.fidelis.desktop.dj.DjPastSession("s0", "MIX", 1_798_000_000_000L, 10, 8, 2)), startsAfterCurrent = true),
             "djModel" to DesktopModelUi(offered = com.fidelis.djmodel.Catalog.load().models.filter { it.id == "qwen3-1.7b" }, downloading = "qwen3-1.7b", progress = 0.42f,
