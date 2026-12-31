@@ -178,7 +178,7 @@ public sealed class MoreSettings : StackPanel
         if (!s.Enabled) return;
         torrent.Children.Add(Note("Built-in music sources run inside Fidelis. No separate indexer service, URL or API key is needed."));
         IReadOnlyList<string> builtInIds = s.BuiltInIndexerIds ?? (s.ArchiveEnabled ? new[] { "archive.org" } : Array.Empty<string>());
-        torrent.Children.Add(Row("Internet Archive", "Public audio collections, live recordings and independent releases. Check the uploader's licence before downloading or sharing.",
+        torrent.Children.Add(Row("Internet Archive", "Public-domain, Creative Commons and band-authorised live music. Items with unknown rights are hidden; verify the displayed licence before downloading or sharing.",
             Switch(builtInIds.Contains("archive.org"), v => SetTorrent(s with {
                 ArchiveEnabled = v,
                 BuiltInIndexerIds = v ? builtInIds.Append("archive.org").Distinct().ToArray() : builtInIds.Where(x => x != "archive.org").ToArray()
