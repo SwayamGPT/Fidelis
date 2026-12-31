@@ -1,6 +1,7 @@
 package com.fidelis.torrent
 
 import com.fidelis.library.db.LibraryDatabase
+import com.fidelis.torrent.discovery.BuiltInIndexerCatalog
 import com.fidelis.torrent.discovery.DiscoveryResult
 import com.fidelis.torrent.discovery.ManualSource
 import com.fidelis.torrent.discovery.MusicQuery
@@ -39,7 +40,12 @@ data class TorrentSettings(
     val noticeAccepted: Boolean = false,
     /** The built-in source: audio on the Internet Archive. */
     val archiveEnabled: Boolean = true,
+    /** Null migrates pre-catalogue settings through the legacy archiveEnabled switch. */
+    val builtInIndexerIds: Set<String>? = null,
 ) {
+    val enabledBuiltInIndexerIds: Set<String>
+        get() = builtInIndexerIds ?: if (archiveEnabled) setOf("archive.org") else emptySet()
+
     @Serializable
     data class Indexer(val name: String, val url: String, val keyRef: String? = null, val insecureHttpConfirmed: Boolean = false)
 
@@ -182,8 +188,9 @@ class TorrentService(
         })
     }
 
-    /** Every enabled source: the Internet Archive (built in) and the user's Torznab indexers. */
-    fun sources(): List<com.fidelis.torrent.discovery.DiscoverySource> = listOfNotNull(if (settings.archiveEnabled) archive() else null) + torznab()
+    /** Every enabled first-party provider plus the user's optional Torznab endpoints. */
+    fun sources(): List<com.fidelis.torrent.discovery.DiscoverySource> =
+        settings.enabledBuiltInIndexerIds.mapNotNull { id -> BuiltInIndexerCatalog.create(id, ::archive) } + torznab()
 
     private val archiveOnce by lazy { archiveSource() }
     private fun archive() = archiveOnce
