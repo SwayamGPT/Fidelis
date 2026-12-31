@@ -17,9 +17,9 @@ import java.net.InetAddress
 
 /**
  * The built-in discovery source: the Internet Archive (archive.org), through its documented public
- * Advanced Search API: every audio item it holds (live recordings in `etree`, netlabels, Creative
- * Commons and public-domain audio, and everything else uploaded as audio). A licence is shown when the
- * item states one; many do not, and that does not hide them. Each item has an official
+ * Advanced Search API. Only items with a recognised public-domain / Creative Commons licence or the
+ * Live Music Archive's band-authorised `etree` collection are surfaced. Unknown or unsupported rights
+ * are excluded. Each item has an official
  * `.torrent` (`/download/<id>/<id>_archive.torrent`), seeded by the Archive. Fidelis asks only what the
  * user searched (no crawling), identifies itself, and keeps requests small.
  */
@@ -37,7 +37,7 @@ class ArchiveSource(
 
     override suspend fun capabilities() = DiscoveryCaps(musicSearch = true, musicParams = setOf("q", "artist", "album"), audioCategories = emptySet(), maxResults = MAX_RESULTS)
 
-    /** The Advanced Search query: audio items matching the user's words (no licence requirement). */
+    /** The Advanced Search query is audio-only; recognised rights are enforced on the parsed results. */
     fun searchUrl(q: MusicQuery): HttpUrl {
         fun quote(s: String) = "\"" + s.replace("\\", " ").replace("\"", " ").trim() + "\""
         val terms = listOfNotNull(q.artist?.takeIf { it.isNotBlank() }?.let { "creator:(${quote(it)})" },
