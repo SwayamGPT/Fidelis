@@ -100,6 +100,15 @@ class ArchiveSourceTest {
     }
 
     @Test
+    fun built_in_catalogue_is_allowlisted_and_legacy_archive_setting_migrates() {
+        assertEquals(listOf("archive.org"), com.fidelis.torrent.discovery.BuiltInIndexerCatalog.providers.map { it.id })
+        assertEquals(setOf("archive.org"), TorrentSettings().enabledBuiltInIndexerIds)
+        assertEquals(emptySet(), TorrentSettings(archiveEnabled = false).enabledBuiltInIndexerIds)
+        assertEquals(emptySet(), TorrentSettings(builtInIndexerIds = emptySet()).enabledBuiltInIndexerIds)
+        assertEquals(null, com.fidelis.torrent.discovery.BuiltInIndexerCatalog.create("unknown", { ArchiveSource() }))
+    }
+
+    @Test
     fun settings_default_to_the_archive_and_old_settings_still_decode() {
         assertTrue(TorrentSettings().archiveEnabled)
         assertTrue(TorrentSettings.decode("""{"enabled":true,"port":51413}""").archiveEnabled, "settings saved before this feature")
