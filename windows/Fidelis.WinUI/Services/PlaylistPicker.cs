@@ -29,10 +29,9 @@ public static class PlaylistPicker
         var r = await dialog.ShowAsync();
         if (chosen is null && r == ContentDialogResult.Primary)
         {
-            var created = await App.Shell.AskAsync("playlists.create", new { name = name.Text.Trim() });
-            if (long.TryParse(created, out var id)) chosen = id;
+            chosen = await App.Shell.AskLongAsync("playlists.create", new { name = name.Text.Trim() });
         }
-        if (chosen is { } target && await App.Shell.AskAsync("playlists.add", new { id = target, keys }) is { } added)
-            App.Shell.Inform(added == "1" ? "Added 1 track." : $"Added {added} tracks.");
+        if (chosen is { } target && await App.Shell.AskLongAsync("playlists.add", new { id = target, keys }) is { } added)
+            App.Shell.Inform(added == 1 ? "Added 1 track." : $"Added {added} tracks.");
     }
 }

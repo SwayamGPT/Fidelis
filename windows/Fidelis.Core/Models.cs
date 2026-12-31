@@ -67,18 +67,76 @@ public sealed record AppState
 public sealed record DspSettings
 {
     public required bool Enabled { get; init; }
-    public required string? Preset { get; init; }
+    public required EqPreset? Preset { get; init; }
     public required int? OutputRate { get; init; }
     public required bool Dither { get; init; }
     public required string Quality { get; init; }
     public required double HeadroomDb { get; init; }
     public required string ChannelMap { get; init; }
-    public required int? BassMonoHz { get; init; }
+    public required double? BassMonoHz { get; init; }
     public required double Speed { get; init; }
     public required double? LoudnessDb { get; init; }
     public required string Normalize { get; init; }
     public required string DitherKind { get; init; }
     public required bool Limiter { get; init; }
+}
+
+public enum FilterType { PEAKING, LOW_SHELF, HIGH_SHELF, LOW_PASS, HIGH_PASS }
+
+/// <summary>A parametric EQ: the graphic EQ ("Graphic EQ", 10 peaking bands) or an imported AutoEQ file.</summary>
+public sealed record EqPreset
+{
+    public required string Name { get; init; }
+    public required double PreampDb { get; init; }
+    public required IReadOnlyList<EqFilter> Filters { get; init; }
+}
+
+public sealed record EqFilter
+{
+    public required FilterType Type { get; init; }
+    public required double Frequency { get; init; }
+    public required double GainDb { get; init; }
+    public required double Q { get; init; }
+    public required bool Enabled { get; init; }
+}
+
+/// <summary>Sound for the device in use (sound topic).</summary>
+public sealed record SoundView
+{
+    public required string? Device { get; init; }
+    public required bool CanChange { get; init; }
+    public required DspSettings Settings { get; init; }
+    /// <summary>Processing is on: the output is not bit-perfect.</summary>
+    public required bool Active { get; init; }
+    public required IReadOnlyList<double>? GraphicGains { get; init; }
+    public required bool Imported { get; init; }
+    public required double MaxBoostDb { get; init; }
+    public required IReadOnlyList<string> Presets { get; init; }
+}
+
+public sealed record Choice
+{
+    public required string Name { get; init; }
+    public required string Label { get; init; }
+}
+
+public sealed record GraphicPreset
+{
+    public required string Name { get; init; }
+    public required IReadOnlyList<double> Gains { get; init; }
+}
+
+/// <summary>The Sound page's fixed choices (sound.options).</summary>
+public sealed record SoundOptions
+{
+    public required IReadOnlyList<int?> OutputRates { get; init; }
+    public required IReadOnlyList<Choice> Qualities { get; init; }
+    public required IReadOnlyList<Choice> Normalize { get; init; }
+    public required IReadOnlyList<Choice> ChannelMaps { get; init; }
+    public required IReadOnlyList<Choice> DitherKinds { get; init; }
+    public required IReadOnlyList<double> Bands { get; init; }
+    public required double MaxBandDb { get; init; }
+    public required IReadOnlyList<GraphicPreset> GraphicPresets { get; init; }
 }
 
 public sealed record PlayerState

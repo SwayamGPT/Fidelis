@@ -10,7 +10,8 @@
         </Grid.RowDefinitions>
         <StackPanel>
             <TextBlock Text="Search" Style="{StaticResource TitleTextBlockStyle}" />
-            <TextBlock x:Name="Subtitle" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis" />
+            <TextBlock x:Name="Subtitle" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis"
+                       AutomationProperties.AutomationId="search-status" />
         </StackPanel>
 
         <!-- Sign in (no account yet, or the last sign-in failed) -->

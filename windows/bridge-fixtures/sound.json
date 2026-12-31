@@ -1,0 +1,45 @@
+{
+    "device": "USB DAC",
+    "canChange": true,
+    "settings": {
+        "enabled": true,
+        "preset": {
+            "name": "My Phones",
+            "preampDb": -6.5,
+            "filters": [
+                {
+                    "type": "PEAKING",
+                    "frequency": 105.0,
+                    "gainDb": 5.5,
+                    "q": 0.7,
+                    "enabled": true
+                },
+                {
+                    "type": "HIGH_SHELF",
+                    "frequency": 10000.0,
+                    "gainDb": -3.0,
+                    "q": 0.7,
+                    "enabled": false
+                }
+            ]
+        },
+        "outputRate": 96000,
+        "dither": true,
+        "quality": "HIGH",
+        "headroomDb": -1.0,
+        "channelMap": "NONE",
+        "bassMonoHz": null,
+        "speed": 1.0,
+        "loudnessDb": null,
+        "normalize": "OFF",
+        "ditherKind": "TPDF",
+        "limiter": false
+    },
+    "active": true,
+    "graphicGains": null,
+    "imported": true,
+    "maxBoostDb": 5.499689516323799,
+    "presets": [
+        "My Phones"
+    ]
+}

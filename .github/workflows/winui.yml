@@ -59,26 +59,25 @@ jobs:
       - name: A short test album (generated WAV files)
         run: python windows/Fidelis.WinUI.SmokeTest/make_album.py "$env:RUNNER_TEMP\music"
 
-      - name: A stand-in Soulseek network (one peer sharing a 24/96 album; local MusicBrainz and cover server)
+      - name: UI smoke test (with a stand-in Soulseek network)
+        env:
+          FIDELIS_CORE: ${{ github.workspace }}\out\app\core\bin\fidelis-core.bat
+          FIDELIS_CORE_ARGS: --folder|${{ runner.temp }}\music|--no-hub
+          FIDELIS_AUDIO_BACKEND: "null"
         run: |
+          # The stand-in network (DemoSoulseek.kt: a peer sharing a 24/96 album, local MusicBrainz and cover server) runs
+          # in this step: processes a step starts end with it.
           $share = "$env:RUNNER_TEMP\demo-share"
           Start-Process -FilePath "$env:GITHUB_WORKSPACE\app\gradlew.bat" -WorkingDirectory "$env:GITHUB_WORKSPACE\app" -NoNewWindow `
             -ArgumentList '--no-daemon', '-q', ':desktop-core:demoSoulseek', "--args=$share" `
             -RedirectStandardOutput "$env:RUNNER_TEMP\demo.log" -RedirectStandardError "$env:RUNNER_TEMP\demo.err"
           for ($i = 0; $i -lt 120 -and -not (Test-Path "$share\art.base"); $i++) { Start-Sleep 2 }
           if (-not (Test-Path "$share\art.base")) { Get-Content "$env:RUNNER_TEMP\demo.err" -ErrorAction SilentlyContinue; throw "the stand-in network did not start" }
-          $port = (Get-Content "$share\server.port").Trim(); $art = (Get-Content "$share\art.base").Trim()
-          "FIDELIS_SLSK_SERVER=127.0.0.1:$port" >> $env:GITHUB_ENV
-          "FIDELIS_MUSICBRAINZ_BASE=$art/ws/2" >> $env:GITHUB_ENV
-          "FIDELIS_COVERART_BASE=$art/caa" >> $env:GITHUB_ENV
+          $env:FIDELIS_SLSK_SERVER = "127.0.0.1:" + (Get-Content "$share\server.port").Trim()
+          $art = (Get-Content "$share\art.base").Trim()
+          $env:FIDELIS_MUSICBRAINZ_BASE = "$art/ws/2"; $env:FIDELIS_COVERART_BASE = "$art/caa"
           Get-Content "$env:RUNNER_TEMP\demo.log"
-
-      - name: UI smoke test
-        env:
-          FIDELIS_CORE: ${{ github.workspace }}\out\app\core\bin\fidelis-core.bat
-          FIDELIS_CORE_ARGS: --folder|${{ runner.temp }}\music|--no-hub
-          FIDELIS_AUDIO_BACKEND: "null"
-        run: dotnet run --project windows/Fidelis.WinUI.SmokeTest -c Release -- "$env:GITHUB_WORKSPACE\out\app\Fidelis.exe" "$env:GITHUB_WORKSPACE\out\shots"
+          dotnet run --project windows/Fidelis.WinUI.SmokeTest -c Release -- "$env:GITHUB_WORKSPACE\out\app\Fidelis.exe" "$env:GITHUB_WORKSPACE\out\shots"
 
       - name: The engine log
         if: always()

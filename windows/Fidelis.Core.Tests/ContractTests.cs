@@ -34,6 +34,19 @@ public class ContractTests
         var p = BridgeJson.Read<PlaylistView>(Fixture("playlist"));
         Assert.Equal(2, p.Id); Assert.Null(p.Tracks[1].Key); Assert.NotNull(p.Tracks[0].Key);
     }
+    [Fact] public void Sound()
+    {
+        var v = BridgeJson.Read<SoundView>(Fixture("sound"));
+        Assert.True(v.Active); Assert.True(v.Imported); Assert.Null(v.GraphicGains);
+        Assert.Equal(FilterType.HIGH_SHELF, v.Settings.Preset!.Filters[1].Type); Assert.False(v.Settings.Preset.Filters[1].Enabled);
+        var o = BridgeJson.Read<SoundOptions>(Fixture("sound-options"));
+        Assert.Null(o.OutputRates[0]); Assert.Equal(10, o.Bands.Count); Assert.Contains(o.GraphicPresets, p => p.Name == "Bass boost");
+    }
+    [Fact] public void ClearingASettingSendsNull()
+    {
+        var json = System.Text.Json.JsonSerializer.Serialize(new Dictionary<string, object?> { ["outputRate"] = null }, BridgeJson.Options);
+        Assert.Equal("{\"outputRate\":null}", json);
+    }
     [Fact] public void NoSearchIsNull() => Assert.Null(BridgeJson.ReadOrNull<SearchView>(System.Text.Json.JsonDocument.Parse("null").RootElement));
     [Fact] public void Search()
     {
@@ -73,7 +86,7 @@ public class ContractTests
         var e = Fixture("enums");
         void Same<T>(string name) where T : struct, Enum =>
             Assert.Equal(e.GetProperty(name).EnumerateArray().Select(x => x.GetString()!), Enum.GetNames<T>());
-        Same<PlayState>("PlayState"); Same<RepeatMode>("RepeatMode"); Same<Session>("Session"); Same<SessionKind>("SessionKind"); Same<IdeaStage>("IdeaStage");
+        Same<PlayState>("PlayState"); Same<RepeatMode>("RepeatMode"); Same<Session>("Session"); Same<SessionKind>("SessionKind"); Same<IdeaStage>("IdeaStage"); Same<FilterType>("FilterType");
     }
 
     [Fact] public void An_unknown_field_is_refused()

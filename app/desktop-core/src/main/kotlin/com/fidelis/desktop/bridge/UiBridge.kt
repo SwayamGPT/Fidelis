@@ -132,7 +132,16 @@ class DesktopBridgeApi(private val app: DesktopApp) : BridgeApi {
         // What the Spotify app is playing (the provider changes on login and logout, so it is read each time).
         "spotifyPlayback" to { flow { while (true) { emit(app.spotify.provider?.state?.value ?: com.fidelis.spotify.StreamingState()); kotlinx.coroutines.delay(500) } } },
         "updates" to { app.updates.state },
+        // Sound for the device in use; also changes when a preset is saved or deleted.
+        "sound" to {
+            val p = app.player
+            if (p == null) flow { emit(SoundBridge.view(com.fidelis.dsp.DspSettings(), null, false, app.dspStore.profiles().presets)) }
+            else kotlinx.coroutines.flow.combine(p.ui, dspTick) { u, _ -> SoundBridge.view(u.dsp, u.deviceName, u.deviceId != null, app.dspStore.profiles().presets) }
+        },
     )
+
+    private val dspTick = kotlinx.coroutines.flow.MutableStateFlow(0).also { t -> app.dspStore.onChange { t.value++ } }
+    private val sound by lazy { SoundBridge(app.dspStore, { app.player?.ui?.value?.dsp ?: com.fidelis.dsp.DspSettings() }, { player().setDsp(it) }) }
 
     private fun playerFlow(f: (com.fidelis.desktop.player.PlayerUi) -> Any): Flow<Any?> =
         app.player?.ui?.map(f) ?: flow { emit(null) }
@@ -250,6 +259,12 @@ class DesktopBridgeApi(private val app: DesktopApp) : BridgeApi {
         "theme.styles" -> com.fidelis.design.ThemeStyle.forPlatform(com.fidelis.design.Platform.WINDOWS).map { mapOf("name" to it.name, "label" to it.label, "blurb" to it.blurb) }
         "theme.colors" -> com.fidelis.design.Tokens.of(com.fidelis.design.ThemeStyle.valueOf(p.str("style")), com.fidelis.design.Platform.WINDOWS, p.bool("dark")).colors
         // the bridge itself
+        // sound (processing; off is the bit-perfect path)
+        "sound.options" -> SoundBridge.options
+        "sound.set" -> sound.set(p)
+        "sound.graphic" -> sound.graphic(sound.gains(p), p.bool("on"))
+        "sound.importAutoEq" -> sound.importAutoEq(p.str("path"))
+        "sound.deletePreset" -> sound.deletePreset(p.str("name"))
         // playlists, favourites and history
         "playlists.list" -> playlists.list()
         "playlists.open" -> playlists.open(p["id"]?.jsonPrimitive?.longOrNull, p.strOrNull("kind"))

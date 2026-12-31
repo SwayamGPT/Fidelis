@@ -44,10 +44,13 @@ try
         Thread.Sleep(500);
         Activate(Find("search-signin"));
         var query = Retry(() => Find("search-query", 2) is { IsEnabled: true } q ? q : null, TimeSpan.FromSeconds(30));
-        Check(query is not null, "signed in to the stand-in Soulseek network");
+        if (query is null) Shot("search-signin-failed");
+        Check(query is not null, $"signed in to the stand-in Soulseek network (status: \"{window.FindFirstDescendant(cf => cf.ByAutomationId("search-status"))?.Name}\")");
+        if (query is null) return;
         Type(query, "Night Signal");
         Thread.Sleep(500);
-        Activate(Find("search-go"));
+        var go = Retry(() => Find("search-go", 2) is { IsEnabled: true } g ? g : null, TimeSpan.FromSeconds(10));
+        Activate(go);
         var hit = Retry(() => Find("search-results", 2)?.FindFirstDescendant(cf => cf.ByControlType(ControlType.ListItem)), TimeSpan.FromSeconds(60));
         Check(hit is not null, "the search found the shared album");
         Activate(hit);
@@ -105,6 +108,17 @@ try
             Thread.Sleep(300);
             Activate(Find("playlists-create"));
             Check(Retry(() => Find("playlists-list", 2)?.FindFirstDescendant(cf => cf.ByName("Smoke mix")), TimeSpan.FromSeconds(10)) is not null, "a new playlist appears");
+        }
+        if (page == "sound")
+        {
+            // The graphic EQ on: the page says the output is processed; off again: bit-perfect.
+            Activate(Find("sound-graphic", 15));
+            Check(Retry(() => Find("sound-state", 2) is { } st && st.Name.StartsWith("DSP on", StringComparison.Ordinal) ? st : null, TimeSpan.FromSeconds(10)) is not null,
+                $"the equaliser on: not bit-perfect (\"{TextOf("sound-state")}\")");
+            Shot("sound-eq-on");
+            Activate(Find("sound-graphic", 5));
+            Check(Retry(() => Find("sound-state", 2) is { } st && st.Name.StartsWith("DSP off", StringComparison.Ordinal) ? st : null, TimeSpan.FromSeconds(10)) is not null,
+                $"the equaliser off: bit-perfect again (\"{TextOf("sound-state")}\")");
         }
         if (page == "search")
         {

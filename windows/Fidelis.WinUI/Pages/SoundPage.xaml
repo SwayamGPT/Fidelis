@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="Fidelis.WinUI.Pages.SoundPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <ScrollViewer>
+        <StackPanel Padding="32,24" Spacing="20" MaxWidth="860" HorizontalAlignment="Left">
+            <StackPanel>
+                <TextBlock Text="Sound" Style="{StaticResource TitleTextBlockStyle}" />
+                <TextBlock x:Name="DeviceName" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+            </StackPanel>
+
+            <StackPanel Spacing="4">
+                <ToggleSwitch x:Name="Processing" Toggled="OnProcessing" AutomationProperties.AutomationId="sound-processing" AutomationProperties.Name="Processing" />
+                <TextBlock x:Name="PathState" TextWrapping="Wrap" AutomationProperties.AutomationId="sound-state" />
+                <TextBlock TextWrapping="Wrap" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                           Text="Settings are kept per output device. Processing is 64-bit float; integer output gets TPDF dither." />
+            </StackPanel>
+
+            <!-- Graphic equaliser -->
+            <StackPanel Spacing="8">
+                <TextBlock Text="Equaliser" Style="{StaticResource SubtitleTextBlockStyle}" />
+                <ToggleSwitch x:Name="GraphicOn" Header="10-band graphic equaliser" Toggled="OnGraphicOn" AutomationProperties.AutomationId="sound-graphic" />
+                <TextBlock x:Name="ImportedNote" TextWrapping="Wrap" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Visibility="Collapsed" />
+                <StackPanel x:Name="GraphicPresets" Orientation="Horizontal" Spacing="6" />
+                <Grid x:Name="Bands" ColumnSpacing="4" Height="220" HorizontalAlignment="Left" />
+                <StackPanel Orientation="Horizontal" Spacing="12">
+                    <TextBlock x:Name="GraphicPreamp" VerticalAlignment="Center" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    <Button Content="Reset" Click="OnGraphicReset" />
+                </StackPanel>
+            </StackPanel>
+
+            <!-- Imported presets (AutoEQ / Equalizer APO) -->
+            <StackPanel Spacing="8">
+                <TextBlock Text="Parametric EQ" Style="{StaticResource SubtitleTextBlockStyle}" />
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <ComboBox x:Name="Presets" MinWidth="240" SelectionChanged="OnPreset" AutomationProperties.Name="Preset" />
+                    <Button Content="Import AutoEQ…" Click="OnImport" />
+                    <Button x:Name="DeletePreset" Content="Delete preset" Click="OnDeletePreset" />
+                </StackPanel>
+                <StackPanel x:Name="PresetDetail" Spacing="4">
+                    <Slider x:Name="Preamp" Header="Preamp" Minimum="-24" Maximum="0" StepFrequency="0.5" MaxWidth="480" HorizontalAlignment="Left" MinWidth="360"
+                            PointerCaptureLost="OnPreampDone" KeyUp="OnPreampKey" />
+                    <TextBlock x:Name="ClipWarning" TextWrapping="Wrap" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource SystemFillColorCautionBrush}" />
+                    <StackPanel x:Name="Filters" />
+                </StackPanel>
+            </StackPanel>
+
+            <!-- The rest of the chain -->
+            <StackPanel Spacing="12">
+                <TextBlock Text="Processing" Style="{StaticResource SubtitleTextBlockStyle}" />
+                <ComboBox x:Name="Rate" Header="Output rate" MinWidth="280" SelectionChanged="OnRate" />
+                <ComboBox x:Name="Quality" Header="Resampling quality" MinWidth="280" SelectionChanged="OnQuality" DisplayMemberPath="Label" />
+                <StackPanel Orientation="Horizontal" Spacing="16">
+                    <CheckBox x:Name="Dither" Content="Dither" Click="OnDither" />
+                    <CheckBox x:Name="Shaped" Content="noise-shaped" Click="OnShaped" />
+                    <CheckBox x:Name="Limiter" Content="True-peak limiter (-1 dBTP)" Click="OnLimiter" />
+                </StackPanel>
+                <ComboBox x:Name="Normalize" Header="Normalise" MinWidth="280" SelectionChanged="OnNormalize" DisplayMemberPath="Label" />
+                <ComboBox x:Name="Channels" Header="Channels" MinWidth="280" SelectionChanged="OnChannels" DisplayMemberPath="Label" />
+            </StackPanel>
+        </StackPanel>
+    </ScrollViewer>
+</Page>

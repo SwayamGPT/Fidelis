@@ -128,6 +128,10 @@ class BridgeTest {
             "spotifyPlayback" to com.fidelis.spotify.StreamingState(connected = true, playing = true, item = spotifyItem, positionMs = 61_000, device = "DESKTOP"),
             "playlists" to listOf(com.fidelis.library.PlaylistInfo(1, "Favourites", 3, true), com.fidelis.library.PlaylistInfo(2, "Mix", 12, false)),
             "playlist" to PlaylistView(2, "Mix", false, listOf(PlaylistTrack(10, "Song 1", "Band", "path:C:\\Music\\1.flac"), PlaylistTrack(11, "Elsewhere", "Band", null))),
+            "sound" to SoundBridge.view(com.fidelis.dsp.DspSettings(enabled = true, preset = com.fidelis.dsp.EqPreset("My Phones", -6.5,
+                listOf(com.fidelis.dsp.EqFilter(com.fidelis.dsp.FilterType.PEAKING, 105.0, 5.5, 0.7), com.fidelis.dsp.EqFilter(com.fidelis.dsp.FilterType.HIGH_SHELF, 10000.0, -3.0, 0.7, enabled = false))),
+                outputRate = 96000), "USB DAC", true, listOf(com.fidelis.dsp.EqPreset("My Phones"))),
+            "sound-options" to SoundBridge.options,
             "updates-idle" to DesktopUpdate.Idle,
             "updates-uptodate" to DesktopUpdate.UpToDate("0.0.13"),
             "updates-failed" to DesktopUpdate.Failed("offline"),
@@ -136,7 +140,7 @@ class BridgeTest {
             // Every enum the C# models mirror, so a new value on either side fails a test.
             "enums" to mapOf("PlayState" to PlayState.entries, "RepeatMode" to com.fidelis.playback.RepeatMode.entries,
                 "Session" to com.fidelis.spotify.Session.entries, "SessionKind" to com.fidelis.dj.SessionKind.entries,
-                "IdeaStage" to com.fidelis.djmodel.IdeaStage.entries),
+                "IdeaStage" to com.fidelis.djmodel.IdeaStage.entries, "FilterType" to com.fidelis.dsp.FilterType.entries),
         )
     }
 

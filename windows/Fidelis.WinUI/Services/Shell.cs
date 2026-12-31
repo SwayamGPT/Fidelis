@@ -24,6 +24,7 @@ public sealed partial class Shell : ObservableObject
     [ObservableProperty] private SearchView? search;
     [ObservableProperty] private SpotifyState? spotify;
     [ObservableProperty] private SpotifyPlayback? spotifyPlayback;
+    [ObservableProperty] private SoundView? sound;
     /// <summary>Something to tell the user (a failed command, the engine stopping); shown in the info bar.</summary>
     [ObservableProperty] private string? notice;
     /// <summary>The current notice is news (something done), not a problem.</summary>
@@ -56,6 +57,7 @@ public sealed partial class Shell : ObservableObject
         await c.SubscribeNullableAsync<SearchView>(Topics.Search, s => On(() => Search = s));
         await c.SubscribeAsync<SpotifyState>(Topics.Spotify, s => On(() => Spotify = s));
         await c.SubscribeAsync<SpotifyPlayback>(Topics.SpotifyPlayback, s => On(() => SpotifyPlayback = s));
+        await c.SubscribeAsync<SoundView>(Topics.Sound, s => On(() => Sound = s));
     }
 
     private void On(Action a) { if (ui.HasThreadAccess) a(); else ui.TryEnqueue(() => a()); }
@@ -75,6 +77,20 @@ public sealed partial class Shell : ObservableObject
     public async Task<string?> AskAsync(string method, object? parameters = null)
     {
         try { return host.Client is { } c ? (await c.CallAsync(method, parameters)).ToString() : null; }
+        catch (CoreCallException e) { Notice = e.CoreMessage; return null; }
+    }
+
+    /// <summary>A command that answers true or false (JSON true/false, never compared as text).</summary>
+    public async Task<bool?> AskBoolAsync(string method, object? parameters = null)
+    {
+        try { return host.Client is { } c && await c.CallAsync(method, parameters) is { ValueKind: System.Text.Json.JsonValueKind.True or System.Text.Json.JsonValueKind.False } e ? e.GetBoolean() : null; }
+        catch (CoreCallException e) { Notice = e.CoreMessage; return null; }
+    }
+
+    /// <summary>A command that answers a whole number (an id, a count).</summary>
+    public async Task<long?> AskLongAsync(string method, object? parameters = null)
+    {
+        try { return host.Client is { } c && await c.CallAsync(method, parameters) is { ValueKind: System.Text.Json.JsonValueKind.Number } e ? e.GetInt64() : null; }
         catch (CoreCallException e) { Notice = e.CoreMessage; return null; }
     }
 

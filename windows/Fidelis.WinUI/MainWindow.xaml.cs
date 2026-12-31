@@ -85,6 +85,7 @@ public sealed partial class MainWindow : Window
             case "downloads": Pages.Navigate(typeof(DownloadsPage)); break;
             case "spotify": Pages.Navigate(typeof(SpotifyPage)); break;
             case "playlists": Pages.Navigate(typeof(PlaylistsPage)); break;
+            case "sound": Pages.Navigate(typeof(SoundPage)); break;
             case null: break;
             default:
                 var item = Nav.MenuItems.OfType<NavigationViewItem>().FirstOrDefault(i => (string)i.Tag == tag);

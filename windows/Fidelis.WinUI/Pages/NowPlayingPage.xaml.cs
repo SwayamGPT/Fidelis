@@ -26,7 +26,7 @@ public sealed partial class NowPlayingPage : Page
 
     private async Task ShowFavouriteAsync(string key)
     {
-        var on = await App.Shell.AskQuietAsync("favourite.get", new { key }) == "true";
+        var on = await App.Shell.AskBoolAsync("favourite.get", new { key }) == true;
         if (key != shownTrack) return;
         Favourite.IsChecked = on;
         Favourite.Content = on ? "♥ Favourite" : "♡ Favourite";
@@ -35,7 +35,7 @@ public sealed partial class NowPlayingPage : Page
     private async void OnFavourite(object sender, RoutedEventArgs e)
     {
         if (shownTrack is not { } key) return;
-        await App.Shell.AskAsync("favourite.toggle", new { key });
+        await App.Shell.AskBoolAsync("favourite.toggle", new { key });
         await ShowFavouriteAsync(key);
     }
 
