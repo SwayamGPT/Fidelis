@@ -37,6 +37,7 @@ import com.fidelis.acquisition.DownloadSettings
 import com.fidelis.player.acquire.AcquireController
 import com.fidelis.player.acquire.TorrentController
 import com.fidelis.torrent.TorrentSettings
+import com.fidelis.torrent.discovery.BuiltInIndexerCatalog
 import com.fidelis.torrent.discovery.RelevanceFilter
 import com.fidelis.player.ui.theme.Fx
 import com.fidelis.player.ui.theme.fxCard
@@ -126,7 +127,20 @@ fun TorrentPreferences() {
     }
     t.error?.let { Text(it, color = Fx.c.error, style = MaterialTheme.typography.bodySmall) }
     if (!s.enabled) return
-    Row2("Search the Internet Archive", "Music on archive.org (live recordings, netlabels, Creative Commons, public domain and more); a licence is shown when the item states one.") { Switch(s.archiveEnabled, { v -> set { it.copy(archiveEnabled = v) } }) }
+    Text("Built-in music sources", style = MaterialTheme.typography.titleSmall)
+    BuiltInIndexerCatalog.providers.forEach { provider ->
+        val enabled = provider.id in s.enabledBuiltInIndexerIds
+        Row2(provider.name, provider.description + " " + provider.rightsNote) {
+            Switch(enabled, { on ->
+                set { current -> current.copy(
+                    builtInIndexerIds = current.enabledBuiltInIndexerIds.toMutableSet().apply {
+                        if (on) add(provider.id) else remove(provider.id)
+                    },
+                    archiveEnabled = if (provider.id == "archive.org") on else current.archiveEnabled,
+                ) }
+            })
+        }
+    }
     Row2("Seed new torrents", "Only while Fidelis is open or a transfer is running; Android does not allow seeding in the background indefinitely.") { Switch(s.seedByDefault, { v -> set { it.copy(seedByDefault = v) } }) }
     Row2("Use mobile data", "Off: torrent transfers wait for Wi-Fi.") { Switch(s.mobileData, { v -> set { it.copy(mobileData = v) } }) }
     Row2("Allow LAN peers", null) { Switch(s.allowLan, { v -> set { it.copy(allowLan = v) } }) }

@@ -17,9 +17,9 @@ import java.net.InetAddress
 
 /**
  * The built-in discovery source: the Internet Archive (archive.org), through its documented public
- * Advanced Search API: every audio item it holds (live recordings in `etree`, netlabels, Creative
- * Commons and public-domain audio, and everything else uploaded as audio). A licence is shown when the
- * item states one; many do not, and that does not hide them. Each item has an official
+ * Advanced Search API. Only items with a recognised public-domain / Creative Commons licence or the
+ * Live Music Archive's band-authorised `etree` collection are surfaced. Unknown or unsupported rights
+ * are excluded. Each item has an official
  * `.torrent` (`/download/<id>/<id>_archive.torrent`), seeded by the Archive. Fidelis asks only what the
  * user searched (no crawling), identifies itself, and keeps requests small.
  */
@@ -37,7 +37,7 @@ class ArchiveSource(
 
     override suspend fun capabilities() = DiscoveryCaps(musicSearch = true, musicParams = setOf("q", "artist", "album"), audioCategories = emptySet(), maxResults = MAX_RESULTS)
 
-    /** The Advanced Search query: audio items matching the user's words (no licence requirement). */
+    /** The Advanced Search query is audio-only; recognised rights are enforced on the parsed results. */
     fun searchUrl(q: MusicQuery): HttpUrl {
         fun quote(s: String) = "\"" + s.replace("\\", " ").replace("\"", " ").trim() + "\""
         val terms = listOfNotNull(q.artist?.takeIf { it.isNotBlank() }?.let { "creator:(${quote(it)})" },
@@ -58,6 +58,7 @@ class ArchiveSource(
         }
         if (r.code !in 200..299) throw TorznabException("the Internet Archive answered HTTP ${r.code}", TorznabException.Kind.NETWORK)
         for (item in parse(r.body.toString(Charsets.UTF_8))) {
+            if (!hasAllowedRights(item)) continue
             if (!item.lossless && !(allowLossy() && item.lossy)) continue
             emit(DiscoveryResult(
                 title = listOfNotNull(item.creator, item.title, item.date?.take(10)).joinToString(" – "),
@@ -154,6 +155,12 @@ class ArchiveSource(
                 ItemFile(name, size, md5, length?.takeIf { it > 0 }, strings(o["title"]).firstOrNull()?.take(300), track)
             }.sortedWith(compareBy({ it.track ?: Int.MAX_VALUE }, { it.name }))
         }
+
+        /** Rights gate for built-in discovery: never offer items with unknown or unsupported rights. */
+        fun hasAllowedRights(item: Item): Boolean =
+            item.licence == "Public domain" ||
+                item.licence?.startsWith("CC ") == true ||
+                item.licence == "Live recording shared with the band's permission"
 
         /** What the user is told about an item's licence. */
         fun licence(url: String?, collections: List<String>): String? = when {
