@@ -39,7 +39,14 @@ public class ContractTests
     }
     [Fact] public void Dj() { var d = BridgeJson.Read<DjState>(Fixture("dj")); Assert.Equal(SessionKind.MIX, d.Kind); Assert.Contains("New to you", Assert.Single(d.Picks).Reasons); Assert.Equal(8, Assert.Single(d.Past).Played); Assert.True(d.StartsAfterCurrent); }
     [Fact] public void DjModel() { var m = BridgeJson.Read<DjModelState>(Fixture("djModel")); Assert.Equal("qwen3-1.7b", m.Downloading); Assert.Equal("Qwen3 1.7B", Assert.Single(m.Offered).Name); }
-    [Fact] public void Spotify() => Assert.True(BridgeJson.Read<SpotifyState>(Fixture("spotify")).BuiltIn);
+    [Fact] public void Spotify()
+    {
+        var s = BridgeJson.Read<SpotifyState>(Fixture("spotify"));
+        Assert.True(s.BuiltIn);
+        Assert.Equal(["Band", "Guest"], Assert.Single(s.Results).Artists);
+        var p = BridgeJson.Read<SpotifyPlayback>(Fixture("spotifyPlayback"));
+        Assert.Equal("Song 1", p.Item?.Title); Assert.Equal(61_000, p.PositionMs);
+    }
 
     [Fact] public void Updates()
     {

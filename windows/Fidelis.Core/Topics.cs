@@ -12,5 +12,6 @@ public static class Topics
     public const string Dj = "dj";              // DjState
     public const string DjModel = "djModel";    // DjModelState
     public const string Spotify = "spotify";    // SpotifyState
+    public const string SpotifyPlayback = "spotifyPlayback"; // SpotifyPlayback, twice a second
     public const string Updates = "updates";    // UpdateState
 }

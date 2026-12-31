@@ -42,6 +42,8 @@ public sealed partial class MainWindow : Window
                 case nameof(Shell.Player): ShowPlayer(); break;
                 case nameof(Shell.Position): ShowPosition(); break;
                 case nameof(Shell.Notice): ShowNotice(); break;
+                case nameof(Shell.App) or nameof(Shell.SpotifyPlayback): ShowSpotify(); break;
+                case nameof(Shell.Acquire): ShowAcquireMessage(); break;
             }
         };
         ApplyLook();
@@ -81,6 +83,7 @@ public sealed partial class MainWindow : Window
             case "dj": Pages.Navigate(typeof(DjPage)); break;
             case "search": Pages.Navigate(typeof(SearchPage)); break;
             case "downloads": Pages.Navigate(typeof(DownloadsPage)); break;
+            case "spotify": Pages.Navigate(typeof(SpotifyPage)); break;
             case null: break;
             default:
                 var item = Nav.MenuItems.OfType<NavigationViewItem>().FirstOrDefault(i => (string)i.Tag == tag);
@@ -141,6 +144,24 @@ public sealed partial class MainWindow : Window
     {
         var next = (shell?.Player?.Repeat ?? RepeatMode.OFF) switch { RepeatMode.OFF => RepeatMode.ALL, RepeatMode.ALL => RepeatMode.ONE, _ => RepeatMode.OFF };
         shell?.Run("player.setRepeat", new { mode = next.ToString() });
+    }
+
+    /// <summary>While Spotify plays, its own bar (attribution, link back) takes the player bar's place.</summary>
+    private void ShowSpotify()
+    {
+        var p = shell?.SpotifyPlayback;
+        var on = shell?.App?.Session == Session.SPOTIFY && p?.Item is not null;
+        SpotifyBar.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+        LocalBar.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
+        if (on) SpotifyBar.Show(p!);
+    }
+
+    /// <summary>A message from downloads (imported, failed): shown once, then dismissed in the core.</summary>
+    private void ShowAcquireMessage()
+    {
+        if (shell?.Acquire?.Message is not { } m) return;
+        shell.Inform(m);
+        shell.Run("acquire.dismissMessage");
     }
 
     private void ShowNotice()

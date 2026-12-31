@@ -225,8 +225,41 @@ public sealed record SpotifyState
     public required bool BuiltIn { get; init; }
     public required bool LoggedIn { get; init; }
     public required bool Busy { get; init; }
-    public required JsonElement Results { get; init; }
+    public required IReadOnlyList<SpotifyItem> Results { get; init; }
     public required string? Message { get; init; }
+}
+
+/// <summary>A track from Spotify's search (live, never saved to the library).</summary>
+public sealed record SpotifyItem
+{
+    public required string Uri { get; init; }
+    public required string Title { get; init; }
+    public required IReadOnlyList<string> Artists { get; init; }
+    public required string Album { get; init; }
+    public required string? CoverUrl { get; init; }
+    public required long DurationMs { get; init; }
+    /// <summary>The item on Spotify (shown as "Open in Spotify", as Spotify's terms ask).</summary>
+    public required string Link { get; init; }
+}
+
+/// <summary>What the Spotify app is playing, under Fidelis' remote control (spotifyPlayback topic).</summary>
+public sealed record SpotifyPlayback
+{
+    public required bool Connected { get; init; }
+    public required bool Playing { get; init; }
+    public required SpotifyItem? Item { get; init; }
+    public required long PositionMs { get; init; }
+    public required string? Device { get; init; }
+    public required string? Error { get; init; }
+}
+
+/// <summary>The one-time Spotify dashboard values (spotify.setup).</summary>
+public sealed record SpotifySetup
+{
+    public required string DesktopRedirect { get; init; }
+    public required string AndroidRedirect { get; init; }
+    public required string AndroidPackage { get; init; }
+    public required string DashboardUrl { get; init; }
 }
 
 /// <summary>The Soulseek side (search, downloads, sharing) and BitTorrent, as one state.</summary>

@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="Fidelis.WinUI.Controls.SpotifyBar"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <!-- Spotify gets its own surface with attribution and a link back; it never shares the local player bar. -->
+    <Grid Padding="16,10" ColumnSpacing="16" BorderThickness="0,1,0,0" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" />
+        </Grid.ColumnDefinitions>
+        <Border Width="72" Height="72" CornerRadius="6" Background="{ThemeResource ControlFillColorSecondaryBrush}">
+            <Image x:Name="Cover" Stretch="UniformToFill" />
+        </Border>
+        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+            <TextBlock x:Name="Title" Style="{StaticResource BodyStrongTextBlockStyle}" TextTrimming="CharacterEllipsis" AutomationProperties.AutomationId="spotify-bar-title" />
+            <TextBlock x:Name="Artists" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis" />
+            <Grid ColumnSpacing="8">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                <TextBlock x:Name="Elapsed" Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center" />
+                <Slider x:Name="Seek" Grid.Column="1" Minimum="0" IsThumbToolTipEnabled="False" AutomationProperties.Name="Spotify position"
+                        PointerCaptureLost="OnSeekReleased" KeyUp="OnSeekKey" />
+                <TextBlock x:Name="Total" Grid.Column="2" Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center" />
+            </Grid>
+            <StackPanel Orientation="Horizontal" Spacing="12">
+                <TextBlock Text="Spotify" FontWeight="Bold" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" VerticalAlignment="Center" />
+                <TextBlock x:Name="Attribution" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorTertiaryBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                <HyperlinkButton x:Name="Open" Content="Open in Spotify" Padding="4,0" Click="OnOpen" />
+            </StackPanel>
+        </StackPanel>
+        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+            <Button ToolTipService.ToolTip="Previous" AutomationProperties.Name="Previous" Click="OnPrevious"><FontIcon Glyph="&#xE892;" FontSize="14" /></Button>
+            <Button x:Name="Toggle" Style="{StaticResource AccentButtonStyle}" MinWidth="72" Click="OnToggle" />
+            <Button ToolTipService.ToolTip="Next" AutomationProperties.Name="Next" Click="OnNext"><FontIcon Glyph="&#xE893;" FontSize="14" /></Button>
+        </StackPanel>
+    </Grid>
+</UserControl>

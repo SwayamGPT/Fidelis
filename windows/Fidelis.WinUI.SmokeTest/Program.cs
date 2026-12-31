@@ -28,6 +28,35 @@ try
         else if (e.Patterns.SelectionItem.IsSupported) e.Patterns.SelectionItem.Pattern.Select();
         else e.Click();
     }
+    // FIDELIS_SLSK_SERVER points the core at the stand-in Soulseek network (DemoSoulseek.kt): one peer sharing a 24/96 album.
+    bool demoSoulseek = !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("FIDELIS_SLSK_SERVER"));
+    void Type(AutomationElement? e, string text)
+    {
+        if (e is null) return;
+        if (e.Patterns.Value.IsSupported && !e.Patterns.Value.Pattern.IsReadOnly) e.Patterns.Value.Pattern.SetValue(text);
+        else { e.Focus(); FlaUI.Core.Input.Keyboard.Type(text); }
+    }
+    void SoulseekRoundTrip()
+    {
+        Type(Find("search-user"), "fidelis-ci");
+        Type(Find("search-password"), "pw");
+        Thread.Sleep(500);
+        Activate(Find("search-signin"));
+        var query = Retry(() => Find("search-query", 2) is { IsEnabled: true } q ? q : null, TimeSpan.FromSeconds(30));
+        Check(query is not null, "signed in to the stand-in Soulseek network");
+        Type(query, "Night Signal");
+        Thread.Sleep(500);
+        Activate(Find("search-go"));
+        var hit = Retry(() => Find("search-results", 2)?.FindFirstDescendant(cf => cf.ByControlType(ControlType.ListItem)), TimeSpan.FromSeconds(60));
+        Check(hit is not null, "the search found the shared album");
+        Activate(hit);
+        Thread.Sleep(2000);
+        Shot("search-results");
+        var download = Find("search-download", 10);
+        Check(download is not null && download.Name.StartsWith("Download album", StringComparison.Ordinal), $"the album can be downloaded (\"{download?.Name}\")");
+        Activate(download);
+        Thread.Sleep(1000);
+    }
     void Shot(string name) { Thread.Sleep(700); Capture.Element(window).ToFile(Path.Combine(shots, name + ".png")); Console.WriteLine("SHOT " + name); }
 
     // The engine started and loaded the test folder.
@@ -61,7 +90,17 @@ try
             Activate(start);
             Thread.Sleep(3000);
         }
-        if (page == "search") Check(Find("search-user", 10) is not null, "Search asks to sign in to Soulseek (no account on CI)");
+        if (page == "search")
+        {
+            Check(Find("search-user", 10) is not null, "Search asks to sign in to Soulseek");
+            if (demoSoulseek) SoulseekRoundTrip();
+        }
+        if (page == "downloads" && demoSoulseek)
+        {
+            // The album goes through download, full decode and MD5 check, tagging and import.
+            var done = Retry(() => window.FindAllDescendants(cf => cf.ByControlType(ControlType.Text)).FirstOrDefault(t => t.Name.StartsWith("In your library", StringComparison.Ordinal)), TimeSpan.FromSeconds(120));
+            Check(done is not null, "the downloaded album was verified and is in the library");
+        }
         Shot("page-" + page);
     }
 

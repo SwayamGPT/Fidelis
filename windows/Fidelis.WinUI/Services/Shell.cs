@@ -23,6 +23,7 @@ public sealed partial class Shell : ObservableObject
     [ObservableProperty] private AcquireState? acquire;
     [ObservableProperty] private SearchView? search;
     [ObservableProperty] private SpotifyState? spotify;
+    [ObservableProperty] private SpotifyPlayback? spotifyPlayback;
     /// <summary>Something to tell the user (a failed command, the engine stopping); shown in the info bar.</summary>
     [ObservableProperty] private string? notice;
     /// <summary>The current notice is news (something done), not a problem.</summary>
@@ -54,6 +55,7 @@ public sealed partial class Shell : ObservableObject
         await c.SubscribeAsync<AcquireState>(Topics.Acquire, s => On(() => Acquire = s));
         await c.SubscribeNullableAsync<SearchView>(Topics.Search, s => On(() => Search = s));
         await c.SubscribeAsync<SpotifyState>(Topics.Spotify, s => On(() => Spotify = s));
+        await c.SubscribeAsync<SpotifyPlayback>(Topics.SpotifyPlayback, s => On(() => SpotifyPlayback = s));
     }
 
     private void On(Action a) { if (ui.HasThreadAccess) a(); else ui.TryEnqueue(() => a()); }

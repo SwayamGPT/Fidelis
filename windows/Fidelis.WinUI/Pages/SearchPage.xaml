@@ -21,9 +21,9 @@
                 <TextBlock TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                            Text="Fidelis has its own Soulseek client: no slskd, no hub. New to Soulseek? Pick a username and password; the account is created on first sign-in. Soulseek cannot reset passwords. The password is sealed with Windows' data protection on this PC." />
                 <TextBox x:Name="User" Header="Username" TextChanged="OnSignInText" AutomationProperties.AutomationId="search-user" />
-                <PasswordBox x:Name="Password" Header="Password" PasswordChanged="OnSignInText" KeyDown="OnPasswordKey" />
+                <PasswordBox x:Name="Password" Header="Password" AutomationProperties.AutomationId="search-password" PasswordChanged="OnSignInText" KeyDown="OnPasswordKey" />
                 <TextBlock x:Name="LoginError" TextWrapping="Wrap" Foreground="{ThemeResource SystemFillColorCriticalBrush}" Visibility="Collapsed" />
-                <Button x:Name="SignIn" Content="Sign in" Style="{StaticResource AccentButtonStyle}" IsEnabled="False" Click="OnSignIn" />
+                <Button x:Name="SignIn" Content="Sign in" AutomationProperties.AutomationId="search-signin" Style="{StaticResource AccentButtonStyle}" IsEnabled="False" Click="OnSignIn" />
                 <TextBlock x:Name="ShareNote" TextWrapping="Wrap" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
             </StackPanel>
         </Border>
@@ -32,7 +32,7 @@
         <StackPanel x:Name="SearchRow" Grid.Row="1" Orientation="Horizontal" Spacing="12">
             <TextBox x:Name="Query" PlaceholderText="Artist, album or track" Width="480" KeyDown="OnQueryKey" TextChanged="OnQueryText"
                      AutomationProperties.AutomationId="search-query" AutomationProperties.Name="Search Soulseek" />
-            <Button x:Name="Go" Content="Search" Style="{StaticResource AccentButtonStyle}" Click="OnSearch" IsEnabled="False" />
+            <Button x:Name="Go" Content="Search" AutomationProperties.AutomationId="search-go" Style="{StaticResource AccentButtonStyle}" Click="OnSearch" IsEnabled="False" />
             <ToggleButton x:Name="LosslessOnly" Content="Lossless only" IsChecked="True" Click="OnLossless" />
         </StackPanel>
         <ProgressBar x:Name="Busy" Grid.Row="2" IsIndeterminate="True" Visibility="Collapsed" />

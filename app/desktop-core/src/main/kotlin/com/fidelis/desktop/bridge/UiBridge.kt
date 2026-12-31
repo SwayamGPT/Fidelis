@@ -129,6 +129,8 @@ class DesktopBridgeApi(private val app: DesktopApp) : BridgeApi {
         "dj" to { app.dj.ui },
         "djModel" to { app.djModel.ui },
         "spotify" to { app.spotify.ui },
+        // What the Spotify app is playing (the provider changes on login and logout, so it is read each time).
+        "spotifyPlayback" to { flow { while (true) { emit(app.spotify.provider?.state?.value ?: com.fidelis.spotify.StreamingState()); kotlinx.coroutines.delay(500) } } },
         "updates" to { app.updates.state },
     )
 
@@ -232,6 +234,12 @@ class DesktopBridgeApi(private val app: DesktopApp) : BridgeApi {
         "spotify.logout" -> app.spotify.logout()
         "spotify.search" -> app.spotifySearch(p.str("query"))
         "spotify.toggle" -> app.toggleSpotify()
+        "spotify.play" -> app.playSpotify(app.spotify.ui.value.results.firstOrNull { it.uri == p.str("uri") } ?: error("that result is gone"))
+        "spotify.setup" -> com.fidelis.spotify.SpotifySetup.let { mapOf("desktopRedirect" to it.DESKTOP_REDIRECT, "androidRedirect" to it.ANDROID_REDIRECT,
+            "androidPackage" to it.ANDROID_PACKAGE, "dashboardUrl" to it.DASHBOARD_URL) }
+        "spotify.previous" -> app.spotifyAction { it.previous() }
+        "spotify.next" -> app.spotifyAction { it.next() }
+        "spotify.seek" -> p.long("ms").let { ms -> app.spotifyAction { it.seek(ms) } }
         "spotify.setClientId" -> app.setSpotifyClientId(p.str("id"))
         // updates
         "updates.check" -> app.updates.check()

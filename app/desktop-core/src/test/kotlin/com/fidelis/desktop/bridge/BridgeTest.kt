@@ -34,6 +34,8 @@ import kotlin.test.assertTrue
 import kotlin.test.fail
 
 class BridgeTest {
+    private val spotifyItem = com.fidelis.spotify.SpotifyItem("spotify:track:1", "Song 1", listOf("Band", "Guest"), "Album", "https://i.scdn.co/image/x", 200_000, "https://open.spotify.com/track/1")
+
     /** A bridge over [api] with a pipe each way; lines from the core land in [out]. */
     private class Rig(api: BridgeApi) {
         val toCore = PipedOutputStream(); private val coreIn = PipedInputStream(toCore, 1 shl 16)
@@ -122,7 +124,8 @@ class BridgeTest {
             "djModel" to DesktopModelUi(offered = com.fidelis.djmodel.Catalog.load().models.filter { it.id == "qwen3-1.7b" }, downloading = "qwen3-1.7b", progress = 0.42f,
                 ideas = listOf(com.fidelis.djmodel.Idea(com.fidelis.djmodel.Suggestion("Northern Static", "Glass Avenue", "Similar mood"), com.fidelis.djmodel.IdeaStage.FOUND_IN_SEARCH, canPlay = true, where = "Soulseek")),
                 intro = "Next, Song 2 by Band.", introNote = null),
-            "spotify" to SpotifyUi(clientId = "abc", builtIn = true),
+            "spotify" to SpotifyUi(clientId = "abc", builtIn = true, loggedIn = true, results = listOf(spotifyItem)),
+            "spotifyPlayback" to com.fidelis.spotify.StreamingState(connected = true, playing = true, item = spotifyItem, positionMs = 61_000, device = "DESKTOP"),
             "updates-idle" to DesktopUpdate.Idle,
             "updates-uptodate" to DesktopUpdate.UpToDate("0.0.13"),
             "updates-failed" to DesktopUpdate.Failed("offline"),

@@ -1,0 +1,19 @@
+{
+    "connected": true,
+    "playing": true,
+    "item": {
+        "uri": "spotify:track:1",
+        "title": "Song 1",
+        "artists": [
+            "Band",
+            "Guest"
+        ],
+        "album": "Album",
+        "coverUrl": "https://i.scdn.co/image/x",
+        "durationMs": 200000,
+        "link": "https://open.spotify.com/track/1"
+    },
+    "positionMs": 61000,
+    "device": "DESKTOP",
+    "error": null
+}

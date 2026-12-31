@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="Fidelis.WinUI.Pages.SpotifyPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Grid Padding="32,24,32,16" RowSpacing="12">
+        <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
+        <TextBlock Text="Spotify" Style="{StaticResource TitleTextBlockStyle}" />
+
+        <!-- Not set up / not connected -->
+        <ScrollViewer x:Name="SetupPanel" Grid.Row="1" Grid.RowSpan="2" Visibility="Collapsed">
+            <StackPanel Spacing="12" MaxWidth="760" HorizontalAlignment="Left">
+                <TextBlock x:Name="SetupIntro" TextWrapping="Wrap" />
+                <StackPanel x:Name="ClientIdPanel" Spacing="8" Visibility="Collapsed">
+                    <TextBlock TextWrapping="Wrap" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                               Text="This build has no Spotify Client ID. Add the repository variable SPOTIFY_CLIENT_ID on GitHub and release again, or paste the Client ID here." />
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <TextBox x:Name="ClientId" Header="Client ID" Width="420" TextChanged="OnClientIdText" />
+                        <Button x:Name="SaveId" Content="Save" IsEnabled="False" VerticalAlignment="Bottom" Click="OnSaveId" />
+                    </StackPanel>
+                </StackPanel>
+                <Button x:Name="Connect" Style="{StaticResource AccentButtonStyle}" Click="OnConnect" Visibility="Collapsed" AutomationProperties.AutomationId="spotify-connect" />
+                <TextBlock x:Name="Message" TextWrapping="Wrap" Foreground="{ThemeResource SystemFillColorCautionBrush}" Visibility="Collapsed" />
+
+                <Border Padding="20" CornerRadius="8" Margin="0,8,0,0"
+                        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                    <StackPanel Spacing="8">
+                        <TextBlock Text="One-time Spotify dashboard setup" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                        <TextBlock TextWrapping="Wrap" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                   Text="In your app at developer.spotify.com → Settings → Edit, add these Redirect URIs, then Save. If login fails with &quot;Invalid redirect URI&quot;, this is what's missing." />
+                        <StackPanel x:Name="SetupRows" Spacing="4" />
+                        <TextBlock TextWrapping="Wrap" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                   Text="The Android package's SHA-1 fingerprint is in each GitHub release's notes and on the phone's Spotify screen." />
+                        <HyperlinkButton x:Name="Dashboard" Content="Open the Spotify dashboard" Click="OnDashboard" />
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+
+        <!-- Connected -->
+        <StackPanel x:Name="SearchRow" Grid.Row="1" Spacing="4" Visibility="Collapsed">
+            <StackPanel Orientation="Horizontal" Spacing="8">
+                <TextBox x:Name="Query" PlaceholderText="Search Spotify" Width="420" KeyDown="OnQueryKey" TextChanged="OnQueryText" AutomationProperties.Name="Search Spotify" />
+                <Button x:Name="Go" Content="Search" Style="{StaticResource AccentButtonStyle}" IsEnabled="False" Click="OnSearch" />
+                <Button Content="Disconnect" Click="OnDisconnect" />
+            </StackPanel>
+            <TextBlock Text="Results come live from Spotify and are not saved to your library." Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+            <TextBlock x:Name="ResultMessage" TextWrapping="Wrap" Foreground="{ThemeResource SystemFillColorCautionBrush}" Visibility="Collapsed" />
+        </StackPanel>
+        <ListView x:Name="Results" Grid.Row="2" SelectionMode="None" IsItemClickEnabled="True" ItemClick="OnPlay" Visibility="Collapsed" />
+    </Grid>
+</Page>
