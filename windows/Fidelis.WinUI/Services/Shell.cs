@@ -80,8 +80,8 @@ public sealed partial class Shell : ObservableObject
             try { a(); }
             catch (Exception e)
             {
-                App.LogCrash(e);
-                try { Notice = $"Something on this page failed ({e.GetType().Name}: {e.Message}); details are in {App.CrashLogPath()}."; } catch (Exception) { }
+                Fidelis.WinUI.App.LogCrash(e);
+                try { Notice = $"Something on this page failed ({e.GetType().Name}: {e.Message}); details are in {Fidelis.WinUI.App.CrashLogPath()}."; } catch (Exception) { }
             }
         }
         if (ui.HasThreadAccess) Safe(); else ui.TryEnqueue(Safe);
