@@ -23,6 +23,9 @@ object NowPlayingArt {
     @Volatile private var key: String? = null
     @Volatile var bitmap: Bitmap? = null; private set
 
+    /** The cover of track [id] if it is the one loaded (never the previous track's while the next one loads). */
+    fun bitmapFor(id: String?): Bitmap? = if (id != null && key == id) bitmap else null
+
     /** Loads the cover of [item] (off the main thread), at most 512 px. Returns null when the file has none. */
     fun load(item: QueueItem): Bitmap? {
         if (key == item.id) return bitmap
@@ -39,9 +42,13 @@ object NowPlayingArt {
     }
 }
 
-/** Home-screen widget: cover, title, artist and controls; tapping the cover or title opens Fidelis. */
+/**
+ * Home-screen widget: the cover, title, artist and album, the controls, and a background made from the cover (its
+ * colours, softened and darkened so white text stays readable). The last song is kept on disk, so the widget still
+ * shows it after Android closes the app. Tapping the cover or the text opens Fidelis.
+ */
 class PlayerWidget : AppWidgetProvider() {
-    override fun onUpdate(ctx: Context, mgr: AppWidgetManager, ids: IntArray) = push(ctx, last)
+    override fun onUpdate(ctx: Context, mgr: AppWidgetManager, ids: IntArray) = push(ctx, current(ctx))
 
     override fun onReceive(ctx: Context, intent: Intent) {
         when (intent.action) {
@@ -54,34 +61,114 @@ class PlayerWidget : AppWidgetProvider() {
         }
     }
 
-    data class State(val title: String, val artist: String, val playing: Boolean, val art: Bitmap?)
+    data class State(val title: String, val artist: String, val playing: Boolean, val art: Bitmap?, val album: String = "", val key: String? = null)
 
     companion object {
         const val ACTION_TOGGLE = "com.fidelis.player.widget.TOGGLE"
         const val ACTION_NEXT = "com.fidelis.player.widget.NEXT"
         const val ACTION_PREV = "com.fidelis.player.widget.PREV"
-        @Volatile private var last = State("Fidelis", "Tap to open", false, null)
+        private val EMPTY = State("Fidelis", "Tap to open", false, null)
+        @Volatile private var last: State? = null
+        /** The covers drawn for [drawnFor] (the cover and background are made once per track, not on every update). */
+        @Volatile private var drawnFor: String? = null
+        @Volatile private var drawn: Pair<Bitmap, Bitmap>? = null
+
+        private fun prefs(ctx: Context) = ctx.getSharedPreferences("widget", Context.MODE_PRIVATE)
+        private fun artFile(ctx: Context) = java.io.File(ctx.filesDir, "widget-art.png")
+
+        /** What the widget shows now: the last pushed state, or the one saved before Android closed the app. */
+        fun current(ctx: Context): State = last ?: run {
+            val p = prefs(ctx)
+            val title = p.getString("title", null) ?: return@run EMPTY
+            val art = artFile(ctx).takeIf { it.isFile }?.let { runCatching { BitmapFactory.decodeFile(it.path) }.getOrNull() }
+            State(title, p.getString("artist", "") ?: "", false, art, p.getString("album", "") ?: "", p.getString("key", null))
+        }
+
+        /** Saves the song (and its cover, once per track) so the widget survives the app being closed. */
+        private fun save(ctx: Context, s: State, previous: State?) {
+            if (s.key == null) return
+            prefs(ctx).edit().putString("title", s.title).putString("artist", s.artist).putString("album", s.album).putString("key", s.key).apply()
+            if (previous?.key == s.key && (previous.art != null) == (s.art != null)) return
+            val f = artFile(ctx)
+            if (s.art == null) f.delete()
+            else runCatching {
+                val tmp = java.io.File(f.path + ".tmp")
+                tmp.outputStream().use { Bitmap.createScaledBitmap(s.art, 256, 256, true).compress(Bitmap.CompressFormat.PNG, 100, it) }
+                tmp.renameTo(f)
+            }
+        }
 
         private fun pi(ctx: Context, action: String, code: Int) = PendingIntent.getBroadcast(ctx, code,
             Intent(ctx, PlayerWidget::class.java).setAction(action), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
 
         /** Redraws every Fidelis widget. Cheap when nothing is placed. */
         fun push(ctx: Context, s: State) {
+            val previous = last
             last = s
+            runCatching { save(ctx, s, previous) }
             val mgr = AppWidgetManager.getInstance(ctx)
             val ids = runCatching { mgr.getAppWidgetIds(ComponentName(ctx, PlayerWidget::class.java)) }.getOrNull() ?: return
             if (ids.isEmpty()) return
+            mgr.updateAppWidget(ids, views(ctx, s))
+        }
+
+        /** The widget's views for [s] (also rendered by the screenshot test). */
+        fun views(ctx: Context, s: State): RemoteViews {
             val v = RemoteViews(ctx.packageName, R.layout.widget_player)
             v.setTextViewText(R.id.widget_title, s.title)
             v.setTextViewText(R.id.widget_artist, s.artist)
-            if (s.art != null) v.setImageViewBitmap(R.id.widget_art, Bitmap.createScaledBitmap(s.art, 192, 192, true)) else v.setImageViewResource(R.id.widget_art, R.mipmap.ic_launcher)
+            v.setTextViewText(R.id.widget_album, s.album)
+            v.setViewVisibility(R.id.widget_album, if (s.album.isBlank()) android.view.View.GONE else android.view.View.VISIBLE)
+            val art = s.art
+            if (art != null) {
+                val id = s.key ?: s.title
+                val (cover, bg) = drawn?.takeIf { drawnFor == id } ?: (rounded(art, 264, 28f) to background(art, 800, 352, 60f)).also { drawn = it; drawnFor = id }
+                v.setImageViewBitmap(R.id.widget_art, cover)
+                v.setImageViewBitmap(R.id.widget_bg, bg)
+            } else {
+                v.setImageViewResource(R.id.widget_art, R.mipmap.ic_launcher)
+                v.setImageViewResource(R.id.widget_bg, R.drawable.widget_bg)
+            }
             v.setImageViewResource(R.id.widget_toggle, if (s.playing) R.drawable.ic_ctl_pause else R.drawable.ic_ctl_play)
+            v.setContentDescription(R.id.widget_toggle, if (s.playing) "Pause" else "Play")
             v.setOnClickPendingIntent(R.id.widget_toggle, pi(ctx, ACTION_TOGGLE, 1))
             v.setOnClickPendingIntent(R.id.widget_next, pi(ctx, ACTION_NEXT, 2))
             v.setOnClickPendingIntent(R.id.widget_prev, pi(ctx, ACTION_PREV, 3))
             val open = PendingIntent.getActivity(ctx, 4, Intent(ctx, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
-            v.setOnClickPendingIntent(R.id.widget_art, open); v.setOnClickPendingIntent(R.id.widget_title, open)
-            mgr.updateAppWidget(ids, v)
+            v.setOnClickPendingIntent(R.id.widget_art, open); v.setOnClickPendingIntent(R.id.widget_title, open); v.setOnClickPendingIntent(R.id.widget_artist, open)
+            return v
+        }
+
+        /** The cover, square, with rounded corners (widgets cannot clip an image themselves on every Android version). */
+        fun rounded(src: Bitmap, side: Int, radius: Float): Bitmap {
+            val out = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888)
+            val c = Canvas(out)
+            val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+            c.drawRoundRect(android.graphics.RectF(0f, 0f, side.toFloat(), side.toFloat()), radius, radius, p)
+            p.xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.SRC_IN)
+            val sq = minOf(src.width, src.height)
+            c.drawBitmap(src, Rect((src.width - sq) / 2, (src.height - sq) / 2, (src.width + sq) / 2, (src.height + sq) / 2), Rect(0, 0, side, side), p)
+            return out
+        }
+
+        /**
+         * The background from the cover: its colours, blurred (shrunk to a few pixels and stretched back), washed with
+         * its accent and darkened toward the text side so white text always reads; rounded like the system's widgets.
+         */
+        fun background(src: Bitmap, w: Int, h: Int, radius: Float): Bitmap {
+            val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            val c = Canvas(out)
+            val clip = android.graphics.Path().apply { addRoundRect(android.graphics.RectF(0f, 0f, w.toFloat(), h.toFloat()), radius, radius, android.graphics.Path.Direction.CW) }
+            c.clipPath(clip)
+            val small = Bitmap.createScaledBitmap(src, 48, 48, true)
+            val accent = com.fidelis.playback.ArtPalette.accent(IntArray(48 * 48).also { small.getPixels(it, 0, 48, 0, 0, 48, 48) })
+            // Two passes of shrinking make a smooth blur without RenderScript.
+            val blurred = Bitmap.createScaledBitmap(Bitmap.createScaledBitmap(src, 8, 4, true), w / 8, h / 8, true)
+            c.drawBitmap(blurred, null, Rect(0, 0, w, h), Paint(Paint.FILTER_BITMAP_FLAG))
+            c.drawColor((accent and 0x00FFFFFF) or 0x59000000)
+            val shade = android.graphics.LinearGradient(0f, 0f, w.toFloat(), 0f, intArrayOf(0x4D000000, 0x99000000.toInt()), null, android.graphics.Shader.TileMode.CLAMP)
+            c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), Paint().apply { shader = shade })
+            return out
         }
     }
 }

@@ -642,7 +642,7 @@ class PlayerService : Service() {
                 main.removeCallbacks(idleRelease)
                 if (state != PlayState.PLAYING) main.postDelayed(idleRelease, 15_000)
                 main.removeCallbacks(clearLockArt)
-                if (state == PlayState.PLAYING) _ui.value.queue.getOrNull(_ui.value.index)?.let { item -> NowPlayingArt.bitmap?.let { b -> collectionsIo.execute { LockScreenArt.show(this@PlayerService, item.id, b) } } }
+                if (state == PlayState.PLAYING) _ui.value.queue.getOrNull(_ui.value.index)?.let { item -> NowPlayingArt.bitmapFor(item.id)?.let { b -> collectionsIo.execute { LockScreenArt.show(this@PlayerService, item.id, b) } } }
                 else main.postDelayed(clearLockArt, if (state == PlayState.PAUSED) 30_000 else 0)
             }
             if (state == PlayState.PLAYING) scheduleVerify(1500)
@@ -852,9 +852,10 @@ class PlayerService : Service() {
             .putString(MediaMetadata.METADATA_KEY_ARTIST, item?.artist ?: "")
             .putString(MediaMetadata.METADATA_KEY_ALBUM, item?.album ?: "")
             .putLong(MediaMetadata.METADATA_KEY_DURATION, s.durationMs)
-            .apply { NowPlayingArt.bitmap?.let { putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, it); putBitmap(MediaMetadata.METADATA_KEY_ART, it) } }
+            .apply { NowPlayingArt.bitmapFor(item?.id)?.let { putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, it); putBitmap(MediaMetadata.METADATA_KEY_ART, it) } }
             .build())
-        PlayerWidget.push(this, PlayerWidget.State(item?.title ?: "Fidelis", item?.artist ?: "Tap to open", s.state == PlayState.PLAYING, NowPlayingArt.bitmap))
+        PlayerWidget.push(this, if (item == null) PlayerWidget.current(this).copy(playing = false)
+            else PlayerWidget.State(item.title, item.artist, s.state == PlayState.PLAYING, NowPlayingArt.bitmapFor(item.id), item.album, item.id))
         val st = when (s.state) {
             PlayState.PLAYING -> PlaybackState.STATE_PLAYING; PlayState.PAUSED -> PlaybackState.STATE_PAUSED
             PlayState.BUFFERING, PlayState.RETRY_REQUIRED -> PlaybackState.STATE_BUFFERING
@@ -880,7 +881,7 @@ class PlayerService : Service() {
             .setContentTitle(item?.title ?: "Fidelis")
             .setContentText(listOfNotNull(item?.artist, s.plan?.source?.toString()).joinToString(" · "))
             .setContentIntent(session.controller.sessionActivity)
-            .setLargeIcon(NowPlayingArt.bitmap)
+            .setLargeIcon(NowPlayingArt.bitmapFor(_ui.value.queue.getOrNull(_ui.value.index)?.id))
             .addAction(Notification.Action.Builder(android.graphics.drawable.Icon.createWithResource(this, R.drawable.ic_ctl_prev), "Previous", controlIntent(PlayerWidget.ACTION_PREV, 11)).build())
             .addAction(Notification.Action.Builder(android.graphics.drawable.Icon.createWithResource(this, if (playing) R.drawable.ic_ctl_pause else R.drawable.ic_ctl_play),
                 if (playing) "Pause" else "Play", controlIntent(PlayerWidget.ACTION_TOGGLE, 12)).build())
