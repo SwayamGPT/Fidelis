@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.net.InetAddress
 
 /** One user-configured Torznab endpoint (e.g. a local Jackett or Prowlarr). Never bundled. */
@@ -24,6 +25,22 @@ data class TorznabConfig(
          * would cross the internet unencrypted. (The client checks the resolved addresses again when it connects.)
          */
         fun remotePlainHttp(url: String): Boolean = url.trim().startsWith("http://", ignoreCase = true) && !LOCAL.containsMatchIn(url.trim())
+
+        /**
+         * What is probably wrong with an indexer address, in words, or null when it looks like a Torznab feed.
+         * The common mistake is a Prowlarr or Jackett server address (http://192.168.1.10) instead of one
+         * indexer's feed (http://192.168.1.10:9696/1/api).
+         */
+        fun addressHint(url: String): String? {
+            val u = url.trim().toHttpUrlOrNull() ?: return null
+            val noPath = u.encodedPath.trim('/').isEmpty()
+            val defaultPort = u.port == 80 || u.port == 443
+            return when {
+                noPath && defaultPort -> "This is a server address, not an indexer's feed. For Prowlarr use Import from Prowlarr with http://${u.host}:9696; for Jackett copy an indexer's Torznab feed link (port 9117)."
+                noPath -> "This is a server address, not an indexer's feed. For Prowlarr use Import from Prowlarr with this address; for Jackett copy an indexer's Torznab feed link."
+                else -> null
+            }
+        }
     }
 }
 

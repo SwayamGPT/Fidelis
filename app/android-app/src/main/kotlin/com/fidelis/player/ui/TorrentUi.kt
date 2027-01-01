@@ -150,7 +150,10 @@ fun TorrentPreferences() {
     Text("Torznab indexers (keys kept in the Android Keystore)", style = MaterialTheme.typography.titleSmall)
     s.indexers.forEachIndexed { i, ix ->
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) { Text(ix.name); Text(ix.url, style = MaterialTheme.typography.bodySmall, color = Fx.c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            Column(Modifier.weight(1f)) {
+                Text(ix.name); Text(ix.url, style = MaterialTheme.typography.bodySmall, color = Fx.c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                com.fidelis.torrent.discovery.TorznabConfig.addressHint(ix.url)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Fx.c.error) }
+            }
             TextButton(onClick = { set { it.copy(indexers = it.indexers.filterIndexed { k, _ -> k != i }) } }) { Text("Remove") }
         }
     }
@@ -159,6 +162,7 @@ fun TorrentPreferences() {
     OutlinedTextField(url, { url = it }, label = { Text("Torznab URL (https)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
     OutlinedTextField(key, { key = it }, label = { Text("API key") }, singleLine = true, modifier = Modifier.fillMaxWidth(), visualTransformation = PasswordVisualTransformation())
     val remoteHttp = TorrentController.remoteHttp(url)
+    com.fidelis.torrent.discovery.TorznabConfig.addressHint(url)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Fx.c.error) }
     var confirm by remember { mutableStateOf(false) }
     if (remoteHttp && key.isNotBlank()) Row2("Plain HTTP to a remote indexer", "The key would travel unencrypted.") { Switch(confirm, { confirm = it }) }
     OutlinedButton(enabled = name.isNotBlank() && (url.startsWith("https://") || url.startsWith("http://")) && (!remoteHttp || key.isBlank() || confirm), onClick = {

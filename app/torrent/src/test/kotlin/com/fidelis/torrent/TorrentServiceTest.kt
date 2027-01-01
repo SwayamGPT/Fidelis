@@ -71,6 +71,16 @@ class TorrentServiceTest {
     }
 
     @Test
+    fun an_unreachable_home_address_says_why_and_which_port() {
+        val e = java.net.SocketTimeoutException("failed to connect to /10.230.180.2 (port 80) from /192.0.0.2 (port 58088) after 20000ms: isConnected failed: ETIMEDOUT (Connection timed out)")
+        val why = SearchErrors.describe(com.fidelis.torrent.discovery.TorznabException(SearchErrors.describe(e), com.fidelis.torrent.discovery.TorznabException.Kind.NETWORK))
+        assertTrue(why.startsWith("could not reach 10.230.180.2:80"), why)
+        assertTrue("same Wi-Fi" in why && "9696" in why, why)
+        val remote = SearchErrors.describe(java.net.ConnectException("failed to connect to /8.8.8.8 (port 9696) from /1.2.3.4 (port 1): ECONNREFUSED"))
+        assertTrue("running and reachable" in remote && "Wi-Fi" !in remote && "9696" !in remote.substringAfter("reachable"), remote)
+    }
+
+    @Test
     fun an_indexer_set_to_https_on_a_plain_http_server_does_not_stop_the_other_sources() {
         val docs = """{"response":{"docs":[{"identifier":"some_album_flac","title":"An Album","creator":"Somebody","format":["Flac"]}]}}""".toByteArray()
         val server = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0).apply {
