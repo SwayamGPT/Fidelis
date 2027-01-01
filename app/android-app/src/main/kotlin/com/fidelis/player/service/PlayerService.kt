@@ -423,12 +423,35 @@ class PlayerService : Service() {
 
     /** Adds or removes the playing track from Favourites. */
     fun toggleFavourite() {
-        val id = _ui.value.queue.getOrNull(_ui.value.index)?.id ?: return
-        collectionsIo.execute { trackFor(id)?.let { t -> val on = collections.toggleFavourite(t); _ui.update { it.copy(favourite = on) } } }
+        val item = _ui.value.queue.getOrNull(_ui.value.index) ?: return
+        collectionsIo.execute {
+            val t = trackFor(item.id)
+            when {
+                t != null -> { val on = collections.toggleFavourite(t); _ui.update { it.copy(favourite = on) } }
+                // A streamed song: liking it saves it to the library, and it joins Favourites once imported.
+                item.stream != null && !_ui.value.favourite -> { com.fidelis.player.acquire.AcquireController.saveStream(item, favourite = true); _ui.update { it.copy(favourite = true) } }
+            }
+        }
+    }
+
+    /** Adds the song playing now to playlist [id]: at once from the library, or once a streamed song is saved. */
+    fun addCurrentToPlaylist(id: Long) {
+        val item = _ui.value.queue.getOrNull(_ui.value.index) ?: return
+        collectionsIo.execute {
+            val t = trackFor(item.id)
+            if (t != null) collections.add(id, listOf(t))
+            else if (item.stream != null) com.fidelis.player.acquire.AcquireController.saveStream(item, playlist = id)
+        }
     }
 
     private fun onTrackForCollections(item: QueueItem, mode: String?) = collectionsIo.execute {
-        val t = trackFor(item.id) ?: run { _ui.update { it.copy(favourite = false) }; return@execute }
+        val t = trackFor(item.id) ?: run {
+            // A streamed song already on its way to Favourites shows as liked.
+            val src = com.fidelis.player.acquire.StreamingController.hub?.saveSource(item)
+            val path = (src as? com.fidelis.torrent.stream.StreamingHub.SaveSource.Soulseek)?.path
+            val liked = path != null && com.fidelis.player.acquire.AcquireController.saves.pending().any { it.path == path && it.favourite }
+            _ui.update { it.copy(favourite = liked) }; return@execute
+        }
         _ui.update { it.copy(favourite = collections.isFavourite(t)) }
     }
 

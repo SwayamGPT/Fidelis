@@ -152,6 +152,26 @@ class TorrentService(
         return AddSheet(gid, provider.group(gid)?.title, files)
     }
 
+    /**
+     * Save to library for an Internet Archive or BitTorrent stream: the Add sheet of its torrent (an Archive
+     * item's official `.torrent`) and the one file that is the streamed song. Blocking; call it off the UI thread.
+     */
+    fun sheetForStream(src: com.fidelis.torrent.stream.StreamingHub.SaveSource): Pair<AddSheet, TorrentFile> = when (src) {
+        is com.fidelis.torrent.stream.StreamingHub.SaveSource.Archive -> {
+            val a = archive()
+            val sheet = addTorrentFile(a.fetchTorrent(a.torrentUrl(src.identifier).toString()), src.identifier)
+            val f = sheet.files.firstOrNull { (it.path == src.file || it.path.endsWith("/" + src.file)) && it.length == src.size }
+                ?: sheet.files.firstOrNull { it.path.substringAfterLast('/') == src.file.substringAfterLast('/') && it.length == src.size }
+                ?: error("the Archive's torrent does not list this file")
+            sheet to f
+        }
+        is com.fidelis.torrent.stream.StreamingHub.SaveSource.Torrent -> {
+            val sheet = src.torrent?.let { addTorrentFile(it) } ?: addMagnet(src.magnet ?: error("no .torrent or magnet for this stream"))
+            sheet to (sheet.files.firstOrNull { it.index == src.file } ?: error("the torrent does not list this file"))
+        }
+        is com.fidelis.torrent.stream.StreamingHub.SaveSource.Soulseek -> error("Soulseek songs are saved through Soulseek")
+    }
+
     /** A discovery result chosen by the user: its `.torrent` is fetched safely, or its magnet used. */
     fun addResult(r: DiscoveryResult, source: com.fidelis.torrent.discovery.DiscoverySource?): AddSheet = when {
         r.torrentUrl != null && source is com.fidelis.torrent.discovery.TorrentFetcher -> when (val f = source.fetch(r.torrentUrl)) {

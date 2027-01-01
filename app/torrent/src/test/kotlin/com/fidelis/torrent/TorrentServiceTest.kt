@@ -4,6 +4,7 @@ import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import com.fidelis.acquisition.DownloadSettings
 import com.fidelis.library.Library
 import kotlin.io.path.createTempDirectory
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -42,6 +43,31 @@ class TorrentServiceTest {
         assertEquals(d, DownloadSettings.decode(d.encode()))
         assertEquals(listOf("WAV", "FLAC"), d.formatPolicy.order, "unknown codecs are dropped from the order")
         assertTrue(d.shareSettings.onlyVerified)
+    }
+
+    @Test
+    fun a_streamed_archive_or_torrent_song_resolves_to_its_one_file_for_saving() {
+        val fake = FakeTorrentEngine(payload)
+        val itemTorrent = torrent("item/01 Intro.mp3", "item/01 Intro.flac", "item/02 Song.flac")
+        val server = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/download/item/item_archive.torrent") { ex -> ex.sendResponseHeaders(200, itemTorrent.size.toLong()); ex.responseBody.use { it.write(itemTorrent) } }
+            start()
+        }
+        try {
+            val archive = com.fidelis.torrent.discovery.ArchiveSource("http://127.0.0.1:${server.address.port}".toHttpUrl(), testLocal = true)
+            val svc = TorrentService(lib.db, dir.resolve("state2"), payload, TorrentSettings(enabled = true), archiveSource = { archive }, openEngine = { fake })
+            // The fake engine lists Album/01.flac (1000 B), Album/02.flac (2000 B) and Album/cover.jpg.
+            val (sheet, f) = svc.sheetForStream(com.fidelis.torrent.stream.StreamingHub.SaveSource.Archive("item", "02.flac", 2000))
+            assertEquals("Album/02.flac", f.path, "the Archive's own torrent, and only the streamed file")
+            assertEquals(3, sheet.files.size)
+            assertTrue(fake.calls.any { it.startsWith("add ") }, "the item's torrent was fetched and added")
+            assertFailsWith<IllegalStateException>("same name, other size: not the streamed file") {
+                svc.sheetForStream(com.fidelis.torrent.stream.StreamingHub.SaveSource.Archive("item", "02.flac", 5))
+            }
+            val (_, g) = svc.sheetForStream(com.fidelis.torrent.stream.StreamingHub.SaveSource.Torrent("ab", 0, 1000, itemTorrent, null))
+            assertEquals("Album/01.flac", g.path, "a torrent stream saves the file it streamed")
+            svc.close()
+        } finally { server.stop(0) }
     }
 
     @Test

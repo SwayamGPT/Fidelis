@@ -183,6 +183,16 @@ object TorrentController {
         TransferJobService.schedule(app, _ui.value.settings.mobileData, audio.sumOf { it.length })
     }
 
+    /**
+     * Save to library for an Internet Archive or BitTorrent stream: only the streamed song's file is downloaded
+     * (the Archive item's official torrent, or the stream's own). [picked] gets its path and size first.
+     */
+    fun saveStream(src: com.fidelis.torrent.stream.StreamingHub.SaveSource, picked: (String, Long) -> Unit) = work("Saving") { t ->
+        val (sheet, f) = t.sheetForStream(src)
+        picked(f.path, f.length)
+        pick(sheet, setOf(f.index), _ui.value.settings.seedByDefault)
+    }
+
     /** After a Task Manager stop: the user's Resume. */
     fun resumeAfterUserStop() { setStopped(false, false); TransferJobService.schedule(app, _ui.value.settings.mobileData, 0) }
 

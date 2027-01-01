@@ -36,6 +36,9 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import kotlinx.coroutines.launch
@@ -213,6 +216,9 @@ private fun PlayerDetails(svc: PlayerService, ui: PlayerUiState, title: String, 
         var sleepOpen by remember { mutableStateOf(false) }
         Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = svc::toggleFavourite) { Text(if (ui.favourite) "♥" else "♡", color = if (ui.favourite) accentColor else Fx.c.textSecondary, style = MaterialTheme.typography.titleLarge) }
+            var playlistOpen by remember { mutableStateOf(false) }
+            IconButton(onClick = { playlistOpen = true }) { Text("+", color = Fx.c.textSecondary, style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { contentDescription = "Add to playlist" }) }
+            if (playlistOpen) PlaylistPicker(svc.collections, onPick = { svc.addCurrentToPlaylist(it) }) { playlistOpen = false }
             IconButton(onClick = { queueOpen = true }) { Icon(FIcons.Queue, "Queue", tint = Fx.c.textSecondary) }
             Box {
                 IconButton(onClick = { sleepOpen = true }) { Icon(FIcons.Timer, "Sleep timer", tint = if (ui.sleepAt != null || ui.sleepAtTrackEnd) accent else Fx.c.textSecondary) }
@@ -248,8 +254,25 @@ fun StreamStrip(ui: PlayerUiState, service: com.fidelis.player.service.PlayerSer
     val hub = com.fidelis.player.acquire.StreamingController.hub ?: return
     val item = ui.queue.getOrNull(ui.index) ?: return
     val label = hub.label(item, ui.state) ?: return
-    StreamStripView(label, ui.state, hub.bufferedSeconds(item), hub.status(item)?.note, hub.streamInfo(item), hub.soulseekSource(item) != null,
-        onRetry = { service?.retryStream() }, onSave = { com.fidelis.player.acquire.AcquireController.saveStreamed(item) })
+    StreamStripView(label, ui.state, hub.bufferedSeconds(item), hub.status(item)?.note, hub.streamInfo(item), hub.saveSource(item) != null,
+        onRetry = { service?.retryStream() }, onSave = { com.fidelis.player.acquire.AcquireController.saveStream(item) })
+}
+
+/** Picks a playlist (or makes a new one) for the song playing now; a streamed song is saved first. */
+@Composable
+fun PlaylistPicker(collections: com.fidelis.library.Collections, onPick: (Long) -> Unit, onClose: () -> Unit) {
+    val lists = remember { collections.playlists().filter { it.name != "Favourites" } }
+    var name by remember { mutableStateOf("") }
+    androidx.compose.material3.AlertDialog(onDismissRequest = onClose, containerColor = Fx.c.surfaceOverlay,
+        title = { Text("Add to playlist") },
+        text = {
+            Column {
+                lists.forEach { p -> Text(p.name + " · ${p.entries}", Modifier.fillMaxWidth().clickable { onPick(p.id); onClose() }.padding(vertical = 10.dp)) }
+                OutlinedTextField(name, { name = it }, singleLine = true, placeholder = { Text("New playlist name") }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+            }
+        },
+        confirmButton = { TextButton(onClick = { if (name.isNotBlank()) { onPick(collections.create(name.trim())); onClose() } }, enabled = name.isNotBlank()) { Text("Create and add") } },
+        dismissButton = { TextButton(onClick = onClose) { Text("Cancel") } })
 }
 
 /** The stream strip from plain values (also rendered by the screenshot tests). */

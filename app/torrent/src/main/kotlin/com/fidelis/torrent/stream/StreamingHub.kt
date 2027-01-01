@@ -97,6 +97,30 @@ class StreamingHub(
         return Triple(r.user, r.path, r.size)
     }
 
+    /** Where a streamed item would be saved from (Save to library, Like, Add to playlist). */
+    sealed interface SaveSource {
+        val size: Long
+        data class Soulseek(val user: String, val path: String, override val size: Long) : SaveSource
+        data class Archive(val identifier: String, val file: String, override val size: Long) : SaveSource
+        data class Torrent(val infoHash: String, val file: Int, override val size: Long, val torrent: ByteArray?, val magnet: String?) : SaveSource
+    }
+
+    fun saveSource(item: QueueItem): SaveSource? {
+        val s = item.stream as? StreamItem ?: return null
+        return runCatching {
+            when (s.provider) {
+                "soulseek" -> SoulseekStreamProvider.Ref.decode(s.ref).let { SaveSource.Soulseek(it.user, it.path, it.size) }
+                "archive" -> ArchiveStreamProvider.Ref.decode(s.ref).let { SaveSource.Archive(it.identifier, it.file, it.size) }
+                "bittorrent" -> {
+                    val p = s.ref.split('\u001F')
+                    val reg = torrentProvider.registered(p[0]) ?: return null
+                    SaveSource.Torrent(p[0], p[1].toInt(), p[2].toLong(), reg.first, reg.second)
+                }
+                else -> null
+            }
+        }.getOrNull()
+    }
+
     /** Buffered seconds ahead, for the buffer bar; null when unknown. */
     fun bufferedSeconds(item: QueueItem): Double? = status(item)?.bufferedAheadSeconds
 

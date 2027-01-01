@@ -96,6 +96,6 @@ object NowPlayingViews {
             when (ui.state) { PlayState.SOURCE_UNAVAILABLE -> "error"; PlayState.RETRY_REQUIRED, PlayState.BUFFERING -> "warning"; else -> "ok" },
             hub.bufferedSeconds(item)?.let { "%.0f s buffered ahead".format(R, it) },
             hub.status(item)?.note?.takeIf { !label.contains(it) }, info,
-            ui.state == PlayState.RETRY_REQUIRED || ui.state == PlayState.SOURCE_UNAVAILABLE, hub.soulseekSource(item) != null)
+            ui.state == PlayState.RETRY_REQUIRED || ui.state == PlayState.SOURCE_UNAVAILABLE, hub.saveSource(item) != null)
     }
 }

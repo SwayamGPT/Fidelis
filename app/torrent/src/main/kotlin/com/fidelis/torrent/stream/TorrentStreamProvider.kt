@@ -39,6 +39,9 @@ class TorrentStreamProvider(private val engine: () -> TorrentEngine?) : DirectSt
         return listOf(infoHash.lowercase(), file.toString(), size.toString(), bitrateBps?.toString() ?: "").joinToString("\u001F")
     }
 
+    /** The .torrent bytes and magnet a stream of [infoHash] was registered with (for Save to library). */
+    fun registered(infoHash: String): Pair<ByteArray?, String?>? = registry[infoHash.lowercase()]?.let { it.torrent to it.magnet }
+
     private data class Ref(val infoHash: String, val file: Int, val size: Long, val bitrate: Long?)
     private fun parse(ref: String): Ref {
         val p = ref.split('\u001F')

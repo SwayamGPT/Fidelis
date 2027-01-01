@@ -237,7 +237,37 @@ object AcquireController {
         if (u.conditions.metered && !u.mobileDataAllowed) a.engine.pause("waiting for Wi-Fi") else a.engine.resume()
     }
 
-    fun refreshDownloads() { acquirer?.let { a -> _ui.update { it.copy(downloads = a.downloads(), diagnostics = a.client.stats.toString()) } } }
+    fun refreshDownloads() {
+        acquirer?.let { a ->
+            val list = a.downloads()
+            _ui.update { it.copy(downloads = list, diagnostics = a.client.stats.toString()) }
+            // Streamed songs the user saved, liked or added to a playlist join it once imported.
+            if (saves.pending().isNotEmpty()) scope.launch { runCatching { saves.reconcile(list) }.getOrNull()?.lastOrNull()?.let(::showMessage) }
+        }
+    }
+
+    /** Wishes for streamed songs that are still downloading (Save, Like, Add to playlist). */
+    val saves by lazy { com.fidelis.acquisition.SaveIntents(com.fidelis.player.library.LocalLibrary.get(app), File(app.filesDir, "save-intents.json")) }
+
+    /**
+     * Save a streamed song to the library, optionally liking it ([favourite]) or adding it to [playlist]: Soulseek
+     * songs through Soulseek (the streamed bytes are reused), Internet Archive and BitTorrent songs through the
+     * torrent engine. Playlists take it once it has been verified and imported.
+     */
+    fun saveStream(item: com.fidelis.playback.QueueItem, favourite: Boolean = false, playlist: Long? = null) = scope.launch {
+        val hub = StreamingController.hub ?: return@launch
+        val src = hub.saveSource(item) ?: run { showMessage("This song can't be saved"); return@launch }
+        fun wish(path: String, size: Long) = saves.add(com.fidelis.acquisition.SaveIntents.Intent(path, size, item.title, item.artist, favourite, setOfNotNull(playlist)))
+        val what = when { favourite -> "liked"; playlist != null -> "added to the playlist"; else -> "in your library" }
+        when (src) {
+            is com.fidelis.torrent.stream.StreamingHub.SaveSource.Soulseek -> {
+                if (acquirer == null) { showMessage("Sign in to Soulseek to save it"); return@launch }
+                wish(src.path, src.size); saveStreamed(item)
+                showMessage("Saving ${item.title}: it will be $what once downloaded")
+            }
+            else -> TorrentController.saveStream(src) { path, size -> wish(path, size); showMessage("Saving ${item.title}: it will be $what once downloaded") }
+        }
+    }
 
     fun search(query: String) {
         val a = acquirer ?: return
