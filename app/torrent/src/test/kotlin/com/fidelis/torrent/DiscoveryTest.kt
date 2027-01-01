@@ -97,6 +97,25 @@ class DiscoveryTest {
     }
 
     @Test
+    fun a_prowlarr_answer_starting_with_a_byte_order_mark_is_read() = runBlocking {
+        // Prowlarr and Jackett (.NET) start their XML with U+FEFF; it used to fail as "text outside the root element".
+        val bom = "\uFEFF"
+        val url = indexer { ex ->
+            val q = ex.requestURI.query ?: ""
+            if ("t=caps" in q) ex.reply(200, bom + caps)
+            else ex.reply(200, bom + rss(item("The Band - Album [FLAC]", 3040, "magnet:?xt=urn:btih:" + "a".repeat(40))))
+        }
+        val r = TorznabSource(TorznabConfig("Prowlarr", url, null)).search(MusicQuery(null, null, "band")).toList()
+        assertEquals(listOf("The Band - Album [FLAC]"), r.map { it.title })
+        // A web page (a server address instead of a feed) says so.
+        val page = indexer { ex -> ex.reply(200, "<!DOCTYPE html><html><body>Prowlarr</body></html>") }
+        val e = kotlin.test.assertFailsWith<com.fidelis.torrent.discovery.TorznabException> {
+            TorznabSource(TorznabConfig("Prowlarr", page, null)).search(MusicQuery(null, null, "band")).toList()
+        }
+        kotlin.test.assertTrue("web page" in (e.message ?: ""), e.message)
+    }
+
+    @Test
     fun results_are_classified_by_their_own_categories_and_file_lists() = runBlocking {
         lateinit var base: String
         val audioFiles = torrent("Album/01.flac", "Album/cover.jpg")

@@ -6,7 +6,9 @@ package com.fidelis.torrent.discovery
  * numeric references, and enforces hard limits before allocating: nesting depth, element count,
  * text per node and total input. Platform-independent (Android has no StAX).
  */
-class SafeXml(private val s: String, private val limits: Limits = Limits()) {
+class SafeXml(input: String, private val limits: Limits = Limits()) {
+    /** A leading byte-order mark (written by .NET servers such as Prowlarr and Jackett) is not content. */
+    private val s = input.removePrefix("\uFEFF")
     data class Limits(val maxDepth: Int = 32, val maxElements: Int = 50_000, val maxText: Int = 64 * 1024, val maxInput: Int = 5 * 1024 * 1024)
 
     sealed interface Event {
@@ -49,7 +51,9 @@ class SafeXml(private val s: String, private val limits: Limits = Limits()) {
                 if (stack.isEmpty()) throw XmlRejected("CDATA outside the root element")
                 f(Event.Text(s.substring(i + 9, e))); i = e + 3
             }
-            s.startsWith("<!", i) -> throw XmlRejected("DOCTYPE and declarations are not accepted")
+            s.startsWith("<!", i) -> throw XmlRejected(
+                if (s.regionMatches(i, "<!DOCTYPE html", 0, 14, ignoreCase = true)) "the address answered with a web page, not a Torznab feed: use the indexer's feed (for Prowlarr, http://<host>:9696/<id>/api, or Import from Prowlarr)"
+                else "DOCTYPE and declarations are not accepted")
             s.startsWith("<?", i) -> { val e = s.indexOf("?>", i + 2); if (e < 0) throw XmlRejected("unterminated processing instruction"); i = e + 2 }
             s.startsWith("</", i) -> {
                 val e = s.indexOf('>', i); if (e < 0) throw XmlRejected("unterminated end tag")
