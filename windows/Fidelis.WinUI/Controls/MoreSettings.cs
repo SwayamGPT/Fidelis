@@ -70,6 +70,8 @@ public sealed class MoreSettings : StackPanel
         playback.Children.Clear();
         var p = view?.Playback;
         if (p is null || view is null) { playback.Children.Add(Note("No audio engine on this computer.")); return; }
+        playback.Children.Add(Row("Autoplay", "When your queue ends, Fidelis keeps playing similar songs from your library, and learns from what you skip.",
+            Switch(p.Autoplay, on => Play(new { autoplay = on })), "settings-autoplay"));
         playback.Children.Add(Row("Crossfade", "Off keeps albums gapless.",
             Choice(p.CrossfadeMs, [0, 2000, 4000, 6000, 10000], ms => ms == 0 ? "Off (gapless)" : $"{ms / 1000} s", ms => Play(new { crossfadeMs = ms })), "settings-crossfade"));
         playback.Children.Add(Row("Buffer", "Larger buffers survive heavy load; smaller ones react faster.", Horizontal(

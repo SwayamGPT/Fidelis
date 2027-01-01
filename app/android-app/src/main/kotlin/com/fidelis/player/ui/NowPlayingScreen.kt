@@ -121,7 +121,7 @@ fun NowPlayingScreen(
                 sp != null && spUi?.session == com.fidelis.spotify.Session.SPOTIFY && spState != null && meta != null ->
                     Box(Modifier.fillMaxSize().padding(16.dp)) { SpotifyNowPlaying(sp, spState, meta) }
                 service == null || item == null -> EmptyState("Nothing playing", "Pick something from your library, or find it on Soulseek.", "Browse library", onBrowse)
-                else -> Player(service, ui, item.title, item.artist, item.album, art, size, lyricsUi)
+                else -> Player(service, ui, item.title, item.artist, if (com.fidelis.player.dj.DjController.autoplay.isAutoplay(item.id)) listOf("Autoplay", item.album).filter { it.isNotBlank() }.joinToString(" · ") else item.album, art, size, lyricsUi)
             }
         }
         // Full-screen synced lyrics.
@@ -524,7 +524,7 @@ private fun QueueSheet(svc: PlayerService, ui: PlayerUiState, onClose: () -> Uni
         }
         val listState = androidx.compose.foundation.lazy.rememberLazyListState(initialFirstVisibleItemIndex = ui.index.coerceAtLeast(0))
         Text("Drag ≡ to reorder · tap to play", style = MaterialTheme.typography.labelSmall, color = Fx.c.textTertiary, modifier = Modifier.padding(horizontal = 20.dp))
-        QueueList(ui.queue.mapIndexed { i, q -> QueueRow("${q.id}#$i", q.title, q.artist) }, ui.index,
+        QueueList(ui.queue.mapIndexed { i, q -> QueueRow("${q.id}#$i", q.title, com.fidelis.player.dj.DjController.autoplay.reasons[q.id]?.let { r -> "Autoplay · ${q.artist} · $r" } ?: q.artist) }, ui.index,
             onJump = { svc.jumpTo(it) }, onMove = { from, to -> svc.moveInQueue(from, to) }, onRemove = { svc.removeFromQueue(it) },
             modifier = Modifier.fillMaxWidth().padding(bottom = 24.dp), state = listState)
     }

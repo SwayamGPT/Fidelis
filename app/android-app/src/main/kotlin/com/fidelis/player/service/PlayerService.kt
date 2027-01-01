@@ -79,6 +79,8 @@ data class PlayerUiState(
     val crossfadeMs: Int = 0,
     /** What a notification sound does to the music (Settings → Playback), as saved. */
     val notificationBehaviour: String = "PAUSE",
+    /** Autoplay: when the queue runs out (repeat off), similar songs from the library keep playing. */
+    val autoplay: Boolean = true,
 )
 
 /** Direct USB (experimental): settings and, while Fidelis holds the DAC, its hardware volume. */
@@ -171,7 +173,12 @@ class PlayerService : Service() {
         super.onCreate()
         // The screens show these from the state, so it must start from what is saved (it started at 0, and choosing
         // "off" then changed nothing the screen could see: the button kept showing the old crossfade).
-        _ui.update { it.copy(crossfadeMs = crossfadeMs(), notificationBehaviour = notificationBehaviour().name) }
+        _ui.update { it.copy(crossfadeMs = crossfadeMs(), notificationBehaviour = notificationBehaviour().name,
+            autoplay = getSharedPreferences("playback", MODE_PRIVATE).getBoolean("autoplay", true)) }
+        com.fidelis.player.dj.DjController.autoplay.let { ap ->
+            ap.upcoming = { _ui.value.let { u -> u.queue.drop(u.index + 1).map { it.id } } }
+            ap.replaceUpcoming = { remove, add -> engine.replaceQueue(_ui.value.queue.filter { it.id !in remove } + add) }
+        }
         spotify = AndroidSpotify(this, object : LocalSession {
             override fun pauseLocal() = engine.pause()
             override fun localAudible() = _ui.value.state == PlayState.PLAYING
@@ -249,6 +256,7 @@ class PlayerService : Service() {
         originalQueue = items
         val shuffleOn = _ui.value.shuffle
         this.djSession = djSession
+        com.fidelis.player.dj.DjController.autoplay.reset()
         listens.queueSet(items.getOrNull(start)?.id, shuffleOn, djSession)
         val order = if (shuffleOn) com.fidelis.playback.QueueOrder.shuffled(items, start) else items
         val at = if (shuffleOn) 0 else start
@@ -523,6 +531,13 @@ class PlayerService : Service() {
     }
 
     fun crossfadeMs(): Int = getSharedPreferences("playback", MODE_PRIVATE).getInt("crossfade_ms", 0)
+    fun setAutoplay(on: Boolean) {
+        getSharedPreferences("playback", MODE_PRIVATE).edit().putBoolean("autoplay", on).apply()
+        _ui.update { it.copy(autoplay = on) }
+        // Turned on while the last song plays: top up now rather than at the next song.
+        val u = _ui.value
+        if (on) u.queue.getOrNull(u.index)?.let { com.fidelis.player.dj.DjController.autoplay.trackChanged(u.index, u.queue.map { it.id }, true, u.repeat == RepeatMode.OFF, djSession) { more -> engine.append(more) } }
+    }
     fun setCrossfade(ms: Int) {
         getSharedPreferences("playback", MODE_PRIVATE).edit().putInt("crossfade_ms", ms).apply()
         _ui.update { it.copy(crossfadeMs = ms) }
@@ -670,6 +685,7 @@ class PlayerService : Service() {
             listens.trackChanged(item.id, null, plan.mode.name)
             com.fidelis.player.dj.DjController.sessionReachedPlayback() // a session queued after a song has begun
             com.fidelis.player.dj.DjController.maybeExtend(index, _ui.value.queue.size, djSession) { more -> engine.append(more) }
+            _ui.value.let { u -> com.fidelis.player.dj.DjController.autoplay.trackChanged(index, u.queue.map { it.id }, u.autoplay, u.repeat == RepeatMode.OFF, djSession) { more -> engine.append(more) } }
             if (djSession != null && !item.id.startsWith("intro:")) collectionsIo.execute {
                 // The next pick's intro (spec §15): text always; spoken only between tracks, on shared outputs, if ready in time.
                 val fileId = trackFor(item.id)?.file_id

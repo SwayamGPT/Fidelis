@@ -57,6 +57,8 @@ data class PlayerUi(
     /** DSP settings of the current device (off = bit-perfect). */
     val dsp: DspSettings = DspSettings(),
     val signalPath: List<SignalStage> = emptyList(),
+    /** Songs Autoplay added to the queue: key → why it was picked. */
+    val autoplay: Map<String, String> = emptyMap(),
 ) {
     val current: DesktopTrack? get() = queue.getOrNull(index)
 }
@@ -220,11 +222,27 @@ class DesktopPlayer(
     /** The DJ session the queue comes from; [onDjTrack] lets the DJ extend it. */
     @Volatile var djSession: String? = null
     @Volatile var onDjTrack: ((index: Int, size: Int, session: String?) -> Unit)? = null
+    /** A new queue was set (Autoplay starts a new run from its end). */
+    @Volatile var onNewQueue: (() -> Unit)? = null
+    /** Autoplay (Settings → Playback): when the queue runs out with repeat off, similar library songs follow. */
+    @Volatile var autoplay: Boolean = java.util.prefs.Preferences.userRoot().node("fidelis/playback").getBoolean("autoplay", true)
+        set(v) { field = v; java.util.prefs.Preferences.userRoot().node("fidelis/playback").putBoolean("autoplay", v) }
+
+    fun markAutoplay(reasons: Map<String, String>) = _ui.update { it.copy(autoplay = reasons) }
+    /** Swaps the upcoming songs whose keys are in [remove] for [add] (Autoplay re-picking after a skip). */
+    fun swapUpcoming(remove: Set<String>, add: List<DesktopTrack>) {
+        val u = _ui.value
+        val q = u.queue.filter { it.key !in remove } + add
+        originalQueue = originalQueue.filter { it.key !in remove } + add
+        _ui.update { it.copy(queue = q) }
+        playback.replaceQueue(q.map { it.toQueueItem() })
+    }
 
     fun playQueue(tracks: List<DesktopTrack>, start: Int, djSession: String? = null) {
         originalQueue = tracks
         val shuffleOn = _ui.value.shuffle
         this.djSession = djSession
+        onNewQueue?.invoke()
         listens?.queueSet(tracks.getOrNull(start)?.key, shuffleOn, djSession)
         val order = if (shuffleOn) listOfNotNull(tracks.getOrNull(start)) + tracks.filterIndexed { i, _ -> i != start }.shuffled() else tracks
         val at = if (shuffleOn) 0 else start

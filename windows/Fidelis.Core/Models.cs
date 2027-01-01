@@ -162,6 +162,8 @@ public sealed record PlayerState
     public required JsonElement? Engine { get; init; }
     public required IReadOnlyDictionary<string, string> Md5 { get; init; }
     public required string? Error { get; init; }
+    /// <summary>Songs Autoplay added to the queue: key → why it was picked.</summary>
+    public required IReadOnlyDictionary<string, string> Autoplay { get; init; }
     public required DspSettings Dsp { get; init; }
     public required JsonElement SignalPath { get; init; }
 
@@ -545,6 +547,8 @@ public sealed record PlaybackSettingsView
     public required int BufferMs { get; init; }
     public required bool AdaptiveQuality { get; init; }
     public required bool SharedFallback { get; init; }
+    /// <summary>Autoplay: when the queue runs out (repeat off), similar library songs keep playing.</summary>
+    public required bool Autoplay { get; init; }
 }
 
 /// <summary>BitTorrent (torrent topic).</summary>

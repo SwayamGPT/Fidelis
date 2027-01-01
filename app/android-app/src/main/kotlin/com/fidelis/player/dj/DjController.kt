@@ -62,6 +62,22 @@ object DjController {
         PlaybackListens(ListenTracker(store, "phone", historyOn = { _ui.value.historyOn }), ::resolve, io)
     }
 
+    /** Library path → recording, cached (a long queue must not cost a library scan per song); rebuilt on a miss. */
+    @Volatile private var recordings: Map<String, Long> = emptyMap()
+    @Volatile private var recordingsAt = 0L
+    private fun recordingOf(path: String): Long? {
+        recordings[path]?.let { return it }
+        if (System.currentTimeMillis() - recordingsAt < 5_000) return null
+        recordings = runCatching { LocalLibrary.get(app).db.catalogQueries.allTracks().executeAsList().associate { it.path to it.recording_id } }.getOrDefault(recordings)
+        recordingsAt = System.currentTimeMillis()
+        return recordings[path]
+    }
+
+    /** Autoplay: keeps the music going from the library when a queue runs out (Settings → Playback). */
+    val autoplay: com.fidelis.dj.AutoplayDriver<QueueItem> by lazy {
+        com.fidelis.dj.AutoplayDriver(store, io, listens, ::recordingOf, { it.id }, ::queueItems)
+    }
+
     @Synchronized fun init(ctx: Context) {
         if (::app.isInitialized) return
         app = ctx.applicationContext

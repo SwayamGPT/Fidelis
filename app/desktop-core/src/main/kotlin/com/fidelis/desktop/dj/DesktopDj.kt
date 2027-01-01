@@ -43,6 +43,9 @@ class DesktopDj(private val collections: DesktopCollections, private val allowBa
         collections.trackOfKey(key)?.let { t -> Resolved(t.recording_id, t.file_id, if (t.sample_rate > 0) t.total_samples * 1000 / t.sample_rate else null) }
     }, io)
 
+    /** Autoplay: keeps the music going from the library when a queue runs out. */
+    val autoplay = com.fidelis.dj.AutoplayDriver<DesktopTrack>(store, io, listens, { key -> collections.trackOfKey(key)?.recording_id }, { it.key }, ::desktopTracks)
+
     init { io.execute { runCatching { store.applyRetention(_ui.value.retentionDays?.let { it * 86_400_000L }) }; refresh() }; maybeAnalyse() }
 
     fun setEnabled(on: Boolean) { prefs.putBoolean("enabled", on); _ui.update { it.copy(enabled = on) }; if (on) maybeAnalyse() }

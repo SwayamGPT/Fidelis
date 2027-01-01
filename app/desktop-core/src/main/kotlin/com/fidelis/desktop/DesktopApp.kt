@@ -282,9 +282,18 @@ class DesktopApp(private val options: Options) : AutoCloseable {
     init {
         // Listening history is recorded when each listen ends, with its signals (spec §9).
         player?.listens = dj.listens
+        player?.onNewQueue = { dj.autoplay.reset(); player?.markAutoplay(emptyMap()) }
+        dj.autoplay.upcoming = { player?.ui?.value?.let { u -> u.queue.drop(u.index + 1).map { it.key } }.orEmpty() }
+        dj.autoplay.replaceUpcoming = { remove, add -> player?.swapUpcoming(remove, add); player?.markAutoplay(dj.autoplay.reasons) }
         player?.onDjTrack = { index, size, session ->
             dj.trackChanged()
             dj.maybeExtend(index, size, session) { more -> player?.appendTracks(more) }
+            player?.let { p ->
+                val u = p.ui.value
+                dj.autoplay.trackChanged(index, u.queue.map { it.key }, p.autoplay, u.repeat == com.fidelis.playback.RepeatMode.OFF, session) { more ->
+                    p.appendTracks(more); p.markAutoplay(dj.autoplay.reasons)
+                }
+            }
             val p = player; val cur = p?.ui?.value?.queue?.getOrNull(index)
             if (session != null && cur != null && !cur.key.startsWith("intro:")) dj.pickAfter(cur.key)?.let { (next, prev) ->
                 djModel.prepareIntro(next, prev, p.ui.value.plan?.mode?.name, { p.ui.value.queue.getOrNull(p.ui.value.index)?.key == cur.key }) { wav ->

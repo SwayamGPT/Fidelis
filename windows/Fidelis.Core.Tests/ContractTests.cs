@@ -15,6 +15,7 @@ public class ContractTests
     [Fact] public void Player()
     {
         var p = BridgeJson.Read<PlayerState>(Fixture("player"));
+        Assert.Equal("Because you played Song", p.Autoplay[p.Queue[^1].Key]);
         Assert.Equal(PlayState.PLAYING, p.State);
         Assert.Equal("Song 2", p.Current?.Title);
         Assert.Equal("BIT-PERFECT · WASAPI exclusive", p.Badge);
@@ -62,6 +63,7 @@ public class ContractTests
     [Fact] public void Settings()
     {
         var v = BridgeJson.Read<SettingsView>(Fixture("settings"));
+        Assert.True(v.Playback!.Autoplay);
         Assert.Equal(2000, v.Playback!.CrossfadeMs); Assert.Contains(v.BufferProfiles, c => c.Name == "LOW_LATENCY");
         Assert.Null(BridgeJson.Read<SettingsView>(Fixture("settings-no-engine")).Playback);
         Assert.Equal(24, BridgeJson.Read<AcquireState>(Fixture("acquire")).Settings.MinBits);

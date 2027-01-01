@@ -53,12 +53,12 @@ class Recommender(
 
     // ---- components (each in [0, 1], or null = unknown) ------------------------------------------------
 
-    private fun trackVector(t: DjTrack): Map<String, Double> = buildMap {
+    internal fun trackVector(t: DjTrack): Map<String, Double> = buildMap {
         put("a:${t.artistId}", 1.0); t.releaseId?.let { put("r:$it", 1.0) }; t.genre?.let { put("g:${it.lowercase()}", 1.0) }
         Taste.featureVector(t.features)?.forEachIndexed { i, v -> put("f$i", v) }
     }
 
-    private val tasteVector: Map<String, Double> by lazy {
+    internal val tasteVector: Map<String, Double> by lazy {
         val v = HashMap<String, Double>()
         fun pos(x: Double) = max(0.0, Taste.sigmoid(x / 3) - 0.5) * 2
         taste.artistAffinity.forEach { (k, x) -> pos(x).takeIf { it > 0 }?.let { v["a:$k"] = it } }
@@ -68,7 +68,7 @@ class Recommender(
         v
     }
 
-    private fun cosine(a: Map<String, Double>, b: Map<String, Double>): Double {
+    internal fun cosine(a: Map<String, Double>, b: Map<String, Double>): Double {
         var dot = 0.0; for ((k, x) in a) dot += x * (b[k] ?: 0.0)
         val na = sqrt(a.values.sumOf { it * it }); val nb = sqrt(b.values.sumOf { it * it })
         return if (na > 0 && nb > 0) dot / (na * nb) else 0.0

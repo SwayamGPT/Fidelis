@@ -75,12 +75,15 @@ public sealed partial class NowPlayingPage : Page
         RetryButton.Visibility = p?.State is PlayState.RETRY_REQUIRED or PlayState.SOURCE_UNAVAILABLE ? Visibility.Visible : Visibility.Collapsed;
         // The queue after the playing track (reordering applies to the whole queue, by key).
         var items = p is null ? [] : p.Queue.Skip(Math.Max(0, p.Index + 1)).ToList();
-        QueueHeader.Text = items.Count == 0 ? "Queue · empty" : $"Queue · {items.Count} next";
-        var keys = items.Select(i => i.Key).ToList();
+        var auto = p?.Autoplay ?? new Dictionary<string, string>();
+        var fromAutoplay = items.Count(i => auto.ContainsKey(i.Key));
+        QueueHeader.Text = items.Count == 0 ? "Queue · empty" : $"Queue · {items.Count} next" + (fromAutoplay > 0 ? $" ({fromAutoplay} from Autoplay)" : "");
+        var keys = items.Select(i => auto.TryGetValue(i.Key, out var why) ? i.Key + "\u0000" + why : i.Key).ToList();
         if (keys.SequenceEqual(shownKeys)) return;
         shownKeys = keys;
         queue.Clear();
-        foreach (var i in items) queue.Add(i);
+        // Autoplay's songs say so, and why they were picked.
+        foreach (var i in items) queue.Add(auto.TryGetValue(i.Key, out var why) ? i with { Artist = $"Autoplay · {i.Artist} · {why}" } : i);
     }
 
     private int QueueIndexOf(string key)

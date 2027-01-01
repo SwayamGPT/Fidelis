@@ -69,5 +69,8 @@
         "ditherKind": "TPDF",
         "limiter": false
     },
-    "signalPath": []
+    "signalPath": [],
+    "autoplay": {
+        "path:C:\\Music\\Band\\Album\\03 Song 3.flac": "Because you played Song"
+    }
 }

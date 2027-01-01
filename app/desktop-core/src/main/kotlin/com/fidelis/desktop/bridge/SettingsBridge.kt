@@ -26,7 +26,7 @@ data class SettingsView(
     val streamUsedBytes: Long,
 )
 
-data class PlaybackSettingsView(val crossfadeMs: Int, val bufferProfile: String, val bufferMs: Int, val adaptiveQuality: Boolean, val sharedFallback: Boolean)
+data class PlaybackSettingsView(val crossfadeMs: Int, val bufferProfile: String, val bufferMs: Int, val adaptiveQuality: Boolean, val sharedFallback: Boolean, val autoplay: Boolean)
 
 /** The old Settings page's playback, updates, downloads, BitTorrent and Advanced controls, over the bridge. */
 class SettingsBridge(private val app: DesktopApp) {
@@ -36,7 +36,7 @@ class SettingsBridge(private val app: DesktopApp) {
         val p = app.player
         val a = app.acquire
         return SettingsView(
-            p?.let { PlaybackSettingsView(it.crossfadeMs, it.bufferProfile.name, it.bufferMs, it.adaptiveQuality, it.sharedFallback) },
+            p?.let { PlaybackSettingsView(it.crossfadeMs, it.bufferProfile.name, it.bufferMs, it.adaptiveQuality, it.sharedFallback, it.autoplay) },
             BufferProfile.entries.map { Choice(it.name, it.label) },
             app.updates.autoCheck, app.updates.testBuilds, app.updates.currentVersion,
             a.streamQuota(), a.streamReservedShare(), runCatching { a.streaming.usedBytes() }.getOrDefault(0))
@@ -53,6 +53,7 @@ class SettingsBridge(private val app: DesktopApp) {
         p["bufferMs"]?.jsonPrimitive?.intOrNull?.let { require(it in 0..200) { "buffer out of range" }; pl.bufferMs = it }
         p["adaptiveQuality"]?.jsonPrimitive?.booleanOrNull?.let { pl.adaptiveQuality = it }
         p["sharedFallback"]?.jsonPrimitive?.booleanOrNull?.let { pl.sharedFallback = it }
+        p["autoplay"]?.jsonPrimitive?.booleanOrNull?.let { pl.autoplay = it }
     }
 
     fun setDownloads(e: JsonElement) = app.acquire.setDownloadSettings(json.decodeFromJsonElement(DownloadSettings.serializer(), e))

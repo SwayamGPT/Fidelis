@@ -169,7 +169,7 @@ try
     // Settings, then the Fidelis look, then Now Playing in it.
     var settings = Retry(() => window.FindFirstDescendant(cf => cf.ByName("Settings").And(cf.ByControlType(ControlType.ListItem))), TimeSpan.FromSeconds(5));
     Activate(settings);
-    foreach (var (id, what) in new[] { ("settings-crossfade", "crossfade"), ("settings-bittorrent", "BitTorrent"), ("settings-mode", "light or dark"), ("settings-accent", "accent colour") })
+    foreach (var (id, what) in new[] { ("settings-autoplay", "Autoplay"), ("settings-crossfade", "crossfade"), ("settings-bittorrent", "BitTorrent"), ("settings-mode", "light or dark"), ("settings-accent", "accent colour") })
         Check(Find(id, 15) is not null, $"Settings has {what}");
     // BitTorrent on (the one-time notice, then the installed engine starts): the Prowlarr import is offered.
     Activate(Find("settings-bittorrent", 10));

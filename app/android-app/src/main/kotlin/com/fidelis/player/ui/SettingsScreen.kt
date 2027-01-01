@@ -79,6 +79,13 @@ fun SettingsScreen(svc: PlayerService, onBack: () -> Unit) {
         }
         SettingsGroup("Equaliser", open) { EqualizerSettings(ui.dsp) { svc.setDsp(it) } }
         SettingsGroup("Playback", open) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Autoplay", style = MaterialTheme.typography.bodyLarge)
+                    Text("When your queue ends, Fidelis keeps playing similar songs from your library, and learns from what you skip.", style = MaterialTheme.typography.bodySmall, color = Fx.c.textSecondary)
+                }
+                Switch(ui.autoplay, { svc.setAutoplay(it) })
+            }
             Choice("Crossfade", ui.crossfadeMs, listOf(0, 2000, 4000, 6000, 10000), { if (it == 0) "off (gapless)" else "${it / 1000} s" }) { svc.setCrossfade(it) }
             Choice("When a notification sounds", PlayerService.NotificationBehaviour.entries.firstOrNull { it.name == ui.notificationBehaviour } ?: PlayerService.NotificationBehaviour.PAUSE, PlayerService.NotificationBehaviour.entries.toList(), { it.label }) { svc.setNotificationBehaviour(it) }
             Text("Lower the volume: about 12 dB quieter until the sound ends. On Direct USB this turns the DAC itself down, so the audio stays bit-perfect; where that is not possible it pauses. Calls and alarms always pause.",

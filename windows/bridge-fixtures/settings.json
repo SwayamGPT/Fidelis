@@ -4,7 +4,8 @@
         "bufferProfile": "BALANCED",
         "bufferMs": 0,
         "adaptiveQuality": false,
-        "sharedFallback": true
+        "sharedFallback": true,
+        "autoplay": true
     },
     "bufferProfiles": [
         {

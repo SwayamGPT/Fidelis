@@ -32,6 +32,17 @@ class DjStore(val lib: Library, private val clock: () -> Long = System::currentT
 
     fun taste(tracks: List<DjTrack> = tracks()): Taste = Taste.build(tracks.associateBy { it.recordingId }, history(), favourites(), clock(), rollups())
 
+    /**
+     * An autoplay run seeded by the last songs of the queue ([seeds], oldest first, by recording) that never picks
+     * anything in [queued]. Seeds outside the library are ignored; with none left it follows the user's taste.
+     */
+    fun autoplay(seeds: List<Long>, queued: Collection<Long>, runId: String, hour: Int): Autoplay {
+        val tracks = tracks(); val byId = tracks.associateBy { it.recordingId }
+        val history = history()
+        val taste = Taste.build(byId, history, favourites(), clock(), rollups())
+        return Autoplay(tracks, taste, CoListen.build(history, clock()), seeds.mapNotNull { byId[it] }, queued, clock(), hour, runId)
+    }
+
     // ---- recording (spec §9) ----------------------------------------------------------------------
 
     /** Records one finished listen. Nothing is recorded while listening history is off (C14). */

@@ -496,6 +496,33 @@ installer, Start menu, shortcut and exe; `fidelis-icon.png` for the window, task
   While sharing on Soulseek, at most 20 network searches a second are answered, with the matching
   done on a pre-normalised index (it used to cost enough CPU for Android to stop the app).
 
+## Autoplay (Settings → Playback, on by default)
+
+When the queue is about to run out and repeat is off (after a single song, an album or a playlist), Fidelis
+appends five more songs from **your own library** before the last one ends, so playback carries on without a
+gap, and keeps topping up. It never streams or downloads anything, and it does not run inside DJ sessions, which
+top themselves up.
+
+How songs are picked (`app/dj`, `Autoplay`, shared by both apps, all on the device):
+- **Similar to what was playing:** artist, album, genre and, once analysed, energy, tempo and brightness,
+  measured against the last songs of the queue (the last one weighing most).
+- **What you play together:** from your listening history, songs you have played to the end right after
+  one another (within 30 minutes) are paired, and a skip counts against the pair. Evidence you gave
+  outweighs how well two songs mix on paper.
+- **Your taste**, time of day, how long since you last played a song, and a smooth tempo, key and energy
+  handover (from the DJ's recommender).
+- **Spacing and discovery:** no artist twice in a row, albums spaced out, no song twice in a run, nothing
+  played in the last two hours while other songs remain, and every fifth song is one you have never or
+  rarely played.
+- **Live learning:** a song you finish moves the station toward it, so a long run evolves. Skip one in its
+  first 30 seconds and the station moves away from it, spaces out that artist, and re-picks the Autoplay
+  songs still ahead; two early skips in a row turn it toward your overall taste.
+
+Autoplay songs are marked in the queue ("Autoplay · … · Because you played …") and on Now Playing, and are
+recorded in the listening history as autoplay (only while history is on; with it off, Autoplay still works
+from similarity). A replay test over synthetic listening history checks that Autoplay's first five songs
+contain the song actually played next far more often than a random five.
+
 ## Other apps, calls and notification sounds (Android)
 
 - **Another player starts** (Spotify, YouTube): Fidelis pauses, releases the DAC and resets it

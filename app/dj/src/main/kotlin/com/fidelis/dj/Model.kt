@@ -4,7 +4,7 @@ package com.fidelis.dj
 enum class Ended { COMPLETED_NATURAL, SKIPPED, SOUGHT_AWAY, STOPPED_BY_USER, INTERRUPTED, ERROR }
 
 /** Who chose the track (spec §9). */
-enum class ChosenBy { USER, QUEUE, SHUFFLE, DJ }
+enum class ChosenBy { USER, QUEUE, SHUFFLE, DJ, AUTOPLAY }
 
 /** One listen, as the DJ reads it. */
 data class Listen(
