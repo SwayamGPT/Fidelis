@@ -126,6 +126,7 @@ class PlaybackEngine(
         data object Stop : Cmd
         data object Reopen : Cmd
         data object ReleaseOutput : Cmd
+        class After(val block: () -> Unit) : Cmd
         data object Reconfigure : Cmd
         data object Retry : Cmd
         data object Quit : Cmd
@@ -327,6 +328,8 @@ class PlaybackEngine(
      * position. Ignored while playing.
      */
     fun releaseOutput() = cmds.put(Cmd.ReleaseOutput)
+    /** Runs [block] on the engine thread once every command sent before it has been handled (e.g. the output closed). */
+    fun afterCommands(block: () -> Unit) = cmds.put(Cmd.After(block))
     /** Retry the current stream (RETRY_REQUIRED or SOURCE_UNAVAILABLE): reopens it at the same position. */
     fun retry() = cmds.put(Cmd.Retry)
     /** DSP settings changed: re-plan and rebuild the renderer at the current position; keeps playing if it was. */
@@ -536,6 +539,7 @@ class PlaybackEngine(
             is Cmd.Report -> c.result.complete(runCatching { buildReport() }.getOrNull())
             Cmd.Stop -> { generation++; sink.pause(); sinkFlush(); closeDecoder(); boundaries.clear(); pendingNext = null; draining = false; eosSignalled = false
                 waitingOpen = null; pendingSeekMs = null; releaseAllStreams(); setState(PlayState.IDLE) }
+            is Cmd.After -> runCatching { c.block() }
             Cmd.ReleaseOutput -> if (state != PlayState.PLAYING && sinkFormat != null) {
                 sink.pause(); sink.close(); sinkFormat = null
                 tap.reset() // the next output starts its own byte counts; keep both sides of check 4a in step

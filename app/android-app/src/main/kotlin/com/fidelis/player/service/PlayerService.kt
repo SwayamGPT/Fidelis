@@ -597,15 +597,28 @@ class PlayerService : Service() {
         vp.currentVolume = volumeStep()
     }
 
-    /** After a long pause the DAC is handed back to Android (and to other apps such as Spotify). */
-    /** Paused for a while on Direct USB: give the DAC back to Android so other apps can play through it. */
-    private val idleRelease = Runnable { if (_ui.value.state != PlayState.PLAYING && direct.holding) engine.releaseOutput() }
+    /** Paused for a while: give the DAC back to Android (and to other apps) on every output path. */
+    private val idleRelease = Runnable { if (_ui.value.state != PlayState.PLAYING) releaseForOthers() }
 
-    /** Pauses and gives the DAC to Android at once (another player, a call); the next play takes it back. */
+    /**
+     * Pauses and gives the DAC to Android at once (another app's sound, a call); the next play takes it back.
+     * Both holds must go: Direct USB's claim on the DAC, and the bit-perfect mixer preference, while which Android
+     * mutes every other app on the USB output, calls included, even with Fidelis paused.
+     */
     private fun handBackOutput() {
         engine.pause()
         if (direct.holding) direct.resetOnRelease = true
+        releaseForOthers()
+    }
+
+    /**
+     * Closes the output (the next play reopens and re-plans it, which sets the bit-perfect preference again) and
+     * clears the preference. Never one without the other: clearing it under an open track would quietly leave
+     * bit-perfect. The engine closes the output on its own thread first; the preference is cleared after.
+     */
+    private fun releaseForOthers() {
         engine.releaseOutput()
+        engine.afterCommands { output.releasePreference() }
     }
 
     // ---- calls ----------------------------------------------------------------------------------
@@ -757,7 +770,9 @@ class PlayerService : Service() {
         }
         when (com.fidelis.audio.api.pipeline.PlaybackPolicy.decide(event)) {
             com.fidelis.audio.api.pipeline.PlaybackPolicy.Action.PAUSE_TRANSIENT ->
-                if (_ui.value.state == PlayState.PLAYING) { pausedByFocus = true; engine.pause() }
+                // A short interruption (a voice note, a video, a game sound, a call) must be heard too: hand the
+                // DAC back, and resume (reclaiming it) when the interruption ends, as before.
+                if (_ui.value.state == PlayState.PLAYING) { pausedByFocus = true; handBackOutput() }
             com.fidelis.audio.api.pipeline.PlaybackPolicy.Action.RESUME_IF_PAUSED_BY_POLICY ->
                 // During a call the call decides: resume happens when the call ends.
                 if (pausedByFocus && !inCall(am.mode)) { pausedByFocus = false; engine.play() }

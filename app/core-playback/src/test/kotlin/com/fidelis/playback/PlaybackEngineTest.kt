@@ -147,6 +147,10 @@ class PlaybackEngineTest {
             e.pause(); waitFor { PlayState.PAUSED in rec.states }
             val before = rec.lastPos
             e.releaseOutput()
+            // What runs after the release (the app clears the bit-perfect preference there) sees the output closed.
+            val closesSeen = java.util.concurrent.LinkedBlockingQueue<Int>()
+            e.afterCommands { closesSeen.put(sink.closes) }
+            assertEquals(1, closesSeen.poll(5, java.util.concurrent.TimeUnit.SECONDS), "the output is closed before the next step runs")
             waitFor { sink.closes >= 1 }
             Thread.sleep(150)
             assertEquals(1, sink.opens.size, "released, not reopened while paused")
