@@ -315,9 +315,13 @@ class DesktopAcquisition(private val configDir: File, private val musicDir: () -
         update { it.copy(torrent = it.torrent.copy(results = emptyList(), searching = true, error = null)) }
         bg.execute {
             val found = java.util.concurrent.CopyOnWriteArrayList<TorrentResult>()
+            val failed = java.util.concurrent.ConcurrentHashMap<String, String>()
             runCatching {
                 kotlinx.coroutines.runBlocking {
-                    t.search(com.fidelis.torrent.discovery.MusicQuery(null, null, q.trim())).collect { (src, r) ->
+                    t.search(com.fidelis.torrent.discovery.MusicQuery(null, null, q.trim())) { src, why ->
+                        failed[src.displayName] = why
+                        update { it.copy(torrent = it.torrent.copy(error = failed.entries.joinToString("\n") { (n, w) -> "$n: $w" })) }
+                    }.collect { (src, r) ->
                         torrentSources[src.displayName] = src
                         found += TorrentResult(r.title, src.displayName, r.size, r.seeders, r.relevance == com.fidelis.torrent.discovery.Relevance.AUDIO, r, r.licence)
                         update { it.copy(torrent = it.torrent.copy(results = found.sortedByDescending { x -> x.seeders ?: 0 })) }

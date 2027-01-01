@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flattenMerge
 import kotlinx.coroutines.flow.asFlow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.catch
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.Closeable
@@ -20,6 +21,24 @@ import java.io.File
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
+
+/** Search failures in words the user can act on (the raw message, redacted, when nothing better is known). */
+object SearchErrors {
+    fun describe(e: Throwable): String {
+        if (e is com.fidelis.torrent.discovery.TorznabException) return e.message ?: "search failed"
+        val chain = generateSequence(e) { it.cause }.toList()
+        val m = chain.mapNotNull { it.message }.joinToString(" · ")
+        return when {
+            chain.any { it is javax.net.ssl.SSLException } && Regex("(?i)parse TLS packet header|plaintext connection|not an SSL/TLS record|unrecognized SSL message").containsMatchIn(m) ->
+                "this address uses https:// but the server only speaks plain HTTP: change it to http:// (fine on your own network)"
+            chain.any { it is javax.net.ssl.SSLException } -> "a secure (HTTPS) connection could not be made: " + com.fidelis.torrent.discovery.SafeHttp.redact(chain.first().message ?: "TLS error")
+            chain.any { it is java.net.ConnectException } -> "could not connect: is it running and reachable from this device?"
+            chain.any { it is java.net.SocketTimeoutException } -> "it did not answer in time"
+            chain.any { it is java.net.UnknownHostException } -> "its address could not be found"
+            else -> com.fidelis.torrent.discovery.SafeHttp.redact(e.message ?: e.javaClass.simpleName)
+        }
+    }
+}
 
 /** Settings → Downloads → Torrent (experimental). Off by default. API keys are stored by the app (DPAPI / Keystore), not here. */
 @Serializable
@@ -221,10 +240,17 @@ class TorrentService(
 
     /** Every configured indexer at once; each result keeps its provenance. */
     @OptIn(kotlinx.coroutines.FlowPreview::class)
-    fun search(q: MusicQuery): Flow<Pair<com.fidelis.torrent.discovery.DiscoverySource, DiscoveryResult>> {
+    /**
+     * Every source at once. A source that fails does not stop the others: [onError] is told which one and why
+     * (in words the user can act on, see [SearchErrors]), and the rest keep delivering results.
+     */
+    fun search(q: MusicQuery, onError: (com.fidelis.torrent.discovery.DiscoverySource, String) -> Unit = { _, _ -> }):
+        Flow<Pair<com.fidelis.torrent.discovery.DiscoverySource, DiscoveryResult>> {
         val s = sources()
         if (s.isEmpty()) return emptyFlow()
-        return s.asFlow().map { src -> src.search(q).map { src to it } }.flattenMerge()
+        return s.asFlow().map { src ->
+            src.search(q).map { src to it }.catch { e -> if (e is kotlinx.coroutines.CancellationException) throw e; onError(src, SearchErrors.describe(e)) }
+        }.flattenMerge()
     }
 
     override fun close() {

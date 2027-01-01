@@ -64,7 +64,7 @@ class TorznabSource(
 
     private fun fetchXml(url: HttpUrl): String {
         val r = try { http.get(url, PAGE_LIMIT) } catch (e: java.io.IOException) {
-            throw TorznabException(SafeHttp.redact(e.message ?: "network error"), TorznabException.Kind.NETWORK)
+            throw TorznabException(com.fidelis.torrent.SearchErrors.describe(e), TorznabException.Kind.NETWORK).apply { initCause(e) }
         }
         if (r.code == 401 || r.code == 403) throw TorznabException("authentication failed", TorznabException.Kind.AUTH)
         if (r.code !in 200..299) throw TorznabException("indexer answered HTTP ${r.code}", TorznabException.Kind.NETWORK)
@@ -121,7 +121,7 @@ class TorznabSource(
         val u = runCatching { url.toHttpUrl() }.getOrElse { throw TorznabException("not an http(s) link", TorznabException.Kind.BAD_RESPONSE) }
         val r = try { http.get(u, TORRENT_LIMIT) }
             catch (e: SafeHttp.MagnetRedirect) { throw TorznabException("the indexer answered with a magnet link", TorznabException.Kind.UNSUPPORTED, magnet = e.uri) }
-            catch (e: java.io.IOException) { throw TorznabException(SafeHttp.redact(e.message ?: "network error"), TorznabException.Kind.NETWORK) }
+            catch (e: java.io.IOException) { throw TorznabException(com.fidelis.torrent.SearchErrors.describe(e), TorznabException.Kind.NETWORK).apply { initCause(e) } }
         if (r.code == 404 || r.code == 410) throw TorznabException("the link has expired", TorznabException.Kind.NETWORK)
         if (r.code !in 200..299) throw TorznabException("HTTP ${r.code}", TorznabException.Kind.NETWORK)
         return r.body

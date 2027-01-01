@@ -201,8 +201,12 @@ object TorrentController {
         _ui.update { it.copy(results = emptyList(), searching = true, error = null) }
         scope.launch {
             val found = ArrayList<TorrentResultUi>()
+            val failed = java.util.concurrent.ConcurrentHashMap<String, String>()
             runCatching {
-                t.search(MusicQuery(null, null, q.trim())).collect { (src, r) ->
+                t.search(MusicQuery(null, null, q.trim())) { src, why ->
+                    failed[src.displayName] = why
+                    _ui.update { it.copy(error = failed.entries.joinToString("\n") { (n, w) -> "$n: $w" }) }
+                }.collect { (src, r) ->
                     synchronized(sources) { sources[src.displayName] = src }
                     found += TorrentResultUi(r.title, src.displayName, r.size, r.seeders, r.relevance == Relevance.AUDIO, r, r.licence)
                     _ui.update { it.copy(results = found.sortedByDescending { x -> x.seeders ?: 0 }) }

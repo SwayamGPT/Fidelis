@@ -71,6 +71,32 @@ class TorrentServiceTest {
     }
 
     @Test
+    fun an_indexer_set_to_https_on_a_plain_http_server_does_not_stop_the_other_sources() {
+        val docs = """{"response":{"docs":[{"identifier":"some_album_flac","title":"An Album","creator":"Somebody","format":["Flac"]}]}}""".toByteArray()
+        val server = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/") { ex -> ex.sendResponseHeaders(200, docs.size.toLong()); ex.responseBody.use { it.write(docs) } }
+            start()
+        }
+        try {
+            val port = server.address.port
+            val archive = com.fidelis.torrent.discovery.ArchiveSource("http://127.0.0.1:$port".toHttpUrl(), testLocal = true)
+            // The user's indexer: https:// to a server that only speaks plain HTTP (a Prowlarr at home, say).
+            val s = TorrentSettings(enabled = true, indexers = listOf(TorrentSettings.Indexer("Prowlarr · X", "https://127.0.0.1:$port/1/api", null)))
+            val svc = TorrentService(lib.db, dir.resolve("state3"), payload, s, archiveSource = { archive }, openEngine = { FakeTorrentEngine(payload) })
+            val errors = java.util.concurrent.ConcurrentHashMap<String, String>()
+            val results = kotlinx.coroutines.runBlocking {
+                val out = ArrayList<Pair<com.fidelis.torrent.discovery.DiscoverySource, com.fidelis.torrent.discovery.DiscoveryResult>>()
+                svc.search(com.fidelis.torrent.discovery.MusicQuery(null, null, "album")) { src, why -> errors[src.displayName] = why }.collect { out += it }
+                out
+            }
+            assertEquals(listOf("Internet Archive"), results.map { it.first.displayName }.distinct(), "the Archive still answers")
+            val why = errors["Prowlarr · X"] ?: error("the failing indexer is named: $errors")
+            assertTrue("change it to http://" in why, why)
+            svc.close()
+        } finally { server.stop(0) }
+    }
+
+    @Test
     fun a_result_whose_download_is_a_magnet_is_added_by_its_magnet() {
         val fake = FakeTorrentEngine(payload)
         val svc = TorrentService(lib.db, dir.resolve("state"), payload, TorrentSettings(enabled = true), openEngine = { fake })
