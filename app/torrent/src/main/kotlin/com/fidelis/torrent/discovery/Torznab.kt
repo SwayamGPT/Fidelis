@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.net.InetAddress
 
 /** One user-configured Torznab endpoint (e.g. a local Jackett or Prowlarr). Never bundled. */
@@ -24,6 +25,22 @@ data class TorznabConfig(
          * would cross the internet unencrypted. (The client checks the resolved addresses again when it connects.)
          */
         fun remotePlainHttp(url: String): Boolean = url.trim().startsWith("http://", ignoreCase = true) && !LOCAL.containsMatchIn(url.trim())
+
+        /**
+         * What is probably wrong with an indexer address, in words, or null when it looks like a Torznab feed.
+         * The common mistake is a Prowlarr or Jackett server address (http://192.168.1.10) instead of one
+         * indexer's feed (http://192.168.1.10:9696/1/api).
+         */
+        fun addressHint(url: String): String? {
+            val u = url.trim().toHttpUrlOrNull() ?: return null
+            val noPath = u.encodedPath.trim('/').isEmpty()
+            val defaultPort = u.port == 80 || u.port == 443
+            return when {
+                noPath && defaultPort -> "This is a server address, not an indexer's feed. For Prowlarr use Import from Prowlarr with http://${u.host}:9696; for Jackett copy an indexer's Torznab feed link (port 9117)."
+                noPath -> "This is a server address, not an indexer's feed. For Prowlarr use Import from Prowlarr with this address; for Jackett copy an indexer's Torznab feed link."
+                else -> null
+            }
+        }
     }
 }
 
@@ -64,7 +81,7 @@ class TorznabSource(
 
     private fun fetchXml(url: HttpUrl): String {
         val r = try { http.get(url, PAGE_LIMIT) } catch (e: java.io.IOException) {
-            throw TorznabException(SafeHttp.redact(e.message ?: "network error"), TorznabException.Kind.NETWORK)
+            throw TorznabException(com.fidelis.torrent.SearchErrors.describe(e), TorznabException.Kind.NETWORK).apply { initCause(e) }
         }
         if (r.code == 401 || r.code == 403) throw TorznabException("authentication failed", TorznabException.Kind.AUTH)
         if (r.code !in 200..299) throw TorznabException("indexer answered HTTP ${r.code}", TorznabException.Kind.NETWORK)
@@ -121,7 +138,7 @@ class TorznabSource(
         val u = runCatching { url.toHttpUrl() }.getOrElse { throw TorznabException("not an http(s) link", TorznabException.Kind.BAD_RESPONSE) }
         val r = try { http.get(u, TORRENT_LIMIT) }
             catch (e: SafeHttp.MagnetRedirect) { throw TorznabException("the indexer answered with a magnet link", TorznabException.Kind.UNSUPPORTED, magnet = e.uri) }
-            catch (e: java.io.IOException) { throw TorznabException(SafeHttp.redact(e.message ?: "network error"), TorznabException.Kind.NETWORK) }
+            catch (e: java.io.IOException) { throw TorznabException(com.fidelis.torrent.SearchErrors.describe(e), TorznabException.Kind.NETWORK).apply { initCause(e) } }
         if (r.code == 404 || r.code == 410) throw TorznabException("the link has expired", TorznabException.Kind.NETWORK)
         if (r.code !in 200..299) throw TorznabException("HTTP ${r.code}", TorznabException.Kind.NETWORK)
         return r.body

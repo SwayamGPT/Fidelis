@@ -179,7 +179,9 @@ class DesktopBridgeApi(private val app: DesktopApp) : BridgeApi {
     private val network by lazy { NetworkBridge(app.sources, app::playLocal) }
     private val settings by lazy { SettingsBridge(app) }
     @Volatile private var renderers: List<com.fidelis.cast.Renderer> = emptyList()
-    private val playlists = PlaylistsBridge(app.collections, { app.state.value.albums }, app::playLocal, app::shuffleLocal)
+    private val playlists = PlaylistsBridge(app.collections, { app.state.value.albums }, app::playLocal, app::shuffleLocal,
+        streamed = { key -> app.player?.ui?.value?.queue?.firstOrNull { it.key == key }?.streamed },
+        saveStream = { item, fav, pl -> app.acquire.saveStream(item, fav, pl) })
     private val art = ArtFiles(java.io.File(com.fidelis.desktop.spotify.userConfigDir(), "art"), app.acquire.art)
 
     /** Library and queue tracks by key, in the order asked. */
@@ -317,7 +319,8 @@ class DesktopBridgeApi(private val app: DesktopApp) : BridgeApi {
         "cast.previous" -> player().cast.previous()
         "cast.stop" -> player().cast.stop()
         "cast.volume" -> player().cast.setVolume(p.int("volume"))
-        "stream.save" -> app.acquire.saveStreamed(player().ui.value.current?.streamed ?: error("nothing streamed is playing"))
+        "stream.save" -> app.acquire.saveStream(player().ui.value.current?.streamed ?: error("nothing streamed is playing"),
+            p["favourite"]?.jsonPrimitive?.booleanOrNull ?: false, p["playlist"]?.jsonPrimitive?.longOrNull)
         // settings
         "settings.get" -> settings.get()
         "settings.playback" -> settings.playback(p)

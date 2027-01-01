@@ -204,6 +204,7 @@ public sealed class MoreSettings : StackPanel
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             var t = new StackPanel(); t.Children.Add(new TextBlock { Text = ix.Name }); t.Children.Add(result);
+            if (AddressHint(ix.Url) is { } hint) t.Children.Add(Note(hint, "SystemFillColorCriticalBrush"));
             row.Children.Add(t);
             var buttons = Horizontal(
                 Button("Test", async () => { result.Text = ix.Url + " · testing…"; result.Text = ix.Url + " · " + (await App.Shell.AskAsync("torrent.testIndexer", new { index = k }) ?? "failed"); }),
@@ -216,10 +217,12 @@ public sealed class MoreSettings : StackPanel
         var key = new PasswordBox { Header = "API key", Width = 180 };
         var http = new CheckBox { Content = "Plain HTTP to a remote indexer: the API key would travel unencrypted. Use HTTPS if the indexer supports it.", Visibility = Visibility.Collapsed };
         var add = Button("Add indexer", () => { });
+        var urlHint = Note("", "SystemFillColorCriticalBrush");
         bool RemoteHttp() => url.Text.StartsWith("http://", StringComparison.Ordinal) &&
             !System.Text.RegularExpressions.Regex.IsMatch(url.Text, @"^http://(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)");
         void Validate()
         {
+            urlHint.Text = AddressHint(url.Text) ?? "";
             http.Visibility = RemoteHttp() && key.Password.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
             add.IsEnabled = name.Text.Trim().Length > 0 && (url.Text.StartsWith("http://") || url.Text.StartsWith("https://")) && (!RemoteHttp() || key.Password.Length == 0 || http.IsChecked == true);
         }
@@ -232,9 +235,23 @@ public sealed class MoreSettings : StackPanel
         };
         Validate();
         torrent.Children.Add(Horizontal(name, url, key));
+        torrent.Children.Add(urlHint);
         torrent.Children.Add(http);
         torrent.Children.Add(add);
         ImportFromProwlarr();
+    }
+
+    /// <summary>
+    /// What is probably wrong with an indexer address (same rule as the core's TorznabConfig.addressHint): a
+    /// Prowlarr or Jackett server address instead of one indexer's Torznab feed.
+    /// </summary>
+    private static string? AddressHint(string text)
+    {
+        if (!Uri.TryCreate(text.Trim(), UriKind.Absolute, out var u) || (u.Scheme != "http" && u.Scheme != "https")) return null;
+        if (u.AbsolutePath.Trim('/').Length > 0) return null;
+        return u.IsDefaultPort
+            ? $"This is a server address, not an indexer's feed. For Prowlarr use Import from Prowlarr with http://{u.Host}:9696; for Jackett copy an indexer's Torznab feed link (port 9117)."
+            : "This is a server address, not an indexer's feed. For Prowlarr use Import from Prowlarr with this address; for Jackett copy an indexer's Torznab feed link.";
     }
 
     /** Import from Prowlarr: the user's own Prowlarr's music indexers, added as Torznab indexers in one step. */

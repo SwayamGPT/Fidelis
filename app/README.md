@@ -496,6 +496,19 @@ installer, Start menu, shortcut and exe; `fidelis-icon.png` for the window, task
   While sharing on Soulseek, at most 20 network searches a second are answered, with the matching
   done on a pre-normalised index (it used to cost enough CPU for Android to stop the app).
 
+## Saving streamed songs, liking them and adding them to playlists
+
+A song you stream (Soulseek, BitTorrent or the Internet Archive) can be kept like in the streaming apps:
+- **Save to library** (the stream strip on Now Playing) downloads it into your library;
+- **♡ / Favourite** saves it and adds it to Favourites;
+- **Add to playlist** (＋ on the phone, "Add to playlist…" on Windows) saves it and adds it to the playlist.
+
+Playlists hold library songs, so the song joins Favourites or the playlist once its download has been
+verified and imported like any other download (the wish survives a restart; if the download fails you are
+told). A Soulseek song reuses the bytes already streamed; an Internet Archive song is fetched through the
+item's official torrent and a BitTorrent song through its own torrent, in both cases only that one file
+(BitTorrent must be on). Songs already in your library are added at once.
+
 ## Autoplay (Settings → Playback, on by default)
 
 When the queue is about to run out and repeat is off (after a single song, an album or a playlist), Fidelis

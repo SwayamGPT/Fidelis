@@ -315,9 +315,13 @@ class DesktopAcquisition(private val configDir: File, private val musicDir: () -
         update { it.copy(torrent = it.torrent.copy(results = emptyList(), searching = true, error = null)) }
         bg.execute {
             val found = java.util.concurrent.CopyOnWriteArrayList<TorrentResult>()
+            val failed = java.util.concurrent.ConcurrentHashMap<String, String>()
             runCatching {
                 kotlinx.coroutines.runBlocking {
-                    t.search(com.fidelis.torrent.discovery.MusicQuery(null, null, q.trim())).collect { (src, r) ->
+                    t.search(com.fidelis.torrent.discovery.MusicQuery(null, null, q.trim())) { src, why ->
+                        failed[src.displayName] = why
+                        update { it.copy(torrent = it.torrent.copy(error = failed.entries.joinToString("\n") { (n, w) -> "$n: $w" })) }
+                    }.collect { (src, r) ->
                         torrentSources[src.displayName] = src
                         found += TorrentResult(r.title, src.displayName, r.size, r.seeders, r.relevance == com.fidelis.torrent.discovery.Relevance.AUDIO, r, r.licence)
                         update { it.copy(torrent = it.torrent.copy(results = found.sortedByDescending { x -> x.seeders ?: 0 })) }
@@ -357,8 +361,36 @@ class DesktopAcquisition(private val configDir: File, private val musicDir: () -
         bg.schedule({ update { it.copy(sharing = a.client.sharingEnabled, sharedFiles = a.client.sharedFileCount) } }, 3, TimeUnit.SECONDS)
     }
 
+    /** Wishes for streamed songs that are still downloading (Save, Like, Add to playlist). */
+    val saves by lazy { com.fidelis.acquisition.SaveIntents(library, File(configDir, "save-intents.json")) }
+
+    /**
+     * Save a streamed song to the library, optionally liking it ([favourite]) or adding it to [playlist]: Soulseek
+     * songs through Soulseek (the streamed bytes are reused), Internet Archive and BitTorrent songs through the
+     * torrent engine (only that one file). Playlists take it once it has been verified and imported.
+     */
+    fun saveStream(item: com.fidelis.playback.QueueItem, favourite: Boolean = false, playlist: Long? = null): String {
+        val src = streaming.saveSource(item) ?: error("this song can't be saved")
+        fun wish(path: String, size: Long) = saves.add(com.fidelis.acquisition.SaveIntents.Intent(path, size, item.title, item.artist, favourite, setOfNotNull(playlist)))
+        val what = when { favourite -> "liked"; playlist != null -> "added to the playlist"; else -> "in your library" }
+        when (src) {
+            is com.fidelis.torrent.stream.StreamingHub.SaveSource.Soulseek -> {
+                if (acquirer == null) error("sign in to Soulseek to save it")
+                wish(src.path, src.size); saveStreamed(item)
+            }
+            else -> torrentWork("Saving") { t ->
+                val (sheet, f) = t.sheetForStream(src)
+                wish(f.path, f.length)
+                pickTorrentFiles(sheet, setOf(f.index), _state.value.torrent.settings.seedByDefault)
+            }
+        }
+        return "Saving ${item.title}: it will be $what once downloaded"
+    }
+
     private fun refresh() {
         acquirer?.let { a -> update { it.copy(downloads = a.downloads(), diagnostics = a.client.stats.toString()) } }
+        // Streamed songs the user saved, liked or added to a playlist join it once imported.
+        acquirer?.let { a -> if (saves.pending().isNotEmpty()) runCatching { saves.reconcile(a.downloads()) }.getOrNull()?.lastOrNull()?.let { m -> update { it.copy(message = m) } } }
         runCatching { refreshTorrents() }
     }
 

@@ -55,6 +55,13 @@ class ProwlarrImportTest {
         assertEquals(TorznabException.Kind.NETWORK, assertFailsWith<TorznabException> { ProwlarrImport(prowlarr(200, huge), "k").read(null) }.kind)
     }
 
+    @Test fun a_server_address_instead_of_a_feed_is_pointed_out() {
+        assertTrue(TorznabConfig.addressHint("http://10.230.180.2")!!.contains("http://10.230.180.2:9696"))
+        assertTrue(TorznabConfig.addressHint("http://10.230.180.2:9696/")!!.contains("Import from Prowlarr"))
+        assertEquals(null, TorznabConfig.addressHint("http://10.230.180.2:9696/1/api"))
+        assertEquals(null, TorznabConfig.addressHint("https://indexer.example/api/v2.0/indexers/all/results/torznab"))
+    }
+
     @Test fun home_network_addresses_are_not_asked_about() {
         for (u in listOf("http://192.168.1.10:9696", "http://10.0.0.5:9696", "http://172.20.1.2:9696", "http://127.0.0.1:9117", "http://localhost:9696", "https://prowlarr.example.com"))
             assertFalse(TorznabConfig.remotePlainHttp(u), u)

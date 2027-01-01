@@ -43,11 +43,25 @@ public sealed partial class NowPlayingPage : Page
     private async void OnFavourite(object sender, RoutedEventArgs e)
     {
         if (shownTrack is not { } key) return;
+        if (App.Shell.Player?.Current is { Streamed: true } s && s.Key == key)
+        {
+            // A streamed song: liking it saves it; it joins Favourites once downloaded and imported.
+            if (Favourite.Content as string == "♥ Favourite") { Favourite.IsChecked = true; return; }
+            if (await App.Shell.AskBoolAsync("favourite.toggle", new { key }) == true)
+            {
+                Favourite.IsChecked = true; Favourite.Content = "♥ Favourite";
+                App.Shell.Inform($"Saving {s.Title}: it joins Favourites once downloaded.");
+            }
+            return;
+        }
         await App.Shell.AskBoolAsync("favourite.toggle", new { key });
         await ShowFavouriteAsync(key);
     }
 
-    private async void OnAddToPlaylist(object sender, RoutedEventArgs e) { if (shownTrack is { } key) await Services.PlaylistPicker.AddAsync(XamlRoot, [key]); }
+    private async void OnAddToPlaylist(object sender, RoutedEventArgs e)
+    {
+        if (shownTrack is { } key) await Services.PlaylistPicker.AddAsync(XamlRoot, [key], streamed: App.Shell.Player?.Current is { Streamed: true });
+    }
 
     private void Show()
     {
@@ -62,8 +76,9 @@ public sealed partial class NowPlayingPage : Page
             shownTrack = t?.Key;
             Cover.Source = null;
             if (t is not null && !t.Streamed) { Services.Covers.Into(Cover, Services.Covers.Track(t.Key), 560); _ = ShowFavouriteAsync(t.Key); }
-            // Favourites and playlists hold library tracks (not streams).
-            TrackActions.Visibility = t is not null && !t.Streamed ? Visibility.Visible : Visibility.Collapsed;
+            else if (t is not null) { Favourite.IsChecked = false; Favourite.Content = "♡ Favourite"; }
+            // Favourites and playlists hold library tracks: a streamed song is saved first, then joins them.
+            TrackActions.Visibility = t is not null ? Visibility.Visible : Visibility.Collapsed;
             _ = LoadLyricsAsync(t);
             renderers = null; castNote = null; ShowCast();
         }

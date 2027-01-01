@@ -29,6 +29,10 @@ class PlaylistsBridge(
     private val albums: () -> List<DesktopAlbum>,
     private val playQueue: (List<DesktopTrack>, Int) -> Unit,
     private val shufflePlay: (List<DesktopTrack>) -> Unit,
+    /** The streamed song playing now with this key, if any (it is saved before it can join a playlist). */
+    private val streamed: (String) -> com.fidelis.playback.QueueItem? = { null },
+    /** Saves a streamed song, liking it or adding it to a playlist once imported; returns what to tell the user. */
+    private val saveStream: (com.fidelis.playback.QueueItem, Boolean, Long?) -> String = { _, _, _ -> error("saving is not available") },
 ) {
     private val c get() = dc.collections
 
@@ -59,13 +63,23 @@ class PlaylistsBridge(
     fun add(id: Long, keys: List<String>): Int {
         dc.refresh()
         val rows = keys.mapNotNull { dc.trackOfKey(it) }
-        if (rows.isEmpty()) error("those tracks are not in the library index yet")
-        c.add(id, rows)
-        return rows.size
+        // Streamed songs are saved first and join the playlist once imported.
+        val saving = keys.filter { dc.trackOfKey(it) == null }.mapNotNull(streamed)
+        saving.forEach { saveStream(it, false, id) }
+        if (rows.isEmpty() && saving.isEmpty()) error("those tracks are not in the library index yet")
+        if (rows.isNotEmpty()) c.add(id, rows)
+        return rows.size + saving.size
     }
 
     fun isFavourite(key: String): Boolean = dc.trackOfKey(key)?.let { c.isFavourite(it) } ?: false
-    fun toggleFavourite(key: String): Boolean { dc.refresh(); return c.toggleFavourite(dc.trackOfKey(key) ?: error("this track is not in the library index yet")) }
+    fun toggleFavourite(key: String): Boolean {
+        dc.refresh()
+        dc.trackOfKey(key)?.let { return c.toggleFavourite(it) }
+        // A streamed song: liking it saves it, and it joins Favourites once imported.
+        val item = streamed(key) ?: error("this track is not in the library index yet")
+        saveStream(item, true, null)
+        return true
+    }
 
     /** Writes the list as M3U8 to [path]; returns the file name. */
     fun export(id: Long?, kind: String?, path: String): String {

@@ -54,7 +54,7 @@ class ProwlarrImport(
     fun read(keyRef: String?, existing: List<TorrentSettings.Indexer> = emptyList()): Result {
         val url = base.newBuilder().addPathSegments("api/v1/indexer").build()
         val r = try { http.get(url, LIST_LIMIT, headers = mapOf("X-Api-Key" to apiKey, "Accept" to "application/json")) }
-            catch (e: java.io.IOException) { throw TorznabException(SafeHttp.redact(e.message ?: "network error"), TorznabException.Kind.NETWORK) }
+            catch (e: java.io.IOException) { throw TorznabException(com.fidelis.torrent.SearchErrors.describe(e), TorznabException.Kind.NETWORK).apply { initCause(e) } }
         if (r.code == 401 || r.code == 403) throw TorznabException("Prowlarr refused the API key", TorznabException.Kind.AUTH)
         if (r.code == 404) throw TorznabException("no Prowlarr API at this address (is it Prowlarr, and the right port?)", TorznabException.Kind.UNSUPPORTED)
         if (r.code !in 200..299) throw TorznabException("Prowlarr answered HTTP ${r.code}", TorznabException.Kind.NETWORK)

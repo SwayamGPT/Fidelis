@@ -7,7 +7,7 @@ namespace Fidelis.WinUI.Services;
 /// <summary>"Add to playlist…": pick a playlist, or name a new one, for some library tracks.</summary>
 public static class PlaylistPicker
 {
-    public static async Task AddAsync(XamlRoot root, IReadOnlyList<string> keys)
+    public static async Task AddAsync(XamlRoot root, IReadOnlyList<string> keys, bool streamed = false)
     {
         if (keys.Count == 0) return;
         var json = await App.Shell.AskAsync("playlists.list");
@@ -32,6 +32,6 @@ public static class PlaylistPicker
             chosen = await App.Shell.AskLongAsync("playlists.create", new { name = name.Text.Trim() });
         }
         if (chosen is { } target && await App.Shell.AskLongAsync("playlists.add", new { id = target, keys }) is { } added)
-            App.Shell.Inform(added == 1 ? "Added 1 track." : $"Added {added} tracks.");
+            App.Shell.Inform(streamed ? "Saving this song: it joins the playlist once downloaded." : added == 1 ? "Added 1 track." : $"Added {added} tracks.");
     }
 }
