@@ -75,8 +75,10 @@ data class PlayerUiState(
     val report: com.fidelis.audio.api.pipeline.PlaybackReport? = null,
     /** A USB DAC is attached, the mixer is not bit-perfect and Direct USB is off: its name, for the hint. */
     val directHint: String? = null,
-    /** Crossfade between tracks (ms, 0 = off). */
+    /** Crossfade between tracks (ms, 0 = off: gapless). Loaded from the saved choice when the service starts. */
     val crossfadeMs: Int = 0,
+    /** What a notification sound does to the music (Settings → Playback), as saved. */
+    val notificationBehaviour: String = "PAUSE",
 )
 
 /** Direct USB (experimental): settings and, while Fidelis holds the DAC, its hardware volume. */
@@ -167,6 +169,9 @@ class PlayerService : Service() {
         com.fidelis.player.dj.DjModelController.init(this)
         running = this
         super.onCreate()
+        // The screens show these from the state, so it must start from what is saved (it started at 0, and choosing
+        // "off" then changed nothing the screen could see: the button kept showing the old crossfade).
+        _ui.update { it.copy(crossfadeMs = crossfadeMs(), notificationBehaviour = notificationBehaviour().name) }
         spotify = AndroidSpotify(this, object : LocalSession {
             override fun pauseLocal() = engine.pause()
             override fun localAudible() = _ui.value.state == PlayState.PLAYING
@@ -748,7 +753,10 @@ class PlayerService : Service() {
     enum class NotificationBehaviour(val label: String) { PAUSE("Pause"), LOWER_VOLUME("Lower the volume"), KEEP_PLAYING("Keep playing") }
     fun notificationBehaviour(): NotificationBehaviour =
         runCatching { NotificationBehaviour.valueOf(uiPrefs.getString("notification_behaviour", "PAUSE")!!) }.getOrDefault(NotificationBehaviour.PAUSE)
-    fun setNotificationBehaviour(b: NotificationBehaviour) = uiPrefs.edit().putString("notification_behaviour", b.name).apply()
+    fun setNotificationBehaviour(b: NotificationBehaviour) {
+        uiPrefs.edit().putString("notification_behaviour", b.name).apply()
+        _ui.update { it.copy(notificationBehaviour = b.name) }
+    }
 
     /** Lowers (or restores) the level for a notification: the DAC's own volume on Direct USB, else the stream's. */
     private fun duck(on: Boolean): Boolean = if (direct.holding) direct.duck(on) else output.duck(on)

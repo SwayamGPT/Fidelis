@@ -79,8 +79,8 @@ fun SettingsScreen(svc: PlayerService, onBack: () -> Unit) {
         }
         SettingsGroup("Equaliser", open) { EqualizerSettings(ui.dsp) { svc.setDsp(it) } }
         SettingsGroup("Playback", open) {
-            Choice("Crossfade", ui.crossfadeMs.takeIf { it > 0 } ?: svc.crossfadeMs(), listOf(0, 2000, 4000, 6000, 10000), { if (it == 0) "off (gapless)" else "${it / 1000} s" }) { svc.setCrossfade(it) }
-            Choice("When a notification sounds", svc.notificationBehaviour(), PlayerService.NotificationBehaviour.entries.toList(), { it.label }) { svc.setNotificationBehaviour(it) }
+            Choice("Crossfade", ui.crossfadeMs, listOf(0, 2000, 4000, 6000, 10000), { if (it == 0) "off (gapless)" else "${it / 1000} s" }) { svc.setCrossfade(it) }
+            Choice("When a notification sounds", PlayerService.NotificationBehaviour.entries.firstOrNull { it.name == ui.notificationBehaviour } ?: PlayerService.NotificationBehaviour.PAUSE, PlayerService.NotificationBehaviour.entries.toList(), { it.label }) { svc.setNotificationBehaviour(it) }
             Text("Lower the volume: about 12 dB quieter until the sound ends. On Direct USB this turns the DAC itself down, so the audio stays bit-perfect; where that is not possible it pauses. Calls and alarms always pause.",
                 style = MaterialTheme.typography.bodySmall, color = Fx.c.textSecondary)
             var lyricsOnline by remember { mutableStateOf(svc.lyricsOnline()) }
@@ -189,9 +189,12 @@ private fun <T> Choice(title: String, current: T, options: List<T>, name: (T) ->
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(title, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
         var menu by remember { mutableStateOf(false) }
+        // Shows the pick at once, even when [current] is read from a setting the screen does not observe;
+        // a new [current] from outside still wins.
+        var shown by remember(current) { mutableStateOf(current) }
         Box {
-            OutlinedButton(onClick = { menu = true }) { Text(name(current), maxLines = 1) }
-            DropdownMenu(menu, { menu = false }) { options.forEach { o -> DropdownMenuItem(text = { Text(name(o)) }, onClick = { menu = false; set(o) }) } }
+            OutlinedButton(onClick = { menu = true }) { Text(name(shown), maxLines = 1) }
+            DropdownMenu(menu, { menu = false }) { options.forEach { o -> DropdownMenuItem(text = { Text(name(o)) }, onClick = { menu = false; shown = o; set(o) }) } }
         }
     }
 }
